@@ -20,13 +20,15 @@ Mục lục mọi tài liệu của Zano-relay, chia theo việc người đọc
 | Trang | Nội dung |
 |---|---|
 | [Công cụ MCP](mcp-tools.md) | Mọi công cụ agent nhận được, tham số và kết quả chính |
+| [Tra cứu webhook](webhook-reference.md) | Khoá cấu hình, header, body và giá trị `reason` của webhook |
 | [Cơ sở dữ liệu](database.md) | Bảng, cột, chỉ mục, tìm kiếm toàn văn, truy vấn mẫu |
 
 ## Giải thích
 
 | Trang | Nội dung |
 |---|---|
-| [Giới hạn và rủi ro](limits-and-risks.md) | Lấy được gì từ Zalo, không lấy được gì, rủi ro tài khoản và bảo mật |
+| [Giới hạn và rủi ro](limits-and-risks.md) | Lấy được gì từ Zalo, không lấy được gì, rủi ro tài khoản và bảo mật, tách dữ liệu giữa các instance |
+| [Cách webhook gửi thông báo](webhook-delivery.md) | Tin nào được báo, gửi lại thế nào, khi nào báo mất phiên |
 | [Các quyết định thiết kế](decisions/) | ADR: vì sao Zano-relay được làm như hiện nay (tiếng Anh) |
 
 ## Cho người phát triển
@@ -38,5 +40,5 @@ Mục lục mọi tài liệu của Zano-relay, chia theo việc người đọc
 | [Glossary](glossary.md) | Tên chuẩn của mỗi khái niệm trong mã, cơ sở dữ liệu, CLI và MCP (tiếng Anh) |
 | [Domain map](domain-map.md) | Tính năng nào nằm ở đâu, bảng nào thuộc tính năng nào (tiếng Anh) |
 | [Known violations](known-violations.md) | Các chỗ cố ý lệch luật cấu trúc và lý do (tiếng Anh) |
-| [Mẫu launchd](launchd/) | Mẫu plist cho `make daemon-install` |
+| [Mẫu launchd](launchd/) | Mẫu plist của tiến trình nền khi chạy từ bản clone, như trang Phát triển từ mã nguồn mô tả |
 | [Đề xuất đã trình](proposals/) | Bản đề xuất đã trình chủ dự án, giữ làm hồ sơ |

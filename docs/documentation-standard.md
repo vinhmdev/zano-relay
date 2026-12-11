@@ -50,8 +50,8 @@ và liên kết qua lại.
 | Loại | Để người đọc | Cách viết | Trang hiện có |
 |---|---|---|---|
 | Hướng dẫn làm việc (how-to) | Làm xong một việc cụ thể | Tên trang nói việc đó. Điều kiện trước, rồi các bước đánh số, rồi cách kiểm kết quả. Không giải thích dài | `connect-agent.md`, `config-page.md`, `background-listener.md`, `multiple-accounts.md`, `send-messages.md`, `webhook.md`, `search-and-export.md`, `data-and-backup.md` |
-| Tra cứu (reference) | Tra một sự thật | Bảng và danh sách, theo cấu trúc của sản phẩm. Không hướng dẫn, không bàn luận | `mcp-tools.md`, `database.md` |
-| Giải thích (explanation) | Hiểu vì sao, giới hạn ở đâu | Văn xuôi ngắn, nêu lý do và hệ quả | `limits-and-risks.md`, `decisions/` |
+| Tra cứu (reference) | Tra một sự thật | Bảng và danh sách, theo cấu trúc của sản phẩm. Không hướng dẫn, không bàn luận | `mcp-tools.md`, `webhook-reference.md`, `database.md` |
+| Giải thích (explanation) | Hiểu vì sao, giới hạn ở đâu | Văn xuôi ngắn, nêu lý do và hệ quả | `limits-and-risks.md`, `webhook-delivery.md`, `decisions/` |
 | Hướng dẫn cho người mới (tutorial) | Học bằng cách làm | Chưa có trang riêng. Mục **Bắt đầu** của README làm việc này | Không có |
 
 Quy định chung:

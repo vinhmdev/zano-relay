@@ -65,7 +65,7 @@ cấu hình ở mục **Kết nối** của trang cấu hình: đoạn đó có 
 Chạy trong terminal, thay `TÊN-BOT` bằng tên bot nhận công cụ (xem bằng `orca bot list`):
 
 ```bash
-orca bot tools add "npx -y github:vinhmdev/zano-relay mcp --read-only" --name zano-relay --bot "TÊN-BOT"
+orca bot tools add "npx -y github:vinhmdev/zano-relay --instance default mcp --read-only" --name zano-relay --bot "TÊN-BOT"
 ```
 
 Một tiến trình MCP chỉ đọc một instance. Bot cần hai tài khoản thì thêm hai công cụ, mỗi công cụ một `--name` và một

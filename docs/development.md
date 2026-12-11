@@ -156,7 +156,7 @@ Mỗi instance chỉ một lần đăng nhập QR tại một thời điểm (fi
 hay từ [trang cấu hình](config-page.md).
 
 Mã QR hết hạn sau khoảng 100 giây, công cụ tự tạo mã mới. Các lệnh sau dùng lại phiên đã lưu; nếu phiên hết hạn
-(bị đăng xuất, đổi mật khẩu…) hoặc file `session.json` hỏng/thiếu trường, lệnh sẽ báo rõ và thoát mã 2 — chạy
+(bị đăng xuất, đổi mật khẩu…) hoặc file `session.json` hỏng/thiếu trường, lệnh sẽ báo rõ và thoát mã 2; chạy
 `login --force` (hoặc `make login ARGS=--force`) để đăng nhập lại. `make dry-run`, `make qa-daemon` và test chạy với
 client Zalo giả: phiên giả được đánh dấu `"fake": true`, và lệnh thật **từ chối** file phiên giả (thoát mã 2) trước khi
 nạp zca-js, nên cookie giả không bao giờ tới máy chủ đăng nhập Zalo.
@@ -247,8 +247,8 @@ listener mỗi tài khoản và sẽ ngắt một bên (code 3000, tin đến tr
   (xem [Daemon](#daemon-chạy-nền-giữ-listener)).
 
 Công cụ nhận biết lệnh kia đang chạy qua bảng `listener_leases` (ai đang giữ listener, heartbeat mỗi 15 s) và dòng
-`sync_runs` (`pid` còn sống và `heartbeat_at` được cập nhật mỗi phút, `phone_sync = 1` cho sync có `--phone-sync`); dòng cũ do tiến trình chết đột ngột (kill -9, mất điện) — PID không còn
-hoặc quá 5 phút không có heartbeat — được đánh dấu `error` và bỏ qua. Cách làm: dừng `listen` → `sync --phone-sync` →
+`sync_runs` (`pid` còn sống và `heartbeat_at` được cập nhật mỗi phút, `phone_sync = 1` cho sync có `--phone-sync`); dòng cũ do tiến trình chết đột ngột (kill -9, mất điện), tức PID không còn
+hoặc quá 5 phút không có heartbeat, được đánh dấu `error` và bỏ qua. Cách làm: dừng `listen` → `sync --phone-sync` →
 bật lại `listen`.
 
 **Không chạy chồng hai lượt sync.** `sync` (CLI), đồng bộ định kỳ của daemon và công cụ MCP `sync_now` dùng chung một
@@ -269,19 +269,18 @@ node dist/cli.js listen               # Ctrl+C hoặc SIGTERM để dừng an to
 node dist/cli.js listen --catch-up    # khi (re)connect, xin server các tin mới hơn tin cuối đã lưu
 ```
 
-Lưu ngay khi nhận: tin nhắn (cả tin bạn gửi từ thiết bị khác), metadata tệp/ảnh/video/voice/sticker/link, trả lời
+Lưu ngay khi nhận: tin nhắn (cả tin chủ tài khoản gửi từ thiết bị khác), metadata tệp/ảnh/video/voice/sticker/link, trả lời
 (quote), nhắc tên, cảm xúc, thu hồi (giữ nội dung gốc), sự kiện nhóm (vào/rời/lên quản trị/đổi tên…) và sự kiện bạn
 bè. Mất kết nối: zca-js tự thử lại; khi zca-js bỏ cuộc, công cụ tự kết nối lại với backoff mũ có ngẫu nhiên (5 s,
 10 s, 20 s … tối đa 10 phút; mỗi lần 50–100 % của bước) và chỉ dừng sau `--max-reconnects` (mặc định 20) lần **liên
 tiếp** không kết nối được. Bộ đếm và backoff chỉ về 0 khi một kết nối **giữ được** `listener.stable_seconds` (mặc định
 60 s): kết nối mà Zalo đóng ngay sau khi mở vẫn tính là một lần lỗi, nên không còn vòng "kết nối lại sau 5s (lần 1/20)"
 mãi mãi. Nhờ vậy `listen` chạy dài ngày không tự dừng vì các lần rớt mạng rải rác. **Không** tự kết nối lại khi Zalo
-báo mã 3000 (bạn mở Zalo Web ở nơi khác — mỗi tài khoản chỉ một listener web).
+báo mã 3000 (Zalo Web của tài khoản được mở ở nơi khác; mỗi tài khoản chỉ một listener web).
 
-**Thay đổi so với trước (2026-12-10)**: kết nối sống 5–59 s rồi rớt giờ **tính** vào `max_reconnects` (trước đây mỗi lần
-`connected` đều đếm lại từ 0). Một đường mạng cứ rớt sau ~30 s sẽ bỏ cuộc sau 20 lần liên tiếp (mã 3), sau khoảng
+Kết nối sống 5–59 s rồi rớt vẫn tính vào `max_reconnects`; `connected` không tự đếm lại từ 0. Một đường mạng cứ rớt sau ~30 s sẽ bỏ cuộc sau 20 lần liên tiếp (mã 3), sau khoảng
 1,5–2,5 giờ vì backoff lên tới 10 phút; daemon dưới launchd được chạy lại sau ≥ 1 phút và đăng nhập lại. Muốn chịu đựng
-lâu hơn thì tăng `listener.max_reconnects`, hoặc giảm `listener.stable_seconds` nếu kết nối của bạn hay sống ngắn.
+lâu hơn thì tăng `listener.max_reconnects`, hoặc giảm `listener.stable_seconds` nếu kết nối trên máy này hay sống ngắn.
 
 **Listener bị phiên khác chiếm** (`listener_kicked`): Zalo đóng listener với mã 3003 (`KICKOUT_BY_WORKER`), hoặc trong
 2 phút có 3 lần vừa `connected` đã bị đóng với mã **1006** trong vòng 5 s (đúng dấu hiệu trong log 2026-12-10; mã khác,
@@ -296,7 +295,7 @@ coi là bị phiên khác chiếm`) và bỏ cuộc như thường (mã 3); laun
 `login_failed` thay `listener_kicked`.
 
 Mã thoát của `listen`: `0` = dừng bằng Ctrl+C/SIGTERM **hoặc** nhường cho phiên Zalo Web khác (3000, cố ý không
-khởi động lại để khỏi đá phiên trình duyệt của bạn); `3` = bỏ cuộc sau `--max-reconnects` lần lỗi liên tiếp (mất
+khởi động lại để khỏi đá phiên trình duyệt của chủ tài khoản); `3` = bỏ cuộc sau `--max-reconnects` lần lỗi liên tiếp (mất
 mạng; nên khởi động lại);
 `2` = chưa đăng nhập / Zalo từ chối phiên (cần `login --force`); `1` cũng là không vào được Zalo lúc đăng nhập (mất
 mạng, Zalo lỗi 5xx: phiên không bị coi là hỏng, chạy lại sau); `4` = tiến trình khác (`sync --phone-sync`, `listen`,
@@ -494,7 +493,7 @@ claude mcp add --scope user zano-relay -- /ĐƯỜNG/DẪN/node /ĐƯỜNG/DẪN
 claude mcp list
 ```
 
-**Codex** — `~/.codex/config.toml`:
+**Codex**, tệp `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.zano-relay]
@@ -502,7 +501,7 @@ command = "/ĐƯỜNG/DẪN/node"
 args = ["/ĐƯỜNG/DẪN/zano-relay/dist/cli.js", "mcp"]
 ```
 
-**Cursor** — `~/.cursor/mcp.json` (Antigravity và phần lớn client khác dùng cùng dạng JSON `mcpServers` trong file cấu
+**Cursor**, tệp `~/.cursor/mcp.json` (Antigravity và phần lớn client khác dùng cùng dạng JSON `mcpServers` trong file cấu
 hình MCP của chúng):
 
 ```json
@@ -561,7 +560,7 @@ webhook kiểm mọi POST mang đúng `instance`. Gửi tin bật ở chế đ�
 ```bash
 make qa-daemon ARGS='--self-test --webhook'   # 3 tin 1-1 + 1 tin của mình → đúng 1 zalo.messages sau 5 s; rồi Zalo Web mở nơi khác (3000) → zalo.session_lost
 make qa-daemon ARGS=--webhook                 # chạy tới khi quit; in từng POST ("<< webhook POST …")
-make qa-daemon ARGS='--webhook-url http://127.0.0.1:9999/hook'   # gửi tới bộ nhận của bạn (chỉ URL loopback để thử)
+make qa-daemon ARGS='--webhook-url http://127.0.0.1:9999/hook'   # gửi tới bộ nhận khác trên máy (chỉ URL loopback để thử)
 ```
 
 Khi chạy với webhook (không `--self-test`), gõ lệnh rồi Enter: `msg` (một tin 1-1), `group` (một tin nhóm), `self` (tin
@@ -589,7 +588,7 @@ Cấu trúc mã theo [ADR-0001](decisions/ADR-0001-adopt-structure-constitution.
 `src/domains/<domain>/<feature>/`, chỉ lộ ra ngoài qua `index.ts`; bảng nào thuộc feature nào xem
 [domain-map.md](domain-map.md); tên khái niệm chuẩn xem [glossary.md](glossary.md).
 
-```
+```text
 src/
   cli.ts                     bin (dist/cli.js) → bootstrap
   bootstrap/cli_module.ts    commander: đăng ký lệnh của từng feature, db:*, mcp, daemon, init-config, umask 077, mã thoát

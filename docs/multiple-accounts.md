@@ -66,19 +66,6 @@ Kết nối agent với một instance cụ thể: [Kết nối agent](connect-a
 
 ## An toàn giữa các instance
 
-- Hai instance **không bao giờ dùng chung thư mục dữ liệu**: thư mục của instance có tên chứa `instance.json` ghi tên
-  chủ; instance khác (kể cả mặc định) bị từ chối ở đó (mã 78). Instance có tên cũng không nhận thư mục đã có DB hay
-  `session.json` mà không có `instance.json` (vd. dữ liệu của instance mặc định). Config của hai instance trỏ cùng
-  `data_dir` cũng bị phát hiện trước khi mở DB: instance **chủ** thư mục (tên trong `instance.json`; thư mục không có
-  file đó là của instance mặc định) vẫn chạy và ghi cảnh báo kèm đường dẫn config cần sửa, instance kia bị từ chối (mã 78).
-- Thư mục không lồng nhau: instance có tên mà thư mục dữ liệu hoặc media (`media.dir`, `$ZANO_RELAY_MEDIA_DIR`)
-  nằm trong (hoặc chứa) thư mục dữ liệu hay media của instance khác thì bị từ chối (mã 78); instance mặc định, hoặc
-  instance có thư mục ở đúng chỗ `instance create` tạo, vẫn chạy và ghi cảnh báo.
-- Hai instance **không dùng chung cổng HTTP**: `instance create` chỉ chọn cổng chưa instance nào cấu hình và đang trống.
-  Instance có tên bật HTTP trên **cổng của instance mặc định** (khi instance mặc định cũng bật HTTP) bị từ chối (mã 78,
-  báo đổi `http.port` trong config của chính nó). Hai instance có tên cùng **bật** HTTP trên một cổng: cả hai ghi cảnh
-  báo (kèm đường dẫn config của instance kia); instance mở cổng trước chạy, instance sau bị từ chối trước khi đăng nhập
-  Zalo (mã 1, launchd thử lại sau một phút). Cổng trong config có `http.enabled: false` không chặn ai.
-- Lỗi cấu hình của một instance **không bao giờ làm dừng instance mà nó trỏ vào**, và không bao giờ làm dừng instance
-  mặc định: các instance đó chỉ ghi cảnh báo.
-- Lease listener, giãn cách gọi Zalo, hàng chờ webhook, sự cố mất phiên đều nằm trong DB nên tự tách theo instance.
+Hai instance không bao giờ dùng chung thư mục dữ liệu hay cổng HTTP. Cấu hình nào làm hai tài khoản ghi lẫn vào nhau
+thì lệnh thoát mã 78 và chỉ tệp cấu hình cần sửa. Chi tiết các trường hợp bị chặn:
+[Tách dữ liệu giữa các instance](limits-and-risks.md#tách-dữ-liệu-giữa-các-instance).
