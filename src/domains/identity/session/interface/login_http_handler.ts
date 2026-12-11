@@ -113,8 +113,9 @@ function routes(deps: LoginHttpDeps): UiRoute[] {
       },
     },
     {
-      // Đăng xuất (ADR-0008): the background listener stops and is removed, then session.json is deleted; the
-      // database stays. Refused while a QR login of this instance runs (here or in the CLI).
+      // Đăng xuất (ADR-0008): the background listener stops and is removed, then session.json is deleted, and a sync or
+      // phone pull this page runs on the session is stopped; the database stays. Refused while a QR login of this
+      // instance runs (here or in the CLI).
       method: "POST", path: "/logout", handle: async (_req, ctx) => {
         if (loginOf(ctx).pending()) throw new UiHttpError(409, "login_in_progress", "Đang đăng nhập bằng mã QR: chờ xong hoặc hết hạn rồi mới đăng xuất.");
         let out: { hadSession: boolean; daemon: DaemonStopResult | null };
@@ -128,7 +129,8 @@ function routes(deps: LoginHttpDeps): UiRoute[] {
         }
         const { hadSession, daemon } = out;
         logins.delete(ctx.name);
-        ctx.resetZalo();
+        // a sync or phone pull this page runs on the session stops now, not when it would have ended
+        ctx.endSession();
         ctx.log.info(`Đăng xuất instance ${ctx.name}: ${hadSession ? "đã xoá phiên" : "không có phiên"}.`);
         return json({
           had_session: hadSession, is_daemon_removed: daemon?.isRemoved ?? false, daemon_message: daemon?.message ?? null,

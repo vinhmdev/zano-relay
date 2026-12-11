@@ -26,14 +26,18 @@ const describe = (r: PhoneSyncRequest): Record<string, unknown> => ({
   run_id: r.runId,
 });
 
-/** A phone sync in the UI process (no daemon on the lease): it takes the lease for its own temporary listener. */
+/**
+ * A phone sync in the UI process (no daemon on the lease): it takes the lease for its own temporary listener.
+ * `signal` is the session's, taken when the owner asked: a Đăng xuất while the client still logs in stops it too.
+ */
 async function runHere(
-  ctx: UiInstanceContext, sinceMs: number, onPhoneProgress: (progress: PhoneSyncProgress) => void, onRunStarted: (runId: number) => void,
+  ctx: UiInstanceContext, sinceMs: number, signal: AbortSignal, onPhoneProgress: (progress: PhoneSyncProgress) => void, onRunStarted: (runId: number) => void,
 ): Promise<Record<string, unknown>> {
   const client = await ctx.zalo();
+  if (signal.aborted) throw new Error("Đã đăng xuất trong lúc kết nối Zalo: không kéo lịch sử từ điện thoại.");
   const s = await new SyncNowUseCase({
     db: ctx.db, client, log: ctx.log, pacer: new SharedPacingAdapter(ctx.db, `zalo:${client.ownId}`, ctx.config.pacing.minDelayMs),
-    delayMs: ctx.config.pacing.minDelayMs, maxPagesPerGroup: 1, ownsListener: false, mayTakeListener: true, signal: ctx.signal, onPhoneProgress, onRunStarted,
+    delayMs: ctx.config.pacing.minDelayMs, maxPagesPerGroup: 1, ownsListener: false, mayTakeListener: true, signal, onPhoneProgress, onRunStarted,
   }).execute({ kind: "phone", since: sinceMs });
   if (s.errors.length > 0 && s.phoneConversations === 0) throw new Error(s.errors.join("; "));
   return {
@@ -59,8 +63,9 @@ function routes(): UiRoute[] {
         } catch (err) {
           throw new UiHttpError(422, "invalid_request", `since: ${(err as Error).message}`);
         }
+        const signal = ctx.sessionSignal();
         try {
-          const { request, work } = new RequestPhoneSyncUseCase(ctx.db, ctx.log, { now: ctx.now, runHere: (ms, onProgress, onRunStarted) => runHere(ctx, ms, onProgress, onRunStarted) }).execute(sinceMs);
+          const { request, work } = new RequestPhoneSyncUseCase(ctx.db, ctx.log, { now: ctx.now, runHere: (ms, onProgress, onRunStarted) => runHere(ctx, ms, signal, onProgress, onRunStarted) }).execute(sinceMs);
           if (work) ctx.track(work);
           return json(describe(request), 202);
         } catch (err) {

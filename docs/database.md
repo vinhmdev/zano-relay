@@ -523,7 +523,8 @@ FROM webhook_deliveries ORDER BY id DESC LIMIT 20;
 Tạo file mới `migrations/0005_ten_ngan.sql` (không sửa file đã chạy — `migrate` sẽ từ chối vì checksum khác; ngoại lệ
 duy nhất là các dòng chú thích: hai dòng của `0001` và `0003` đổi theo tên sản phẩm, và dòng 1 của `0008`–`0010` đổi số
 ADR khoảng đồng bộ điện thoại từ 0008 sang 0009; checksum cũ của chúng được chấp nhận qua `SUPERSEDED_CHECKSUMS` trong
-`migration_adapter.ts`).
+`migration_adapter.ts`, mỗi checksum cũ đi cặp với checksum của đúng file đã sửa chú thích: sửa thật file đó thêm lần nữa thì
+checksum cũ lại bị từ chối như mọi checksum khác).
 Mỗi file chạy trong một giao dịch cùng dòng `schema_migrations`; lỗi giữa chừng thì rollback toàn bộ file đó.
 File bắt đầu bằng `-- migrate: foreign_keys=off` (như `0002` dựng lại `messages` và `0003` dựng lại `send_attempts` để đổi CHECK) được chạy với
 `foreign_keys` tắt quanh giao dịch, và `PRAGMA foreign_key_check` phải sạch trước COMMIT.

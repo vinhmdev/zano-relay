@@ -68,12 +68,15 @@ function routes(): UiRoute[] {
     {
       method: "POST", path: "/sync-runs", handle: async (req, ctx) => {
         const body = parseBody(StartSync, req.body);
+        // taken before connecting: a Đăng xuất while the client logs in must stop this sync too
+        const signal = ctx.sessionSignal();
         const client = await clientOf(ctx);
+        if (signal.aborted) throw new UiHttpError(409, "refused", "Đã đăng xuất trong lúc kết nối Zalo: không đồng bộ.");
         let started!: (runId: number) => void;
         const runId = new Promise<number>((resolve) => { started = resolve; });
         const run = new SyncNowUseCase({
           db: ctx.db, client, log: ctx.log, pacer: new SharedPacingAdapter(ctx.db, `zalo:${client.ownId}`, ctx.config.pacing.minDelayMs),
-          delayMs: ctx.config.pacing.minDelayMs, maxPagesPerGroup: body.max_pages_per_group, ownsListener: false, signal: ctx.signal, onRunStarted: started,
+          delayMs: ctx.config.pacing.minDelayMs, maxPagesPerGroup: body.max_pages_per_group, ownsListener: false, signal, onRunStarted: started,
         }).execute({ kind: "scopes", scopes: SCOPES[body.scope] });
         const first = await Promise.race([runId.then((id) => ({ id })), run.then(() => null, (err: unknown) => ({ err }))]);
         if (first && "err" in first) {

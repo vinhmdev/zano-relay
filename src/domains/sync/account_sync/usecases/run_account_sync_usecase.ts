@@ -11,8 +11,8 @@ import { GroupMapper, GroupRepository } from "../../../directory/groups/index.ts
 import { ConversationRepository } from "../../../messaging/conversations/index.ts";
 import { MessageMapper, MessageRepository, type Message } from "../../../messaging/messages/index.ts";
 import { IngestPayloadUseCase } from "../../ingest/index.ts";
-import { LEASE_HEARTBEAT_MS, ListenerLeaseRepository, type ListenerHolder } from "../../listener_leases/index.ts";
-import { RUN_HEARTBEAT_MS, SyncRunRepository } from "../../sync_runs/index.ts";
+import { LEASE_HEARTBEAT_MS, ListenerLeaseRepository, type ListenerHolder, type ListenerLease } from "../../listener_leases/index.ts";
+import { RUN_HEARTBEAT_MS, SyncRunRepository, type SyncRun } from "../../sync_runs/index.ts";
 import { SyncStateRepository } from "../../sync_state/index.ts";
 import {
   AccountSyncBusyError,
@@ -58,6 +58,19 @@ export interface AccountSyncRunDeps {
 
 /** -69 from getCloudMessage: "stop retry, the server has nothing more to load". */
 const CLOUD_STOP = -69;
+
+/**
+ * Why a sync cannot start: another one of the account runs. When the background listener (the daemon holding the
+ * listener lease) runs it, it is named as such, with what it is doing, never by a bare pid.
+ */
+function busyMessage(busy: SyncRun, lease: ListenerLease | null): string {
+  if (lease?.holderKind === "daemon" && busy.pid === lease.pid) {
+    return busy.phoneSync
+      ? `Tiến trình nền (listener) đang kéo lịch sử từ điện thoại (lần #${busy.id}); không chạy chồng. Chờ nó xong rồi thử lại.`
+      : `Tiến trình nền (listener) đang đồng bộ định kỳ (lần #${busy.id}); không chạy chồng. Chờ nó xong rồi thử lại.`;
+  }
+  return `Một lượt đồng bộ khác đang chạy (pid ${busy.pid ?? "?"}); không chạy chồng. Thử lại sau.`;
+}
 
 /**
  * `sync`: profile → friends → groups + members → group history (getCloudMessage) → optional phone sync.
@@ -175,7 +188,7 @@ export class RunAccountSyncUseCase {
     const started = this.runs.startExclusiveSyncRun(accountId, phoneSync ? (this.opts.phoneSince ?? 0) : null, this.isAlive);
     if ("busy" in started) {
       if (holder) leases.release(accountId, holder.holderId);
-      throw new AccountSyncBusyError(`Một lượt đồng bộ khác đang chạy (pid ${started.busy.pid ?? "?"}); không chạy chồng. Thử lại sau.`, started.busy);
+      throw new AccountSyncBusyError(busyMessage(started.busy, leases.currentLease(accountId)), started.busy);
     }
     const runId = started.runId;
     this.onRunStarted?.(runId);

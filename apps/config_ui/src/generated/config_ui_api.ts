@@ -436,7 +436,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Logged out on this machine; the login state after it */
+                /** @description Logged out on this machine; the login state after it. A sync or phone pull this `web` process runs on the session is stopped at once (its request ends `error`, its run `stopped`), not left to run to its end, also when it was still logging in to Zalo (then it never starts) */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -552,7 +552,9 @@ export interface paths {
                 /**
                  * @description `busy` while another sync of the account is alive. When that sync runs in this `web` process, the
                  *     message names this page ("Đồng bộ ngay trên trang này đang chạy (lần #…), chờ xong", or "Trang này đang
-                 *     kéo lịch sử từ điện thoại …"), never "another sync (pid …)" with the page's own pid.
+                 *     kéo lịch sử từ điện thoại …"), never "another sync (pid …)" with the page's own pid. When the background
+                 *     listener (the daemon holding the listener) runs it, the message names that, without a pid: "Tiến trình nền
+                 *     (listener) đang kéo lịch sử từ điện thoại (lần #…); …" or "… đang đồng bộ định kỳ (lần #…); …".
                  */
                 409: components["responses"]["Error"];
             };
@@ -1858,7 +1860,9 @@ export interface components {
             id: number;
             kind?: string;
             /**
-             * @description sync_runs.status
+             * @description sync_runs.status. A `running` run whose process is gone (Đăng xuất stopped the background listener mid-run,
+             *     a crash) is closed as `error` when GET /sync, GET /sync-runs/{run_id} or GET /status reads it, so it is
+             *     never listed as running afterwards. A live process whose heartbeat is late (the Mac slept) is left running.
              * @enum {string}
              */
             status: "running" | "done" | "error" | "stopped";

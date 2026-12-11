@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -16,6 +17,7 @@ import { SessionFileRepository } from "../../../src/domains/identity/session/ada
 import { SessionCheckRepository } from "../../../src/domains/identity/session/adapters/session_check_repository.ts";
 import { SaveAccountUseCase } from "../../../src/domains/identity/account/index.ts";
 import { ListenerLeaseRepository } from "../../../src/domains/sync/listener_leases/index.ts";
+import { SyncRunRepository } from "../../../src/domains/sync/sync_runs/index.ts";
 import { one } from "../../support/database_fixture.ts";
 import { isolatedHome, writeConfig } from "../../support/home_fixture.ts";
 import { launchdJob, OWNER_HOME } from "../../support/launchd_fixture.ts";
@@ -93,12 +95,13 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-async function start(over: { launchd?: LaunchdJobState | null; kick?: number; driver?: QrLoginDriver; startInstance?: string | null } = {}) {
+async function start(over: { launchd?: LaunchdJobState | null; kick?: number; driver?: QrLoginDriver; startInstance?: string | null; connectGate?: Promise<void> } = {}) {
   const kicks: string[] = [];
   const client = new FakeZaloClient();
   const server: UiServer = await UiModule.startServer({
     firstInstance: "default", startInstance: over.startInstance ?? null, globals: {}, port: 0, log: LoggerAdapter.silentLogger,
-    connect: async () => client,
+    // connectGate: logging in with the saved session takes until the test lets it finish
+    connect: async () => { await over.connectGate; return client; },
     // a fake launchctl: never the machine's real launchd
     launchdJobState: async () => (over.launchd === undefined ? { loaded: false, running: false, pid: null } : over.launchd),
     kickstart: async (label) => { kicks.push(label); return { code: over.kick ?? 0 }; },
@@ -921,6 +924,123 @@ test("a phone pull asked while this page's 'Đồng bộ ngay' runs is 409 'Tran
     // the other direction (a page phone pull running, then 'Đồng bộ ngay') is the QA df55bfe #3 test above
   } finally {
     releaseFriends();
+    await s.server.close();
+  }
+});
+
+test("Đăng xuất while this page pulls from the phone stops the pull at once: the request and its run end, the listener is free", async () => {
+  const s = await start();
+  // the phone never answers: only the logout can end this pull
+  s.client.phoneGate = new Promise<void>(() => {});
+  const waitFor = async (done: () => boolean | Promise<boolean>) => { for (let i = 0; i < 300 && !(await done()); i++) await new Promise((r) => setTimeout(r, 20)); };
+  try {
+    assert.equal((await s.api("GET", "/instances/default/sync", undefined)).status, 200);
+    const db = DatabaseAdapter.openDatabase(path.join(DATA_DIR, "zano-relay.db"));
+    try {
+      new SaveAccountUseCase(db).ensureAccount(s.client.ownId);
+      db.exec("DELETE FROM listener_leases; UPDATE phone_sync_requests SET status = 'cancelled' WHERE status IN ('queued', 'running'); UPDATE sync_runs SET status = 'error' WHERE status = 'running'");
+    } finally {
+      db.close();
+    }
+    const started = await s.api("POST", "/instances/default/phone-sync-requests", { since: "all" });
+    assert.equal(started.status, 202, started.body);
+    await waitFor(() => s.client.count("syncMessages") > 0);
+    const requestOf = async () => (await s.api("GET", `/instances/default/phone-sync-requests/${str(started.json?.id)}`, undefined)).json;
+    assert.equal((await requestOf()).status, "running");
+
+    const out = await s.api("POST", "/instances/default/logout", {});
+    assert.equal(out.status, 200, out.body);
+    await waitFor(async () => str((await requestOf()).status) !== "running");
+    const request = await requestOf();
+    assert.equal(request.status, "error", JSON.stringify(request));
+    assert.match(str(request.reason), /đã dừng giữa chừng/);
+    const run = (await s.api("GET", `/instances/default/sync-runs/${str(request.run_id)}`, undefined)).json;
+    assert.equal(run.status, "stopped", JSON.stringify(run));
+    assert.equal(s.client.count("syncMessages"), 1, "the phone was asked once and never again");
+    const check = DatabaseAdapter.openDatabase(path.join(DATA_DIR, "zano-relay.db"));
+    try {
+      assert.equal((check.prepare("SELECT COUNT(*) AS n FROM listener_leases").get() as { n: number }).n, 0, "the pull released the listener");
+    } finally {
+      check.close();
+    }
+  } finally {
+    await s.server.close();
+  }
+});
+
+test("Đăng xuất while this page is still logging in to Zalo for a phone pull or 'Đồng bộ ngay': neither runs once the login ends", async () => {
+  let connected!: () => void;
+  const s = await start({ connectGate: new Promise<void>((r) => { connected = r; }) });
+  try {
+    const db = DatabaseAdapter.openDatabase(path.join(DATA_DIR, "zano-relay.db"));
+    try {
+      new SaveAccountUseCase(db).ensureAccount(s.client.ownId);
+      db.exec("DELETE FROM listener_leases; UPDATE phone_sync_requests SET status = 'cancelled' WHERE status IN ('queued', 'running'); UPDATE sync_runs SET status = 'error' WHERE status = 'running'");
+    } finally {
+      db.close();
+    }
+    const started = await s.api("POST", "/instances/default/phone-sync-requests", { since: "7d" });
+    assert.equal(started.status, 202, started.body);
+    // answered only once the client is there
+    const syncNow = s.api("POST", "/instances/default/sync-runs", { scope: "contacts" });
+    await new Promise((r) => setTimeout(r, 50));
+    const out = await s.api("POST", "/instances/default/logout", {});
+    assert.equal(out.status, 200, out.body);
+    connected();
+
+    const refused = await syncNow;
+    assert.equal(refused.status, 409, refused.body);
+    assert.equal(refused.json?.error?.message, "Đã đăng xuất trong lúc kết nối Zalo: không đồng bộ.");
+    let request: Json = {};
+    for (let i = 0; i < 300; i++) {
+      request = (await s.api("GET", `/instances/default/phone-sync-requests/${str(started.json?.id)}`, undefined)).json;
+      if (str(request.status) !== "running") break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.equal(request.status, "error", JSON.stringify(request));
+    assert.equal(request.reason, "Đã đăng xuất trong lúc kết nối Zalo: không kéo lịch sử từ điện thoại.");
+    assert.equal(s.client.count("syncMessages"), 0, "the phone was never asked");
+    assert.equal(s.client.count("getAllFriends"), 0, "nothing was synced");
+  } finally {
+    connected();
+    await s.server.close();
+  }
+});
+
+test("'Đồng bộ ngay' while the background listener pulls from the phone (or runs the periodic sync) says so plainly, never a bare pid", async () => {
+  const s = await start();
+  // a live process that is not this page stands in for the daemon
+  const daemon = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  const exited = new Promise<void>((resolve) => daemon.once("exit", () => resolve()));
+  const pid = daemon.pid ?? 0;
+  try {
+    assert.equal((await s.api("GET", "/instances/default/sync", undefined)).status, 200);
+    for (const [isPhone, expected] of [
+      [true, /^Tiến trình nền \(listener\) đang kéo lịch sử từ điện thoại \(lần #(\d+)\); không chạy chồng\. Chờ nó xong rồi thử lại\.$/],
+      [false, /^Tiến trình nền \(listener\) đang đồng bộ định kỳ \(lần #(\d+)\); không chạy chồng\. Chờ nó xong rồi thử lại\.$/],
+    ] as const) {
+      let runId = 0;
+      const db = DatabaseAdapter.openDatabase(path.join(DATA_DIR, "zano-relay.db"));
+      try {
+        const account = new SaveAccountUseCase(db).ensureAccount(s.client.ownId);
+        db.exec("DELETE FROM listener_leases; UPDATE phone_sync_requests SET status = 'cancelled' WHERE status IN ('queued', 'running'); UPDATE sync_runs SET status = 'error' WHERE status = 'running'");
+        const leases = new ListenerLeaseRepository(db);
+        assert.equal(leases.acquire(account, leases.newHolder("daemon", pid)).acquired, true);
+        runId = new SyncRunRepository(db).startRun(account, "sync", pid, isPhone, isPhone ? Date.now() - 30 * 86_400_000 : null);
+      } finally {
+        db.close();
+      }
+      const now = await s.api("POST", "/instances/default/sync-runs", { scope: "contacts" });
+      assert.equal(now.status, 409, now.body);
+      assert.equal(now.json?.error?.code, "busy");
+      const message = str(now.json?.error?.message);
+      assert.match(message, expected);
+      assert.equal(Number(expected.exec(message)?.[1]), runId);
+      assert.doesNotMatch(message, /pid/);
+    }
+  } finally {
+    daemon.kill("SIGKILL");
+    await exited;
     await s.server.close();
   }
 });

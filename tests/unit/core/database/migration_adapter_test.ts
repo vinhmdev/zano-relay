@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -152,6 +153,28 @@ test("comment-only edits of 0001, 0003 and 0008-0010: a database holding their e
   assert.throws(() => migrate(db, ms), /0003_allowlist_bindings đã chạy nhưng file bị sửa \(checksum khác\)/);
   assert.equal(migrationStatus(db, ms)[2]?.checksumOk, false);
   db.close();
+});
+
+test("probe: a real edit of 0001, 0003 or 0008-0010 is refused on a database holding the earlier checksum (each earlier checksum is paired with the comment-only file)", () => {
+  const ms = loadMigrations();
+  for (const [v, sum] of Object.entries(EARLIER_CHECKSUMS)) {
+    const version = Number(v);
+    const db = openDatabase(":memory:");
+    migrate(db, ms);
+    db.prepare("UPDATE schema_migrations SET checksum = ? WHERE version = ?").run(sum, version);
+    // the same version, edited for real after the comment-only edit: the file's checksum is no longer the paired one
+    const edited = ms.map((m) => {
+      if (m.version !== version) return m;
+      const sql = `${m.sql}\nCREATE TABLE probe_edit_${version} (id INTEGER PRIMARY KEY) STRICT;\n`;
+      return { ...m, sql, checksum: createHash("sha256").update(sql).digest("hex") };
+    });
+    const tag = `${String(version).padStart(4, "0")}_${ms.find((m) => m.version === version)?.name ?? ""}`;
+    assert.throws(() => migrate(db, edited), new RegExp(`${tag} đã chạy nhưng file bị sửa \\(checksum khác\\)`), `version ${version}`);
+    assert.equal(migrationStatus(db, edited).find((s) => s.version === version)?.checksumOk, false);
+    // the unedited file still opens it
+    assert.deepEqual(migrate(db, ms), []);
+    db.close();
+  }
 });
 
 test("the current files of 0001, 0003 and 0008-0010 are the comment-only edits: their checksums differ from the listed earlier ones", () => {

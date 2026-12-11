@@ -231,6 +231,24 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     expect(checked()).toEqual(["all"]);
   });
 
+  it("a background pull's panel shows the chosen range (30 days, with its start), not only the start date, also after a reload", async () => {
+    const fixture = setUp();
+    await advanceFakeClock(0);
+    fireEvent.click(screen.getByRole("button", { name: "30 ngày" }));
+    fireEvent.click(screen.getByRole("button", { name: "Kéo lịch sử từ điện thoại" }));
+    await advanceFakeClock(0);
+    const posted = fixture.requests.find((request) => request.method === "POST" && request.url.endsWith("/phone-sync-requests"));
+    expect(posted?.body).toEqual({ since: "30d" });
+    expect(screen.getByText("đang chờ tiến trình nền nhận")).toBeTruthy();
+    const range = /^Khoảng: 30 ngày \(từ \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}\)$/;
+    expect(screen.getByTestId("phone-sync-range").textContent).toMatch(range);
+
+    cleanup();
+    render(<SyncScreen instance={MOCK_INSTANCE.primary} syncApi={new SyncApiAdapter(fixture.apiClient)} pollIntervalMs={POLL_MS} />);
+    await advanceFakeClock(0);
+    expect(screen.getByTestId("phone-sync-range").textContent).toMatch(range);
+  });
+
   it("a page with no open phone sync shows the picker, not an old request (QA df55bfe #1)", async () => {
     setUp();
     await advanceFakeClock(0);

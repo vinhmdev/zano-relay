@@ -930,6 +930,13 @@ make web PORT=8790 ARGS=--no-open    # cổng khác, không tự mở trình duy
   Đồng bộ ngay khi trang đang đồng bộ thì trang nói "Đồng bộ ngay trên trang này đang chạy (lần #…)", không nêu pid của chính nó;
   bấm kéo từ điện thoại trong lúc Đồng bộ ngay của trang đang chạy thì trang trả 409 "Trang này đang đồng bộ (lần #…), chờ xong
   rồi kéo từ điện thoại" và không lưu yêu cầu lỗi nào (sync của tiến trình khác vẫn là "Một lượt đồng bộ khác đang chạy (pid …)");
+  bấm Đồng bộ ngay khi tiến trình nền đang kéo từ điện thoại (hay đang đồng bộ định kỳ) thì trang nói rõ "Tiến trình nền
+  (listener) đang kéo lịch sử từ điện thoại (lần #…)" (hay "… đang đồng bộ định kỳ …"), không chỉ nêu pid; Đăng xuất
+  khi trang đang tự kéo từ điện thoại thì lần kéo dừng ngay (yêu cầu "lỗi: … đã dừng giữa chừng", lượt chạy "đã dừng");
+  Đăng xuất khi tiến trình nền đang kéo thì tiến trình nền bị tắt, và lượt chạy của nó không còn hiện "đang chạy" trong
+  "Các lần đồng bộ gần đây" (khi đọc danh sách, trang đóng lượt có tiến trình đã mất, ghi "lỗi" kèm lý do; tiến trình còn
+  sống mà nhịp báo trễ, vd. máy vừa ngủ dậy, thì không bị đóng); ô kéo từ điện thoại ghi khoảng đã
+  chọn ("Khoảng: 30 ngày (từ …)"), không chỉ ngày bắt đầu;
   "Các lần đồng bộ gần đây" ghi lần kéo từ điện thoại là "đồng bộ từ điện thoại" kèm "Khoảng: 7 ngày (từ …)" / "toàn bộ
   lịch sử", và liệt kê yêu cầu kéo bị lỗi/huỷ kèm lý do (yêu cầu bị từ chối ngay khi bấm, 409, không được lưu nên không có ở đây),
   [ADR-0009](decisions/ADR-0009-phone-sync-range.md)),

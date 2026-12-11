@@ -66,18 +66,28 @@ function toView(r: Record<string, unknown>): SyncRunView {
   };
 }
 
-/** One run by id (null when there is none). */
-function run(db: Db, runId: number): SyncRunView | null {
-  const r = new SyncRunRepository(db).getRun(runId);
+/** Liveness of a run's process (test seam; default: the real pid check). */
+type IsAlive = (pid: number) => boolean;
+
+/**
+ * One run by id (null when there is none). Writes: every running run whose process is gone is closed first (Đăng xuất
+ * stopped the background listener mid-run, a crash), so it reads as ended, never as running.
+ */
+function run(db: Db, runId: number, isAlive?: IsAlive): SyncRunView | null {
+  const repo = new SyncRunRepository(db);
+  repo.closeDeadRuns(isAlive);
+  const r = repo.getRun(runId);
   return r ? toView(r) : null;
 }
 
 /**
- * The sync screen's numbers: recent runs, when a sync last finished well, and how much is stored. The two counts read
- * the owners' tables by their published names, as `stats` does (known-violations KV-06).
+ * The sync screen's numbers: recent runs, when a sync last finished well, and how much is stored. Writes: every running
+ * run whose process is gone is closed first, so "Các lần đồng bộ gần đây" never keeps one as running after Đăng xuất.
+ * The two counts read the owners' tables by their published names, as `stats` does (known-violations KV-06).
  */
-function overview(db: Db, runs = 10): { recentRuns: SyncRunView[]; lastSyncFinishedAt: number | null; conversationCount: number; messageCount: number } {
+function overview(db: Db, runs = 10, isAlive?: IsAlive): { recentRuns: SyncRunView[]; lastSyncFinishedAt: number | null; conversationCount: number; messageCount: number } {
   const repo = new SyncRunRepository(db);
+  repo.closeDeadRuns(isAlive);
   const messageCount = new MessageRepository(db).countMessagesBySource().reduce((n, r) => n + Number(r.n), 0);
   return {
     recentRuns: repo.listRecentRuns(runs).map(toView),

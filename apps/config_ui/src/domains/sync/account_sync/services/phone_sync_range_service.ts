@@ -75,12 +75,6 @@ export const PhoneSyncRangeService = {
     return localDate(nowMs);
   },
 
-  /** "toàn bộ lịch sử" for since_ms 0, the local date otherwise. */
-  describeSince(sinceMs: number | undefined): string {
-    if (sinceMs === undefined) return "—";
-    return sinceMs <= 0 ? "toàn bộ lịch sử" : `từ ${new Date(sinceMs).toLocaleString("vi-VN")}`;
-  },
-
   /**
    * A past phone sync's range as the CLI says it (QA df55bfe #4): "toàn bộ lịch sử", "7 ngày (từ 03/12/2026 17:23)"
    * when it was a whole number of days before `startedAtMs`, otherwise "từ 01/03/2024 00:00". A run starts a little

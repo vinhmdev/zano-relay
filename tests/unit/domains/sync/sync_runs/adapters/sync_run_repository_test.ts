@@ -21,6 +21,27 @@ describe("SyncRunRepository", () => {
     assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE id = ?", id).status, "error");
   });
 
+  test("closeDeadRuns closes running runs whose process is gone, of any account; a live process with an old heartbeat stays running (Mac asleep)", () => {
+    const db = memoryDb();
+    let t = 1_000_000;
+    const runs = new SyncRunRepository(db, () => t);
+    const acc = new SaveAccountUseCase(db, () => t).ensureAccount(OWN_ID);
+    const gone = runs.startRun(acc, "sync", 21, true, 0);
+    const asleep = runs.startRun(acc, "listen", 22);
+    const finished = runs.startRun(acc, "sync", 23);
+    runs.finishRun(finished, "done", {});
+    t += 10 * RUN_STALE_MS;
+    const alive = (pid: number) => pid !== 21;
+    assert.equal(runs.closeDeadRuns(alive), 1);
+    const row = (id: number) => one<{ status: string; error: string | null; finished_at: number | null }>(db, "SELECT status, error, finished_at FROM sync_runs WHERE id = ?", id);
+    assert.deepEqual({ ...row(gone) }, { status: "error", error: "tiến trình chạy lượt này đã dừng giữa chừng (bị tắt, hoặc không còn báo hiệu)", finished_at: t });
+    assert.equal(row(asleep).status, "running", "its next heartbeat renews it");
+    runs.heartbeat(asleep);
+    assert.equal(runs.activeListenRun(acc, alive)?.id, asleep);
+    assert.equal(row(finished).status, "done", "a finished run is never touched");
+    assert.equal(runs.closeDeadRuns(alive), 0);
+  });
+
   test("liveRuns lists live sync and listen runs of any account without marking the dead or stale ones", () => {
     const db = memoryDb();
     let t = 1_000_000;

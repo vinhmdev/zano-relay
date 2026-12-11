@@ -336,6 +336,8 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
         throw err;
       }
       let client: Promise<ZaloClient> | null = null;
+      // one per logged-in session of this instance: Đăng xuất aborts it and starts the next
+      let session = new AbortController();
       const ctx: UiInstanceContext = {
         name, db, config, log, signal: stopping.signal, track, now,
         zalo: () => {
@@ -346,6 +348,12 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
           return client;
         },
         resetZalo: () => { client = null; },
+        sessionSignal: () => AbortSignal.any([stopping.signal, session.signal]),
+        endSession: () => {
+          session.abort(new Error("đã đăng xuất"));
+          session = new AbortController();
+          client = null;
+        },
       };
       const opened = { ctx, close: () => db.close() };
       instances.set(name, opened);

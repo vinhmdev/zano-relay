@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -6,6 +7,7 @@ import path from "node:path";
 import { DaemonLaunchdModule, type DaemonLaunchdDeps } from "../../../src/bootstrap/daemon_launchd_module.ts";
 import { UiModule } from "../../../src/bootstrap/ui_module.ts";
 import { DatabaseAdapter } from "../../../src/core/database/database_adapter.ts";
+import { MigrationAdapter } from "../../../src/core/database/migration_adapter.ts";
 import { LoggerAdapter } from "../../../src/core/logging/logger_adapter.ts";
 import type { LaunchdJobState } from "../../../src/core/process/launchd_adapter.ts";
 import { LaunchdPlistService } from "../../../src/core/process/launchd_plist_service.ts";
@@ -14,6 +16,8 @@ import type { QrLoginDriver } from "../../../src/domains/identity/session/index.
 import { SessionFileRepository } from "../../../src/domains/identity/session/adapters/session_file_repository.ts";
 import { SaveAccountUseCase } from "../../../src/domains/identity/account/index.ts";
 import { ListenerLeaseRepository } from "../../../src/domains/sync/listener_leases/index.ts";
+import { PhoneSyncRequestRepository } from "../../../src/domains/sync/phone_sync_requests/adapters/phone_sync_request_repository.ts";
+import { SyncRunRepository } from "../../../src/domains/sync/sync_runs/index.ts";
 import { isolatedHome, writeConfig } from "../../support/home_fixture.ts";
 import { launchdJob, OWNER_HOME } from "../../support/launchd_fixture.ts";
 import { FakeZaloClient } from "../../support/zalo_client_fake.ts";
@@ -345,6 +349,67 @@ test("without the autostart wired (tests, no launchd) the card's routes are not 
     assert.equal(out.json.is_daemon_removed, false);
     assert.equal(fs.existsSync(SESSION), false);
   } finally {
+    await server.close();
+  }
+});
+
+test("page: Đăng xuất during a background phone pull ends it on the page: 'Các lần đồng bộ gần đây' no longer lists it as running", async () => {
+  resetFiles();
+  SessionFileRepository.saveSession(SESSION, { imei: "i", userAgent: "UA", cookie: [] });
+  const l = fakeLaunchd();
+  await DaemonLaunchdModule.install(config(), l.deps);
+  // a real process stands in for the daemon: launchd's bootout kills it mid-pull, before it can close its own rows
+  const daemon = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  const exited = new Promise<void>((resolve) => daemon.once("exit", () => resolve()));
+  const pid = daemon.pid ?? 0;
+  l.jobs.set(LABEL, { ...l.jobs.get(LABEL)!, pid });
+  const jobs = l.jobs;
+  l.deps.bootout = async (label) => {
+    daemon.kill("SIGKILL");
+    await exited;
+    jobs.delete(label);
+    return { code: 0 };
+  };
+  const db = DatabaseAdapter.openDatabase(path.join(DATA_DIR, "zano-relay.db"));
+  let runId = 0;
+  try {
+    MigrationAdapter.migrate(db);
+    db.exec("UPDATE sync_runs SET status = 'error' WHERE status = 'running'; UPDATE phone_sync_requests SET status = 'cancelled' WHERE status IN ('queued', 'running'); DELETE FROM listener_leases");
+    const account = new SaveAccountUseCase(db).ensureAccount("uid-1");
+    const leases = new ListenerLeaseRepository(db);
+    assert.equal(leases.acquire(account, leases.newHolder("daemon", pid)).acquired, true);
+    const request = new PhoneSyncRequestRepository(db).create(account, Date.now() - 30 * 86_400_000, "daemon");
+    assert.equal(new PhoneSyncRequestRepository(db).claimQueued(pid)?.id, request.id);
+    runId = new SyncRunRepository(db).startRun(account, "sync", pid, true, request.sinceMs);
+    new PhoneSyncRequestRepository(db).setRunId(request.id, runId);
+  } finally {
+    db.close();
+  }
+  const server = await UiModule.startServer({
+    firstInstance: "default", globals: {}, port: 0, log: LoggerAdapter.silentLogger, connect: async () => new FakeZaloClient(),
+    launchdJobState: (label) => l.deps.jobState(label), kickstart: async () => ({ code: 0 }),
+    uiDir: path.join(home, "no-ui"), home, userHome: home, daemonLaunchd: l.deps,
+  });
+  const runOf = async (): Promise<Record<string, unknown> | undefined> => {
+    const runs = (await call(server.port, "GET", "/instances/default/sync")).json.recent_runs as Array<Record<string, unknown>>;
+    return runs.find((r) => r.id === runId);
+  };
+  try {
+    assert.equal((await runOf())?.status, "running", "the daemon is alive and pulling");
+    const out = await call(server.port, "POST", "/instances/default/logout", {});
+    assert.equal(out.status, 200, JSON.stringify(out.json));
+    assert.equal(out.json.is_daemon_removed, true);
+
+    const run = await runOf();
+    assert.equal(run?.status, "error");
+    assert.match(String(run?.reason), /tiến trình chạy lượt này đã dừng giữa chừng/);
+    assert.equal(typeof run?.finished_at, "number");
+    assert.equal((await call(server.port, "GET", `/instances/default/sync-runs/${runId}`)).json.status, "error");
+    const requests = await call(server.port, "GET", "/instances/default/phone-sync-requests");
+    assert.equal(requests.json.open_request, null, "the request of the killed daemon is closed too");
+  } finally {
+    daemon.kill("SIGKILL");
+    await exited;
     await server.close();
   }
 });

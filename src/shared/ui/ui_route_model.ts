@@ -18,6 +18,13 @@ export interface UiInstanceContext {
   resetZalo: () => void;
   /** aborts when the UI process stops (Ctrl+C, SIGTERM): long work ends at its next step */
   signal: AbortSignal;
+  /**
+   * For work that uses the saved session (Đồng bộ ngay, a phone pull run by this page): aborts when the UI process
+   * stops or when `endSession` is called, so that work ends at its next step instead of running on after Đăng xuất.
+   */
+  sessionSignal: () => AbortSignal;
+  /** Đăng xuất: abort the work started on `sessionSignal` and forget the logged-in client */
+  endSession: () => void;
   /** background work the process waits for (bounded) before it closes the database */
   track: (work: Promise<unknown>) => void;
   now: () => number;

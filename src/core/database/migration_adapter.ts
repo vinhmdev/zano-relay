@@ -28,21 +28,23 @@ const FILE_RE = /^(\d{4})_([a-z0-9_]+)\.sql$/;
 
 /**
  * Earlier checksums of applied migrations whose files later changed in a comment only (ADR-0006: the product name in
- * 0001 line 1 and 0003 line 13; the phone sync range ADR renumbered 0008 → 0009 in line 1 of 0008, 0009 and 0010). A
- * database whose `schema_migrations` row holds one of these is treated as holding the current checksum; the row is
- * left as it is, so an older build opening the same database still accepts it. Only an exact sha256 listed here passes; any other difference is refused as before.
+ * 0001 line 1 and 0003 line 13; the phone sync range ADR renumbered 0008 → 0009 in line 1 of 0008, 0009 and 0010),
+ * each paired with the checksum of the file that comment edit produced. A database whose `schema_migrations` row holds
+ * the earlier checksum is treated as holding the current one only while the file still has exactly that paired
+ * checksum: a later real edit of the file changes it, and the earlier checksum is refused again like any other. The
+ * row is left as it is, so an older build opening the same database still accepts it.
  */
-const SUPERSEDED_CHECKSUMS: Readonly<Record<number, readonly string[]>> = {
-  1: ["d9deabb94c0963bb8d40c62d33a94ebc83f3fc2d8bda4cd280304aff4c33b849"],
-  3: ["e991bc3740c5e14491092786c161e1a84d7bec0c863ec94521719a0ff00b4f6c"],
-  8: ["cdce2eeae8ce1ebabc599e516533eb47b8175af9ab9c477a3c5a87cb7deffe0f"],
-  9: ["99a4c1bfec8123019055ca345ed82eedb62dfa7a8f34cfdb765ede4d1f7fd001"],
-  10: ["3d81c24d4b30989651c8137b3b78a938e647e728319d9394a1873d95c4b9cfac"],
+const SUPERSEDED_CHECKSUMS: Readonly<Record<number, ReadonlyArray<{ superseded: string; current: string }>>> = {
+  1: [{ superseded: "d9deabb94c0963bb8d40c62d33a94ebc83f3fc2d8bda4cd280304aff4c33b849", current: "9ef99589955855828c8d504cf697f4343e02277812d12341376e5623eff80429" }],
+  3: [{ superseded: "e991bc3740c5e14491092786c161e1a84d7bec0c863ec94521719a0ff00b4f6c", current: "89e1d95e96da5c6544f81b12f6c9ddd826e61c1b1ca3dc578c430dfd5af23e1a" }],
+  8: [{ superseded: "cdce2eeae8ce1ebabc599e516533eb47b8175af9ab9c477a3c5a87cb7deffe0f", current: "3c86b4dfbf59cf09252d53a086eb3e3cde0aa59d76be4813b8f966746f526588" }],
+  9: [{ superseded: "99a4c1bfec8123019055ca345ed82eedb62dfa7a8f34cfdb765ede4d1f7fd001", current: "262057d9db4ffd3676e90d7287346b22b99d99cf510566b16fdb507fcdf80ce0" }],
+  10: [{ superseded: "3d81c24d4b30989651c8137b3b78a938e647e728319d9394a1873d95c4b9cfac", current: "66f4935c4bcda0d609e317149212e638c804660f84020cdb2346bbbae751ff74" }],
 };
 
-/** The stored checksum matches the file: equal, or an earlier checksum of the same version listed above. */
+/** The stored checksum matches the file: equal, or a listed earlier checksum of that version whose paired current checksum is the file's. */
 const checksumMatches = (m: Migration, stored: string): boolean =>
-  stored === m.checksum || (SUPERSEDED_CHECKSUMS[m.version]?.includes(stored) ?? false);
+  stored === m.checksum || (SUPERSEDED_CHECKSUMS[m.version]?.some((p) => p.superseded === stored && p.current === m.checksum) ?? false);
 
 /**
  * First-line directive for a migration that rebuilds a table referenced by foreign keys
@@ -88,7 +90,7 @@ function applied(db: Db): Map<number, AppliedRow> {
  * Apply every pending migration, each in its own transaction together with its
  * schema_migrations row. Re-running is a no-op. An already-applied migration whose
  * file changed is refused (checksum mismatch) instead of silently diverging, unless the stored checksum is a listed
- * earlier one of that version (SUPERSEDED_CHECKSUMS).
+ * earlier one of that version and the file is still the comment-only edit paired with it (SUPERSEDED_CHECKSUMS).
  * Safe when several processes start on a fresh database at once: whether a version is
  * applied is re-checked inside BEGIN IMMEDIATE (which holds the write lock), so only one
  * process applies it and the others skip it.

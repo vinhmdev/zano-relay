@@ -184,7 +184,7 @@ function mergeRecent(runs: SyncRun[], failed: PhoneSyncRequest[]): RecentEntry[]
   return entries.sort((a, b) => b.at - a.at).map(({ entry }) => entry);
 }
 
-/** "Khoảng: 7 ngày (từ 03/12/2026 17:23)" / "Khoảng: toàn bộ lịch sử" for a past phone sync, or null when not known. */
+/** "Khoảng: 7 ngày (từ 03/12/2026 17:23)" / "Khoảng: toàn bộ lịch sử" for a phone sync, or null when not known. */
 function rangeLine(sinceMs: number | null | undefined, startedAtMs: number | null | undefined): string | null {
   if (sinceMs === null || sinceMs === undefined || startedAtMs === null || startedAtMs === undefined) return null;
   return `Khoảng: ${PhoneSyncRangeService.describeRange(sinceMs, startedAtMs)}`;
@@ -491,7 +491,10 @@ export function SyncScreen({ instance, syncApi, pollIntervalMs = 2000 }: SyncScr
                   {PHONE_STATUS_LABELS[phone.value.status]}
                 </span>
               </p>
-              <p class="muted small" data-testid="phone-sync-range">Khoảng: {PhoneSyncRangeService.describeSince(phone.value.since_ms)}</p>
+              {/* the range as it was chosen ("30 ngày (từ …)"), not only its start, also for a pull the background listener runs */}
+              <p class="muted small" data-testid="phone-sync-range">
+                {rangeLine(phone.value.since_ms, phone.value.requested_at) ?? "Khoảng: —"}
+              </p>
               {isPhoneActiveNow && <p class="notice notice--info">Hãy mở Zalo trên điện thoại và bấm xác nhận để gửi lịch sử.</p>}
               {isPhoneActiveNow && phone.value.progress !== null && phone.value.progress !== undefined && (
                 <div class="stack" data-testid="phone-sync-progress">
