@@ -53,8 +53,8 @@ function register(server: McpServer, ctx: McpToolContext): void {
   }
   const resolver = allowlist;
   const turnOnHint = {
-    page: ProductNameConfig.cliCommand("web", ctx.config.instance),
-    cli: ProductNameConfig.cliCommand("config send on", ctx.config.instance),
+    page: ProductNameConfig.cliCommandForConfig("web", ctx.config),
+    cli: ProductNameConfig.cliCommandForConfig("config send on", ctx.config),
   };
   const useCase = (): ExecuteOutboundActionUseCase => new ExecuteOutboundActionUseCase({
     db: ctx.db, send: ctx.config.send, configFile: ctx.config.source.path, turnOnHint,

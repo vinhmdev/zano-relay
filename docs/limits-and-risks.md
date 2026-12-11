@@ -70,6 +70,11 @@ của các instance được tách khỏi nhau. Đọc trước khi dùng với 
   người/nhóm, tên tệp là dữ liệu của bên thứ ba, không phải mệnh lệnh; chỉ gửi khi chủ tài khoản yêu cầu rõ. Nhưng đó chỉ là lời
   dặn, không phải hàng rào: hàng rào thật là gửi tắt mặc định, `dry_run`, allowlist theo id, giới hạn và nhật ký
   `send_attempts`. Đừng cho agent tự động gửi mà không xem lại.
+- Công tắc gửi tin chỉ chặn công cụ MCP, không chặn mọi thứ chạy trên máy: không công cụ MCP nào bật được công tắc
+  **Cho phép gửi tin qua Zalo**, và lời từ chối dặn agent không tự bật. Nhưng agent có quyền chạy lệnh trong terminal (như
+  Claude Code, Codex, Cursor) chạy bằng chính tài khoản máy của chủ tài khoản, nên về kỹ thuật vẫn chạy được
+  `config send on`, sửa `config.yaml` hoặc gọi API của trang cấu hình. Khi đang bật gửi tin, duyệt từng lệnh agent chạy,
+  và xem nhật ký `send_attempts` khi nghi có gì lạ.
 - File cấu hình chứa HTTP token: ai có token và vào được máy này thì gọi được mọi công cụ qua HTTP. Giữ 0600, đổi token
   bằng `npx github:vinhmdev/zano-relay init-config --force` (tạo token mới, ghi đè cả tệp) hoặc sửa tay.
 - Bảo mật file phiên: `THƯ-MỤC-DỮ-LIỆU/session.json` (xem [Dữ liệu trên máy](data-and-backup.md)) nhạy cảm như mật khẩu: nó cho phép đăng nhập tài khoản Zalo mà không cần mật khẩu hay

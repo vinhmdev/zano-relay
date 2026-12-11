@@ -100,7 +100,7 @@ function withTimeout<T>(work: Promise<T>, ms: number, reason: string): Promise<T
 /**
  * The single path every write goes through: send switch (config.yaml, re-read) → target and allowlist → action checks → dry run or
  * rate limit (audited as pending in the same transaction) → login and account check → shared
- * pacing → zca-js call → audit result, and sent messages stored with source 'sent' so the
+ * pacing → send switch again → zca-js call → audit result, and sent messages stored with source 'sent' so the
  * listener's echo of the same msgId merges into that row.
  */
 export class ExecuteOutboundActionUseCase {
@@ -130,9 +130,11 @@ export class ExecuteOutboundActionUseCase {
     }
     if (isEnabled) return null;
     const { page, cli } = this.deps.turnOnHint;
-    return `Gửi tin qua Zalo đang tắt (send.enabled: false). Chỉ chủ tài khoản bật được: công tắc "Cho phép gửi tin qua Zalo" ở mục `
-      + `Tổng quan của trang cấu hình (${page}), hoặc lệnh ${cli}. Agent không tự bật được; nếu cần gửi, hãy báo chủ tài khoản. `
-      + "(Sending to Zalo is turned off by the owner; agents cannot turn it on.)";
+    // addressed to the agent: the commands are for the owner to read, an agent with a shell must not run them (ADR-0010 §6)
+    return "Gửi tin qua Zalo đang tắt (send.enabled: false). Đây là công tắc của chủ tài khoản: agent không được tự bật, "
+      + "không chạy lệnh bật, không sửa config.yaml, không gọi API của trang cấu hình. Hãy dừng việc gửi và báo chủ tài khoản. "
+      + `Chủ tài khoản bật ở công tắc "Cho phép gửi tin qua Zalo", mục Tổng quan của trang cấu hình (${page}), hoặc bằng lệnh ${cli}. `
+      + "(Sending to Zalo is turned off by the owner. Do not turn it on yourself, by command, config edit or API; ask the owner.)";
   }
 
   /** Refuse and audit a write before its target is even looked up when sending is off; null when it may go on. */
@@ -187,6 +189,9 @@ export class ExecuteOutboundActionUseCase {
         throw new OutboundRefusedError("hội thoại thuộc tài khoản Zalo khác với tài khoản đang đăng nhập");
       }
       await this.deps.pacer(client.ownId).wait();
+      // the owner may have turned sending off while this write waited for login or its turn in the pacer
+      const lateRefusal = this.sendSwitchRefusal();
+      if (lateRefusal !== null) throw new OutboundRefusedError(lateRefusal);
       const out = await prepared.run(client);
       this.attempts.finish(slot.attemptId, "sent", { resultMsgId: out.resultMsgId, messageId: out.messageId });
       return { status: "sent", attemptId: slot.attemptId, action: req.action, preview: prepared.preview, messageId: out.messageId, resultMsgId: out.resultMsgId };

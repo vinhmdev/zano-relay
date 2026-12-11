@@ -17,3 +17,13 @@ test("QA F3: advice commands carry --instance <name> for a named instance only",
   assert.equal(cliCommand("db:migrate", { name: "default", isDefault: true }), "npx github:vinhmdev/zano-relay db:migrate");
   assert.equal(cliCommand("mcp --read-only", { name: "work", isDefault: false }), "npx github:vinhmdev/zano-relay --instance work mcp --read-only");
 });
+
+test("ADR-0010: a command for a config file given by path carries --config, single-quoted so it pastes into a shell as it is", () => {
+  const { cliCommandForConfig } = ProductNameConfig;
+  const instance = { name: "default", isDefault: true, configFile: "/h/.config/zano-relay/config.yaml" };
+  assert.equal(cliCommandForConfig("config send on", { instance, source: { path: instance.configFile } }), "npx github:vinhmdev/zano-relay config send on");
+  assert.equal(
+    cliCommandForConfig("config send on", { instance, source: { path: "/h/my $dir/it's `x`.yaml" } }),
+    "npx github:vinhmdev/zano-relay --config '/h/my $dir/it'\\''s `x`.yaml' config send on",
+  );
+});

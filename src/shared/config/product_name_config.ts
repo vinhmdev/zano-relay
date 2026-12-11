@@ -33,5 +33,16 @@ function cliCommand(subcommand: string, instance: { name: string; isDefault: boo
   return `${NPX_COMMAND}${instance.isDefault ? "" : ` --instance ${instance.name}`} ${subcommand}`;
 }
 
+/**
+ * `cliCommand` for a command that must act on the config file this process loaded: adds `--config '<file>'` when that
+ * file is not the instance's own config.yaml (given by `--config` or `$ZANO_RELAY_CONFIG`), so the command edits the
+ * same file. Single-quoted for a POSIX shell, so a path with spaces, `$` or a backtick pastes as it is.
+ */
+function cliCommandForConfig(subcommand: string, config: { instance: { name: string; isDefault: boolean; configFile: string }; source: { path: string } }): string {
+  const own = config.source.path === config.instance.configFile;
+  const quoted = `'${config.source.path.replaceAll("'", `'\\''`)}'`;
+  return cliCommand(own ? subcommand : `--config ${quoted} ${subcommand}`, config.instance);
+}
+
 /** Product and machine names, the one rule that reads a setting from the environment, and instance-aware commands. */
-export const ProductNameConfig = { envName, readEnv, cliCommand } as const;
+export const ProductNameConfig = { envName, readEnv, cliCommand, cliCommandForConfig } as const;

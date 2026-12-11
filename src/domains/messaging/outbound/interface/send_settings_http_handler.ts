@@ -31,7 +31,7 @@ function sendSettingsJson(s: SendSettings, ctx: UiInstanceContext, problem: stri
     default_group_mode: "blocked",
     default_group_trigger: "mention_only",
     allowlist_count: s.allowlistCount,
-    cli_command: ProductNameConfig.cliCommand("config send on|off", ctx.config.instance),
+    cli_command: ProductNameConfig.cliCommandForConfig("config send on|off", ctx.config),
     config: {
       is_dry_run: s.isDryRun, per_minute: s.perMinute, per_hour: s.perHour, upload_dirs: s.uploadDirs, config_file: s.configFile,
       is_allowlist_ignored: false,
@@ -50,13 +50,13 @@ function describe(ctx: UiInstanceContext): Record<string, unknown> {
   try {
     return sendSettingsJson(GetSendSettingsUseCase.execute(ctx.config.source.path), ctx, null);
   } catch (err) {
-    if (!(err instanceof ConfigError)) throw err;
+    // any read error (broken file, wrong mode, a folder this process may not read): the card shows it, the page still loads
     const send = ctx.config.send;
     const atStart: SendSettings = {
       isEnabled: false, isDryRun: send.dryRun, perMinute: send.perMinute, perHour: send.perHour, allowlistCount: send.allowlist.length,
       uploadDirs: send.uploadDirs, configFile: ctx.config.source.path,
     };
-    return sendSettingsJson(atStart, ctx, err.message);
+    return sendSettingsJson(atStart, ctx, err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -75,7 +75,9 @@ function routes(): UiRoute[] {
         try {
           SetSendEnabledUseCase.execute(ctx.config.source.path, body.is_send_enabled, "owner_ui", ctx.log);
         } catch (err) {
-          if (err instanceof ConfigError) throw new UiHttpError(409, "refused", `Không ghi được công tắc gửi tin: ${err.message}`);
+          // a broken or loose file, or one the file system refuses (EACCES, EPERM): refused, not a server error
+          const isFileError = err instanceof ConfigError || typeof (err as NodeJS.ErrnoException).code === "string";
+          if (isFileError) throw new UiHttpError(409, "refused", `Không ghi được công tắc gửi tin: ${(err as Error).message}`);
           throw err;
         }
         return json(describe(ctx));

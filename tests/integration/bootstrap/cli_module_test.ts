@@ -515,7 +515,7 @@ test("config send [on|off] shows and flips the send switch in config.yaml (comme
     writePrivateFile(cfg, Buffer.from("# của tôi\nsend:\n  enabled: false # tắt\n  dry_run: true\n"));
     await h.run(data, "--config", cfg, "config", "send");
     assert.match(h.out.join("\n"), /Gửi tin qua Zalo: TẮT \(send\.enabled trong .*send\.yaml\)/);
-    assert.match(h.out.join("\n"), /Đổi: npx github:vinhmdev\/zano-relay config send on/);
+    assert.ok(h.out.join("\n").includes(`Đổi: npx github:vinhmdev/zano-relay --config '${cfg}' config send on`), "given by --config, so the hint keeps it");
     h.out.length = 0;
     await h.run(data, "--config", cfg, "config", "send", "on");
     const shown = h.out.join("\n");

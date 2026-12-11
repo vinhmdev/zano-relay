@@ -258,10 +258,19 @@ test("send switch (ADR-0010): GET shows send.enabled as the file says now; PUT w
     assert.equal(broken.json?.is_send_enabled, false);
     assert.match(str(broken.json?.config_problem), /chmod 600/);
     assert.match(fs.readFileSync(CONFIG, "utf8"), /enabled: false/);
+
+    // a file this process may not read at all (EACCES): the overview still loads and names it; the PUT is refused, not a 500
+    fs.chmodSync(CONFIG, 0o000);
+    const status = await s.api("GET", "/instances/default/status");
+    assert.equal(status.status, 200, status.body);
+    assert.equal(status.json?.send?.is_send_enabled, false);
+    assert.match(str(status.json?.send?.config_problem), /EACCES/);
+    const unreadable = await s.api("PUT", "/instances/default/send-settings", { is_send_enabled: true });
+    assert.equal(unreadable.status, 409, unreadable.body);
   } finally {
     await s.server.close();
-    fs.writeFileSync(CONFIG, original);
     fs.chmodSync(CONFIG, 0o600);
+    fs.writeFileSync(CONFIG, original);
   }
 });
 

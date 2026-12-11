@@ -33,8 +33,10 @@ describe("SendSwitchScreen (ADR-0010)", () => {
     await screen.findByTestId("send-switch-meaning");
     fireEvent.click(screen.getByRole("switch"));
     expect(screen.getByTestId("send-switch-confirm").textContent).toContain("Agent sẽ gửi được tin thay bạn tới 2 hội thoại");
+    expect(document.activeElement, "focus moves to the question").toBe(screen.getByRole("button", { name: "Bật gửi tin" }));
     fireEvent.click(screen.getByRole("button", { name: "Huỷ" }));
     expect(screen.queryByTestId("send-switch-confirm")).toBeNull();
+    expect(document.activeElement, "and back to the switch").toBe(screen.getByRole("switch"));
     expect(requests.filter((r) => r.method === "PUT")).toHaveLength(0);
 
     fireEvent.click(screen.getByRole("switch"));

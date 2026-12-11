@@ -1996,7 +1996,7 @@ export interface components {
         /** @description Phase A accepts `is_send_enabled` (required) and an optional `version` 0; the mode fields are phase B (422 until then). With source config the switch is a plain on/off: the last write wins. */
         SendSettingsUpdate: {
             version?: number;
-            is_send_enabled?: boolean;
+            is_send_enabled: boolean;
             default_user_mode?: components["schemas"]["SendMode"];
             default_group_mode?: components["schemas"]["SendMode"];
             default_group_trigger?: components["schemas"]["GroupTrigger"];

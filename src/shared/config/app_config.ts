@@ -247,6 +247,9 @@ const readTextOrNull = (file: string): string | null => (fs.existsSync(file) ? f
  * Returns false when the file already said so (it is then not touched).
  */
 function setConfigValue(file: string, keyPath: readonly [string, ...string[]], value: boolean | number | string): boolean {
+  const isLink = fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+  // a symlink whose target is gone: writing would replace the link with a plain file, so leave it to the owner
+  if (isLink && !fs.existsSync(file)) throw new ConfigError(`${file} là symlink trỏ tới file không tồn tại (${fs.readlinkSync(file)}); không ghi.`);
   const target = fs.existsSync(file) ? fs.realpathSync(file) : file;
   for (let attempt = 1; ; attempt++) {
     if (fs.existsSync(target)) readConfigFile(target);
@@ -254,10 +257,12 @@ function setConfigValue(file: string, keyPath: readonly [string, ...string[]], v
     const doc = YAML.parseDocument(before ?? CREATED_CONFIG_HEADER);
     if (doc.errors.length > 0) throw new ConfigError(`${target}: YAML không hợp lệ: ${doc.errors[0]?.message ?? ""}`);
     const parent = keyPath.slice(0, -1);
-    // `send:` with nothing under it is a null value, not a map: give it one before setting the key inside
+    // a parent section the file does not have yet (e.g. no `send:` at all) is created as a map
     if (parent.length > 0 && !YAML.isMap(doc.getIn(parent, true))) doc.setIn(parent, doc.createNode({}));
     doc.setIn(keyPath, value);
-    const after = doc.toString();
+    // no line folding and no padding inside [a, b], so every line but the edited one comes out as it went in
+    const text = doc.toString({ lineWidth: 0, flowCollectionPadding: false });
+    const after = before?.includes("\r\n") ? text.replace(/\r?\n/g, "\r\n") : text;
     if (after === before) return false;
     const check = ConfigFileSchema.safeParse(YAML.parse(after) ?? {});
     if (!check.success) throw new ConfigError(`${target}: đổi ${keyPath.join(".")} làm file không hợp lệ (${check.error.issues[0]?.message ?? ""}); không ghi.`);
@@ -401,7 +406,7 @@ send:
   # Công tắc "Cho phép gửi tin qua Zalo", TẮT mặc định. Bật/tắt ở mục Tổng quan của trang cấu hình
   # (${NPX_COMMAND} web) hoặc bằng lệnh ${NPX_COMMAND} config send on|off; có hiệu lực ngay với mọi
   # agent đang chạy. Khi false, các công cụ gửi (send_message, send_image, send_file, react_to_message,
-  # undo_message, mark_conversation_read) từ chối mọi lần gọi. Agent không tự bật được.
+  # undo_message, mark_conversation_read) từ chối mọi lần gọi. Không công cụ MCP nào bật được.
   enabled: false
   # Khi true: kiểm tra mọi thứ, ghi nhật ký send_attempts nhưng KHÔNG gửi thật.
   dry_run: true

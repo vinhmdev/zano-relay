@@ -7,22 +7,13 @@ import { ProductNameConfig } from "../../../../shared/config/product_name_config
 import type { McpToolContext } from "../../../../shared/mcp/mcp_tool_context_model.ts";
 import { READ_ONLY_TOOL as READ_ONLY, ToolResultService } from "../../../../shared/mcp/tool_result_service.ts";
 import { describeConversation, ResolveConversationUseCase } from "../../../messaging/conversations/index.ts";
-import { GetSendSettingsUseCase, ListAllowlistBindingsUseCase } from "../../../messaging/outbound/index.ts";
+import { ListAllowlistBindingsUseCase } from "../../../messaging/outbound/index.ts";
 import { AccountSyncBusyError, type AccountSyncSummary } from "../models/account_sync_summary_model.ts";
 import { GetSyncStatusUseCase } from "../usecases/get_sync_status_usecase.ts";
 import { GetArchiveCoverageUseCase } from "../usecases/get_archive_coverage_usecase.ts";
 import type { SyncRunKind } from "../../sync_runs/index.ts";
 import type { ArchiveCoverage } from "../models/archive_coverage_model.ts";
 import { SyncNowUseCase, type SyncTarget } from "../usecases/sync_now_usecase.ts";
-
-/** `send.enabled` as config.yaml says now; a file that cannot be read counts as off, as it does for every write. */
-function sendSwitchNow(configFile: string): boolean {
-  try {
-    return GetSendSettingsUseCase.execute(configFile).isEnabled;
-  } catch {
-    return false;
-  }
-}
 
 const { ok, fail, timestamp, resolved } = ToolResultService;
 
@@ -195,8 +186,8 @@ function register(server: McpServer, ctx: McpToolContext): void {
       archive_mode: read.archive_mode,
       ...(read.warning ? { archive_warning: read.warning } : {}),
       send: {
-        // the send switch as config.yaml says now (re-read at every write, ADR-0010); unreadable counts as off, as for writes
-        enabled: sendSwitchNow(ctx.config.source.path), dry_run: ctx.config.send.dryRun, per_minute: ctx.config.send.perMinute, per_hour: ctx.config.send.perHour,
+        // no `enabled`: the send switch is the owner's (page and CLI only); an agent learns it is off from a refusal (ADR-0010)
+        dry_run: ctx.config.send.dryRun, per_minute: ctx.config.send.perMinute, per_hour: ctx.config.send.perHour,
         // read-only here: only the owner resets a binding (`zano-relay allowlist --reset`)
         allowlist: ListAllowlistBindingsUseCase.execute(ctx.db, ctx.config.send.allowlist).entries.map((e) => ({
           entry: e.entry, kind: e.kind,

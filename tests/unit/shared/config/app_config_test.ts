@@ -370,3 +370,51 @@ test("setConfigValue (ADR-0010): edits one key in place, keeps comments and the 
   assert.throws(() => AppConfig.setConfigValue(typed, ["send", "per_minute"], 999), /không hợp lệ/);
   assert.equal(fs.readFileSync(typed, "utf8"), "send:\n  enabled: false\n");
 });
+
+test("setConfigValue (ADR-0010): the init-config file changes on exactly one line; long values, CRLF and a dangling symlink are kept", () => {
+  const dir = fs.mkdtempSync(path.join(home, "set-lines-"));
+  const example = AppConfig.exampleConfigYaml(path.join(dir, "data"), "t".repeat(43));
+  const file = writeConfig(path.join(dir, "example.yaml"), example);
+  AppConfig.setConfigValue(file, ["send", "enabled"], true);
+  const before = example.split("\n");
+  const after = fs.readFileSync(file, "utf8").split("\n");
+  assert.equal(after.length, before.length);
+  const changed = before.flatMap((line, i) => (line === after[i] ? [] : [[line.trim(), after[i]?.trim()]]));
+  assert.deepEqual(changed, [["enabled: false", "enabled: true"]], "only the switch line, flow lists such as [zdn.vn, …] untouched");
+
+  // a long quoted value is not folded, and CRLF line endings stay CRLF
+  const url = `"https://example.com/hook/${"x".repeat(120)}"`;
+  const crlf = writeConfig(path.join(dir, "crlf.yaml"), `notify:\r\n  webhook_url: ${url}\r\nsend:\r\n  enabled: false\r\n`);
+  AppConfig.setConfigValue(crlf, ["send", "enabled"], true);
+  assert.equal(fs.readFileSync(crlf, "utf8"), `notify:\r\n  webhook_url: ${url}\r\nsend:\r\n  enabled: true\r\n`);
+
+  // a symlink whose target is gone stays a symlink: refused, nothing written
+  const dangling = path.join(dir, "dangling.yaml");
+  fs.symlinkSync(path.join(dir, "gone.yaml"), dangling);
+  assert.throws(() => AppConfig.setConfigValue(dangling, ["send", "enabled"], true), /symlink trỏ tới file không tồn tại/);
+  assert.ok(fs.lstatSync(dangling).isSymbolicLink());
+  assert.equal(fs.existsSync(path.join(dir, "gone.yaml")), false);
+});
+
+test("setConfigValue (ADR-0010): another writer's change between read and write is kept (the edit is redone); one that never stops is refused", (t) => {
+  const dir = fs.mkdtempSync(path.join(home, "set-race-"));
+  const file = writeConfig(path.join(dir, "config.yaml"), "send:\n  enabled: false\n  per_minute: 5\n");
+  const realRead = fs.readFileSync;
+  const real = fs.realpathSync(file); // the edit works on the resolved path (the temp HOME may sit under a symlink)
+  let reads = 0;
+  // readConfigFile, then the text the edit starts from, then the check just before writing: the other writer saves in between
+  const once = t.mock.method(fs, "readFileSync", ((p: fs.PathOrFileDescriptor, o?: unknown) => {
+    if (p === real && ++reads === 3) fs.writeFileSync(file, "send:\n  enabled: false\n  per_minute: 7\n");
+    return realRead(p, o as BufferEncoding);
+  }) as typeof fs.readFileSync);
+  assert.equal(AppConfig.setConfigValue(file, ["send", "enabled"], true), true);
+  once.mock.restore();
+  assert.equal(realRead(file, "utf8"), "send:\n  enabled: false\n  per_minute: 7\n".replace("enabled: false", "enabled: true"));
+
+  let n = 0;
+  t.mock.method(fs, "readFileSync", ((p: fs.PathOrFileDescriptor, o?: unknown) => {
+    if (p === real) fs.writeFileSync(file, `send:\n  enabled: false\n  per_minute: ${10 + (n++ % 20)}\n`);
+    return realRead(p, o as BufferEncoding);
+  }) as typeof fs.readFileSync);
+  assert.throws(() => AppConfig.setConfigValue(file, ["send", "enabled"], true), /đang bị chương trình khác sửa liên tục/);
+});

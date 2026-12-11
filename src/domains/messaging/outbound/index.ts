@@ -8,6 +8,5 @@ export { AllowlistHandler } from "./interface/allowlist_handler.ts";
 export { SendSettingsHandler } from "./interface/send_settings_handler.ts";
 export { SendSettingsHttpHandler } from "./interface/send_settings_http_handler.ts";
 export { ListAllowlistBindingsUseCase } from "./usecases/list_allowlist_bindings_usecase.ts";
-export { GetSendSettingsUseCase } from "./usecases/get_send_settings_usecase.ts";
 
 export const OUTBOUND_OWNED_TABLES = ["send_attempts", "allowlist_bindings"] as const;

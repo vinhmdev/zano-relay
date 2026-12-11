@@ -37,7 +37,8 @@ is the master switch above them and is built now on its own.
    each write tool refuses before it looks anything up, audits the refusal in `send_attempts` (`account_id` NULL), and
    says in Vietnamese (with one English sentence) that only the owner turns sending on, naming the config page and the
    exact `config send on` command for the instance. So a change reaches running stdio servers and the daemon's HTTP MCP
-   at their next call, with no restart. `get_sync_status` reports the switch as the file says now.
+   at their next call, with no restart. The switch is read again just before the Zalo call, after login and the shared
+   pacer, so a write already waiting when the owner turns sending off is refused too.
 4. **Only the owner flips it, from two places.**
    - The config page: a full-width card first on **Tổng quan**, a `role="switch"` toggle labelled "Cho phép gửi tin qua
      Zalo" with its state. Turning on asks once more on the card (never a browser dialog); turning off is immediate. The
@@ -46,11 +47,21 @@ is the master switch above them and is built now on its own.
      server's existing Host, Origin, Sec-Fetch-Site and JSON checks (ADR-0007 §3).
    - The CLI: `npx github:vinhmdev/zano-relay config send [on|off]` (no argument shows the state).
    - **No MCP tool reads or changes it** (owner decision, item 379). An agent learns it is off only from a refusal.
+     `get_sync_status` reports `dry_run`, the limits and the allowlist under `send`, but not `enabled`.
 5. **Writing config.yaml keeps the owner's file**: `AppConfig.setConfigValue` edits the YAML document in place (comments,
    key order and every other value kept), validates the result against the schema, writes atomically (temp file and
    rename) with mode 0600, follows a symlink to its target, never rewrites a file that is broken or readable by others,
    and redoes the edit when another writer changed the file in between (up to three tries). The same value again leaves
-   the file untouched. A missing config.yaml (a default instance never initialised) is created with only this key.
+   the file untouched. A missing config.yaml (a default instance never initialised) is created with only this key. Output
+   has no line folding and no padding inside flow lists (`[a, b]`), and keeps CRLF line endings, so on the `init-config`
+   file only the edited line changes; the `yaml` library still collapses several spaces before an end-of-line comment to
+   one. A dangling symlink is refused rather than replaced by a plain file.
+
+6. **What the switch does not stop.** It closes every MCP path; it is not a boundary against a process running as the
+   owner's OS user, which could always edit config.yaml (or run `config send on`, or call the page API with forged
+   headers, which only stop browsers). The refusal is therefore addressed to the agent: it names the page and the
+   command for the owner and tells the agent not to run them, edit the file or call the API, and to ask the owner.
+   [Limits and risks](../limits-and-risks.md#rủi-ro) says the same to the owner.
 
 ## Why config.yaml and not the database
 
@@ -63,7 +74,7 @@ owner keeps one place for the setting, the one the CLI, the docs and his existin
 ## Consequences
 
 - Positive: the owner turns sending on and off from the page or one command, effective at once for every agent; the
-  default stays off; agents cannot turn it on.
+  default stays off; no MCP tool can turn it on (an agent with a shell as the owner's user still could, point 6).
 - Agents now see the six write tools in every non-read-only server, even with sending off; each call is refused and
   audited. Agent processes started with a build from before this change still decide at their start; they pick up the
   live switch after one restart.

@@ -12,7 +12,7 @@ import { PNG } from "pngjs";
 import { HttpConfigError, HttpPortInUseError, McpModule } from "../../../src/bootstrap/mcp_module.ts";
 import { DatabaseAdapter } from "../../../src/core/database/database_adapter.ts";
 import { MigrationAdapter } from "../../../src/core/database/migration_adapter.ts";
-import { AppConfig } from "../../../src/shared/config/app_config.ts";
+import { AppConfig, type ResolvedConfig } from "../../../src/shared/config/app_config.ts";
 import { MessageMapper } from "../../../src/domains/messaging/messages/index.ts";
 import { ListenerLeaseRepository } from "../../../src/domains/sync/listener_leases/index.ts";
 import { SyncRunRepository } from "../../../src/domains/sync/sync_runs/index.ts";
@@ -357,14 +357,16 @@ describe("MCP write tools: the send switch (send.enabled, re-read on every write
         const reason = String(r.data.reason);
         assert.match(reason, /Gửi tin qua Zalo đang tắt/, name);
         assert.match(reason, /Cho phép gửi tin qua Zalo/, name);
-        assert.match(reason, /npx github:vinhmdev\/zano-relay web/, name);
-        assert.match(reason, /npx github:vinhmdev\/zano-relay config send on/, name);
-        assert.match(reason, /Agent không tự bật được/, name);
+        // this server loaded its config.yaml by path, so the commands carry --config to edit that same file
+        assert.ok(reason.includes(`(npx github:vinhmdev/zano-relay --config '${s.config.source.path}' web)`), name);
+        assert.ok(reason.includes(`npx github:vinhmdev/zano-relay --config '${s.config.source.path}' config send on.`), name);
+        assert.match(reason, /agent không được tự bật, không chạy lệnh bật, không sửa config\.yaml/, name);
+        assert.match(reason, /Hãy dừng việc gửi và báo chủ tài khoản/, name);
       }
       assert.equal(count(s.db, "send_attempts", "status = 'refused' AND account_id IS NULL"), calls.length);
       assert.equal(s.client.calls.length, 0, "no Zalo call at all, not even a login");
       const st = await callTool(s.mcp, "get_sync_status");
-      assert.equal((st.data.send as { enabled: boolean }).enabled, false);
+      assert.equal("enabled" in (st.data.send as Record<string, unknown>), false, "no MCP tool reads the switch");
     } finally {
       await s.done();
     }
@@ -382,7 +384,6 @@ describe("MCP write tools: the send switch (send.enabled, re-read on every write
       const sent = await callTool(s.mcp, "send_message", { conversation: "Nguyễn Văn Đạt", text: "2" });
       assert.equal(sent.data.status, "sent", JSON.stringify(sent.data));
       assert.equal(s.client.count("sendMessage"), 1);
-      assert.equal(((await callTool(s.mcp, "get_sync_status")).data.send as { enabled: boolean }).enabled, true, "get_sync_status reads the switch now");
       flip(false);
       const again = await callTool(s.mcp, "send_message", { conversation: "Nguyễn Văn Đạt", text: "3" });
       assert.equal(again.data.status, "refused");
@@ -399,23 +400,50 @@ describe("MCP write tools: the send switch (send.enabled, re-read on every write
     }
   });
 
-  test("a named instance's refusal names its own commands (--instance)", async () => {
+  test("a write already waiting for its turn in the pacer when the owner turns sending off is refused, not sent", async () => {
+    let flipOffWhileWaiting = (): void => {};
+    const s = await setup(SEND_ON(["Nguyễn Văn Đạt"]), [], { sleep: async () => { flipOffWhileWaiting(); } });
+    try {
+      const file = s.config.source.path;
+      assert.equal((await callTool(s.mcp, "send_message", { conversation: "Nguyễn Văn Đạt", text: "1" })).data.status, "sent");
+      // the second write passes the first check, then waits ≥1.5 s for the shared pacer: the owner flips the switch then
+      flipOffWhileWaiting = () => fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("enabled: true", "enabled: false"));
+      const late = await callTool(s.mcp, "send_message", { conversation: "Nguyễn Văn Đạt", text: "2" });
+      assert.equal(late.data.status, "refused", JSON.stringify(late.data));
+      assert.match(String(late.data.reason), /Gửi tin qua Zalo đang tắt/);
+      assert.equal(s.client.count("sendMessage"), 1, "the waiting write never reached Zalo");
+      assert.equal(count(s.db, "send_attempts", "status = 'refused' AND account_id IS NOT NULL"), 1, "audited on its reserved row, not counted against the limits");
+    } finally {
+      await s.done();
+    }
+  });
+
+  test("the refusal names the commands that edit the same file: --instance for a named instance, --config for a file given by path", async () => {
     const tmp = tempDir();
     const db = memoryDb();
-    try {
-      await seedArchive(db);
-      const file = path.join(tmp.dir, "config.yaml");
-      fs.writeFileSync(file, "data_dir: ./data\n", { mode: 0o600 });
-      const config = AppConfig.loadAppConfig({ config: file, instance: "work" }, { env: {}, home: tmp.dir, cwd: tmp.dir });
-      const t = testContext(db, config);
-      const client = await connectInMemory(t.ctx);
+    const reasonFor = async (config: ResolvedConfig): Promise<string> => {
+      const client = await connectInMemory(testContext(db, config).ctx);
       try {
-        const r = await callTool(client, "send_message", { conversation: "Nguyễn Văn Đạt", text: "x" });
-        assert.match(String(r.data.reason), /npx github:vinhmdev\/zano-relay --instance work config send on/);
-        assert.match(String(r.data.reason), /npx github:vinhmdev\/zano-relay --instance work web/);
+        return String((await callTool(client, "send_message", { conversation: "Nguyễn Văn Đạt", text: "x" })).data.reason);
       } finally {
         await client.close();
       }
+    };
+    try {
+      await seedArchive(db);
+      const where = { env: {}, home: tmp.dir, cwd: tmp.dir };
+      const own = AppConfig.resolveInstance({ instance: "work" }, where).configFile;
+      fs.mkdirSync(path.dirname(own), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(own, "send:\n  enabled: false\n", { mode: 0o600 });
+      const named = await reasonFor(AppConfig.loadAppConfig({ instance: "work" }, where));
+      assert.match(named, /lệnh npx github:vinhmdev\/zano-relay --instance work config send on\./);
+      assert.match(named, /\(npx github:vinhmdev\/zano-relay --instance work web\)/);
+
+      const given = path.join(tmp.dir, "elsewhere.yaml");
+      fs.writeFileSync(given, "send:\n  enabled: false\n", { mode: 0o600 });
+      const byPath = await reasonFor(AppConfig.loadAppConfig({ config: given, instance: "work" }, where));
+      assert.ok(byPath.includes(`npx github:vinhmdev/zano-relay --instance work --config '${given}' config send on.`), byPath);
+      assert.ok(byPath.includes(`(npx github:vinhmdev/zano-relay --instance work --config '${given}' web)`), byPath);
     } finally {
       db.close();
       tmp.cleanup();

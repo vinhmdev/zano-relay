@@ -24,6 +24,9 @@ export function SendSwitchScreen({ instance, sendSettingsApi }: SendSwitchScreen
   const [isSaving, setIsSaving] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
   const isMounted = useRef(true);
+  const switchButton = useRef<HTMLButtonElement>(null);
+  const confirmButton = useRef<HTMLButtonElement>(null);
+  const wasConfirming = useRef(false);
 
   useEffect(() => {
     isMounted.current = true;
@@ -40,6 +43,13 @@ export function SendSwitchScreen({ instance, sendSettingsApi }: SendSwitchScreen
       isMounted.current = false;
     };
   }, [instance, sendSettingsApi]);
+
+  // keyboard and screen-reader users land on the question when it opens, and back on the switch when it closes
+  useEffect(() => {
+    if (isConfirming) confirmButton.current?.focus();
+    else if (wasConfirming.current) switchButton.current?.focus();
+    wasConfirming.current = isConfirming;
+  }, [isConfirming]);
 
   const save = (isEnabled: boolean): void => {
     setIsSaving(true);
@@ -85,6 +95,7 @@ export function SendSwitchScreen({ instance, sendSettingsApi }: SendSwitchScreen
           <button
             type="button"
             role="switch"
+            ref={switchButton}
             class="switch"
             aria-checked={isOn}
             aria-labelledby="send-switch-label"
@@ -113,7 +124,7 @@ export function SendSwitchScreen({ instance, sendSettingsApi }: SendSwitchScreen
             kể cả agent đang chạy.
           </p>
           <div class="actions">
-            <button type="button" class="button button--primary" disabled={isSaving} onClick={() => save(true)}>
+            <button type="button" ref={confirmButton} class="button button--primary" disabled={isSaving} onClick={() => save(true)}>
               {isSaving ? "Đang bật…" : "Bật gửi tin"}
             </button>
             <button type="button" class="button" disabled={isSaving} onClick={() => setIsConfirming(false)}>

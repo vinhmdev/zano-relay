@@ -55,8 +55,12 @@ npx github:vinhmdev/zano-relay config send off
 Từ lần gọi kế tiếp, mọi công cụ gửi từ chối, báo agent rằng chủ tài khoản đã tắt gửi tin và ghi lần từ chối vào nhật ký
 gửi. Xem công tắc đang bật hay tắt: `npx github:vinhmdev/zano-relay config send`.
 
-Công tắc lưu ở `send.enabled` trong `config.yaml`; trang và lệnh chỉ sửa đúng dòng đó, giữ nguyên chú thích và các giá
-trị khác. Không công cụ MCP nào đọc hay đổi công tắc này: agent không tự bật được.
+Công tắc lưu ở `send.enabled` trong `config.yaml`. Trang và lệnh giữ nguyên mọi giá trị và chú thích khác; trên file
+tạo bằng `init-config` chỉ dòng đó thay đổi. File sửa tay có thể bị chỉnh nhẹ cách trình bày, ví dụ nhiều dấu cách trước
+chú thích cuối dòng gộp lại còn một.
+
+Không công cụ MCP nào đọc hay đổi công tắc này, và lời từ chối dặn agent không tự bật. Agent có quyền chạy lệnh trong
+terminal thì vẫn chạy được lệnh bật, xem [Giới hạn và rủi ro](limits-and-risks.md#rủi-ro).
 
 `dry_run` trong `config.yaml` thắng tham số `dry_run` của agent: khi cấu hình đang `true`, không tin nào được gửi thật.
 

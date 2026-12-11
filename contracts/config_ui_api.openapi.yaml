@@ -1254,6 +1254,7 @@ components:
     SendSettingsUpdate:
       type: object
       additionalProperties: false
+      required: [is_send_enabled]
       description: >-
         Phase A accepts `is_send_enabled` (required) and an optional `version` 0; the mode fields are phase B (422
         until then). With source config the switch is a plain on/off: the last write wins.

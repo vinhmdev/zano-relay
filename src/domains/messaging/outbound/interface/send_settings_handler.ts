@@ -38,7 +38,7 @@ function register(program: Command, deps: CliDeps): void {
       if (isEnabled === undefined) {
         const s = GetSendSettingsUseCase.execute(file);
         for (const line of describeLines(s)) deps.out(line);
-        deps.out(`Đổi: ${ProductNameConfig.cliCommand(`config send ${s.isEnabled ? "off" : "on"}`, resolved.instance)}`);
+        deps.out(`Đổi: ${ProductNameConfig.cliCommandForConfig(`config send ${s.isEnabled ? "off" : "on"}`, resolved)}`);
         return;
       }
       const { settings, isChanged } = SetSendEnabledUseCase.execute(file, isEnabled, "cli", log);
