@@ -1,0 +1,544 @@
+/**
+ * A stateful fake of contracts/config_ui_api.openapi.yaml for `npm run dev:mock` / `preview:mock` and the tests.
+ * It runs in Node only (Vite's dev/preview server or Vitest) and is never imported by src/, so it cannot reach the
+ * bundle. Behaviour follows ADR-0007 (§3 as amended): no ticket or token; every write must be JSON (415 otherwise),
+ * as the real server requires; 202 + polling for long work; POST /shutdown turns the fake off (a fetch then fails, like
+ * a stopped `zano-relay web`).
+ */
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Plugin } from "vite";
+import type { components } from "../../src/generated/config_ui_api.ts";
+import {
+  AGENT_APPS_FIXTURE,
+  MOCK_HTTP_TOKEN_MASKED,
+  MOCK_INSTANCE,
+  buildSnippetText,
+  ORCA_BOTS_FIXTURE,
+  createInstanceFixtures,
+} from "../fixtures/config_ui_api_fixture.ts";
+import type { MockInstanceFixture } from "../fixtures/config_ui_api_fixture.ts";
+import { createQrPngFake } from "./qr_png_fake.ts";
+
+type Schemas = components["schemas"];
+type ErrorCode = Schemas["Error"]["error"]["code"];
+
+export interface FakeRequest {
+  method: string;
+  /** Path and query, e.g. `/api/v1/instances/default/status`. */
+  url: string;
+  /** the Content-Type the page sent (null = none) */
+  contentType: string | null;
+  body: unknown;
+}
+
+export interface FakeResponse {
+  status: number;
+  contentType: string | null;
+  body: string | Uint8Array | null;
+}
+
+export interface ConfigUiApiFakeOptions {
+  now?: () => number;
+  /** Each login step (waiting → scanned → succeeded) lasts this long. */
+  loginStepMs?: number;
+  /** A sync-now run finishes after this long. */
+  syncRunMs?: number;
+  /** A phone sync stays queued, then running, for this long each. */
+  phoneSyncStepMs?: number;
+  /** GET /instances → start_instance: the instance `web` was started for (NAME=); null by default. */
+  startInstance?: string | null;
+}
+
+const QR_RENEW_MS = 100_000;
+
+interface LoginRun {
+  startedAt: number;
+  attempt: number;
+  isExpiring: boolean;
+}
+
+interface InstanceState {
+  fixture: MockInstanceFixture;
+  sessionState: Schemas["SessionFileState"];
+  sessionCheck: Schemas["SessionCheckState"];
+  refusedAt: number | null;
+  loginRun: LoginRun | null;
+  loginAttempts: number;
+  isLoginFinalApplied: boolean;
+  syncRuns: Map<number, { run: Schemas["SyncRun"]; startedAt: number }>;
+  phoneRequests: Map<number, { request: Schemas["PhoneSyncRequest"]; requestedAt: number }>;
+}
+
+function json(status: number, body: unknown): FakeResponse {
+  return { status, contentType: "application/json; charset=utf-8", body: JSON.stringify(body) };
+}
+
+function error(status: number, code: ErrorCode, message: string): FakeResponse {
+  return json(status, { error: { code, message } });
+}
+
+/** The server's `since` forms the page sends (ADR-0009): `all` → 0, `<n>d`, or a local date; null when refused. */
+function phoneSinceMs(body: unknown, nowMs: number): number | null {
+  const since = typeof body === "object" && body !== null ? (body as { since?: unknown }).since ?? "7d" : "7d";
+  if (since === "all") return 0;
+  if (typeof since !== "string") return null;
+  const days = /^(\d+)d$/.exec(since);
+  if (days) return nowMs - Number(days[1]) * 86_400_000;
+  const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(since);
+  if (!date) return null;
+  const at = new Date(Number(date[1]), Number(date[2]) - 1, Number(date[3])).getTime();
+  return at > nowMs ? null : at;
+}
+
+export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
+  const now = options.now ?? (() => Date.now());
+  const loginStepMs = options.loginStepMs ?? 6_000;
+  const syncRunMs = options.syncRunMs ?? 5_000;
+  const phoneSyncStepMs = options.phoneSyncStepMs ?? 4_000;
+  let isOff = false;
+  const fixtures = createInstanceFixtures(now());
+  let nextRunId = 500;
+  let nextPhoneRequestId = 70;
+
+  const instances = new Map<string, InstanceState>();
+  for (const [name, fixture] of Object.entries(fixtures)) {
+    instances.set(name, {
+      fixture,
+      sessionState: fixture.summary.session_state ?? "no_session",
+      sessionCheck: fixture.summary.session_check_state ?? "unknown",
+      refusedAt: fixture.summary.session_refused_at ?? null,
+      loginRun: null,
+      loginAttempts: 0,
+      isLoginFinalApplied: false,
+      syncRuns: new Map(),
+      phoneRequests: new Map(),
+    });
+  }
+
+  function loginStatus(state: InstanceState): Schemas["LoginState"]["login"] {
+    const run = state.loginRun;
+    if (run === null) return { status: "idle", qr_renewed_at: null, reason: null };
+    const elapsed = now() - run.startedAt;
+    const renewedAt = run.startedAt + Math.floor(elapsed / QR_RENEW_MS) * QR_RENEW_MS;
+    if (run.isExpiring) {
+      return elapsed < 2 * loginStepMs
+        ? { status: "waiting_scan", qr_renewed_at: renewedAt, reason: null }
+        : { status: "expired", qr_renewed_at: renewedAt, reason: "Mã QR hết hạn trước khi được quét." };
+    }
+    if (elapsed < loginStepMs) return { status: "waiting_scan", qr_renewed_at: renewedAt, reason: null };
+    if (elapsed < 2 * loginStepMs) return { status: "scanned", qr_renewed_at: renewedAt, reason: null };
+    if (!state.isLoginFinalApplied) {
+      state.isLoginFinalApplied = true;
+      state.sessionState = "saved";
+      state.sessionCheck = "valid";
+      state.refusedAt = null;
+    }
+    return { status: "succeeded", qr_renewed_at: renewedAt, reason: null };
+  }
+
+  /** The server's one login state (LoginStateService), from what this fake knows (QA F4). */
+  function loginStateView(state: InstanceState): Schemas["LoginStateView"] {
+    if (state.sessionState !== "saved") return { code: "not_logged_in", text: "Chưa đăng nhập", refused_at: null };
+    if (state.sessionCheck === "refused") {
+      const at = new Date(state.refusedAt ?? now());
+      const hhmm = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+      return { code: "logged_out", text: `Đã bị đăng xuất (Zalo huỷ phiên lúc ${hhmm})`, refused_at: state.refusedAt };
+    }
+    const daemon = state.fixture.summary.daemon_state;
+    if (daemon === "running") return { code: "connected", text: "Đang chạy, đã kết nối", refused_at: null };
+    if (daemon === "stopped") return { code: "saved_stopped", text: "Có phiên đã lưu, dịch vụ đang dừng", refused_at: null };
+    if (daemon === "not_installed") return { code: "saved_not_installed", text: "Có phiên đã lưu, chưa cài dịch vụ", refused_at: null };
+    return { code: "saved_unknown", text: "Có phiên đã lưu, không rõ dịch vụ có chạy không", refused_at: null };
+  }
+
+  function loginState(state: InstanceState): Schemas["LoginState"] {
+    const login = loginStatus(state);
+    const daemonState = state.fixture.summary.daemon_state ?? "unknown";
+    return {
+      session_state: state.sessionState,
+      session_check_state: state.sessionCheck,
+      session_refused_at: state.refusedAt,
+      login_state: loginStateView(state),
+      account: state.fixture.summary.account ?? null,
+      login,
+      can_restart_daemon: login.status === "succeeded" && daemonState !== "not_installed",
+    };
+  }
+
+  function syncRunView(entry: { run: Schemas["SyncRun"]; startedAt: number }, fixture: MockInstanceFixture): Schemas["SyncRun"] {
+    if (entry.run.status === "running" && now() - entry.startedAt >= syncRunMs) {
+      entry.run = {
+        ...entry.run,
+        status: "done",
+        finished_at: now(),
+        // the server's AccountSyncSummary, as stored in sync_runs.summary_json
+        summary: {
+          accountId: 1, friends: 214, groups: 18, members: 1_342, groupHistoryPages: 31, phoneConversations: 0, phoneUnresolved: 0, apiCalls: 57,
+          ingest: { messagesInserted: 642, messagesUpdated: 3, edits: 0, reactions: 12, undos: 1, events: 4 }, errors: [],
+        },
+      };
+      fixture.sync.recent_runs = [entry.run, ...(fixture.sync.recent_runs ?? [])].slice(0, 10);
+    }
+    return entry.run;
+  }
+
+  function phoneRequestView(entry: { request: Schemas["PhoneSyncRequest"]; requestedAt: number }): Schemas["PhoneSyncRequest"] {
+    const elapsed = now() - entry.requestedAt;
+    if (entry.request.status === "queued" && elapsed >= phoneSyncStepMs) {
+      entry.request = { ...entry.request, status: "running", started_at: entry.requestedAt + phoneSyncStepMs };
+    }
+    if (entry.request.status === "running" && elapsed < 2 * phoneSyncStepMs) {
+      // what the runner writes while the phone sends (ADR-0009): a third of 90 conversations so far
+      entry.request = {
+        ...entry.request,
+        progress: {
+          stage: "receiving", phone_status: "confirmed", conversations_total: 90, conversations_received: 30,
+          messages_received: 4_210, id_lookups: 0, updated_at: now(),
+        },
+      };
+    }
+    if (entry.request.status === "running" && elapsed >= 2 * phoneSyncStepMs) {
+      entry.request = { ...entry.request, status: "done", finished_at: now(), result: { phone_conversations: 46, phone_unresolved: 2, messages_new: 1_287, messages_updated: 0, api_calls: 3, errors: [] } };
+    }
+    return entry.request;
+  }
+
+  /** GET …/daemon in the fake: the fixture's daemon state as the listener card sees it (ADR-0008). */
+  function listenerStatus(state: InstanceState): Schemas["DaemonListenerStatus"] {
+    const daemon = state.fixture.summary.daemon_state ?? "unknown";
+    const hasSession = state.sessionState === "saved" && state.sessionCheck !== "refused";
+    const cardState: Schemas["DaemonListenerStatus"]["state"] = !hasSession ? "needs_login"
+      : daemon === "running" ? "listening" : daemon === "stopped" ? "stopped" : daemon === "not_installed" ? "not_installed" : daemon === "waiting" ? "waiting" : "unknown";
+    const messages: Record<Schemas["DaemonListenerStatus"]["state"], string> = {
+      listening: "Đang nghe tin mới và lưu vào máy, kể cả khi đóng trang này.",
+      starting: "Đang kết nối Zalo…",
+      waiting: "Đang chờ lần đồng bộ từ điện thoại nhả kết nối nghe.",
+      stopped: "Tiến trình nghe tin đã dừng (mã thoát 1). Bấm Bật lại.",
+      not_installed: "Nghe tin nền chưa bật cho tài khoản này. Bấm Bật lại.",
+      needs_login: "Đăng nhập bằng mã QR ở mục Đăng nhập: nghe tin nền tự bật ngay sau đó.",
+      label_used_elsewhere: "Nhãn này đang chạy một bản cài khác.",
+      unknown: "Không đọc được tiến trình nền.",
+      unsupported: "Nghe tin nền tự động chỉ có trên macOS.",
+    };
+    return {
+      launchd_label: state.fixture.status?.daemon.launchd_label ?? "local.zano-relay.daemon",
+      state: cardState,
+      message: messages[cardState],
+      is_autostart: true,
+      pid: cardState === "listening" ? 4242 : null,
+      last_exit_code: cardState === "stopped" ? 1 : null,
+      lease_holder: cardState === "listening" ? "daemon" : null,
+      lease_heartbeat_age_ms: cardState === "listening" ? 4_000 : null,
+      last_message_at: cardState === "listening" ? now() - 120_000 : null,
+      can_reinstall: hasSession && (cardState === "stopped" || cardState === "not_installed" || cardState === "listening"),
+    };
+  }
+
+  function setDaemonState(state: InstanceState, daemonState: NonNullable<Schemas["InstanceSummary"]["daemon_state"]>): void {
+    state.fixture.summary.daemon_state = daemonState;
+    if (state.fixture.status !== null) state.fixture.status.daemon.state = daemonState;
+  }
+
+  function handleInstance(method: string, state: InstanceState, rest: string[], body: unknown): FakeResponse {
+    const { fixture } = state;
+    const name = fixture.summary.name;
+    const route = `${method} ${rest.join("/")}`;
+    if (route === "GET status") {
+      const status = fixture.status;
+      if (status === null) return error(422, "instance_unavailable", "Instance này không mở được.");
+      const session = { ...status.session, file_state: state.sessionState, state: state.sessionCheck, refused_at: state.refusedAt, login_state: loginStateView(state) };
+      if (state.sessionCheck === "valid") session.open_incident_since = null;
+      return json(200, { ...status, session });
+    }
+    if (route === "GET login") return json(200, loginState(state));
+    if (route === "POST login") {
+      const current = loginStatus(state).status;
+      if (current === "waiting_scan" || current === "scanned") return error(409, "login_in_progress", "Đang có một lần đăng nhập.");
+      const isForced = typeof body === "object" && body !== null && (body as { force?: unknown }).force === true;
+      // a session Zalo refused needs no force (QA F4)
+      if (state.sessionState === "saved" && state.sessionCheck !== "refused" && !isForced) {
+        return error(409, "session_valid_use_force", "Phiên đang còn hiệu lực; xác nhận để đăng nhập lại.");
+      }
+      state.loginAttempts += 1;
+      state.isLoginFinalApplied = false;
+      state.loginRun = { startedAt: now(), attempt: state.loginAttempts, isExpiring: name === MOCK_INSTANCE.work && state.loginAttempts === 1 };
+      return json(202, loginState(state));
+    }
+    if (route === "GET login/qr") {
+      const login = loginStatus(state);
+      if (login.status !== "waiting_scan" || state.loginRun === null) return error(404, "not_found", "Không có mã QR đang chờ quét.");
+      const seed = `${name}:${state.loginRun.attempt}:${login.qr_renewed_at ?? 0}`;
+      return { status: 200, contentType: "image/png", body: createQrPngFake(seed) };
+    }
+    if (route === "POST daemon/restart") {
+      if (fixture.summary.daemon_state === "not_installed") {
+        return error(409, "daemon_not_installed", "Instance này chưa cài tiến trình nền (launchd).");
+      }
+      // launchd started the job again: the daemon runs now, as the real route reports right after the kickstart
+      setDaemonState(state, "running");
+      return json(202, { launchd_label: fixture.status?.daemon.launchd_label ?? "local.zano-relay.daemon", exit_code: 0, running: true, pid: 4242 });
+    }
+    if (route === "GET sync") return json(200, fixture.sync);
+    if (route === "POST sync-runs") {
+      for (const entry of state.syncRuns.values()) {
+        if (syncRunView(entry, fixture).status === "running") return error(409, "busy", "Đang có một lần đồng bộ khác.");
+      }
+      nextRunId += 1;
+      const run: Schemas["SyncRun"] = { id: nextRunId, kind: "sync", status: "running", started_at: now(), finished_at: null, reason: null };
+      state.syncRuns.set(run.id, { run, startedAt: now() });
+      return json(202, run);
+    }
+    if (method === "GET" && rest[0] === "sync-runs" && rest.length === 2) {
+      const entry = state.syncRuns.get(Number(rest[1]));
+      return entry === undefined ? error(404, "not_found", "Không thấy lần đồng bộ này.") : json(200, syncRunView(entry, fixture));
+    }
+    if (route === "POST phone-sync-requests") {
+      for (const entry of state.phoneRequests.values()) {
+        const status = phoneRequestView(entry).status;
+        if (status === "queued" || status === "running") return error(409, "busy", "Đang có một yêu cầu kéo lịch sử.");
+      }
+      // this page's own "Đồng bộ ngay" holds the sync lock: refused, nothing stored (QA df55bfe #3, round 2)
+      for (const entry of state.syncRuns.values()) {
+        const run = syncRunView(entry, fixture);
+        if (run.status === "running") return error(409, "busy", `Trang này đang đồng bộ (lần #${run.id}), chờ xong rồi kéo từ điện thoại.`);
+      }
+      const sinceMs = phoneSinceMs(body, now());
+      if (sinceMs === null) return error(422, "invalid_request", "since: Mốc thời gian không hợp lệ");
+      nextPhoneRequestId += 1;
+      const request: Schemas["PhoneSyncRequest"] = {
+        id: nextPhoneRequestId,
+        status: "queued",
+        run_by: fixture.summary.daemon_state === "running" ? "daemon" : "ui",
+        since_ms: sinceMs,
+        progress: null,
+        requested_at: now(),
+        started_at: null,
+        finished_at: null,
+        result: null,
+        reason: null,
+      };
+      state.phoneRequests.set(request.id, { request, requestedAt: now() });
+      return json(202, request);
+    }
+    if (route === "GET phone-sync-requests") {
+      const views = [...state.phoneRequests.values()].map(phoneRequestView);
+      const open = views.find((request) => request.status === "queued" || request.status === "running");
+      const failed = views.filter((request) => request.status === "error" || request.status === "cancelled").reverse();
+      return json(200, { open_request: open ?? null, recent_requests: [...failed, ...(fixture.failedPhoneRequests ?? [])].slice(0, 10) });
+    }
+    if (method === "GET" && rest[0] === "phone-sync-requests" && rest.length === 2) {
+      const entry = state.phoneRequests.get(Number(rest[1]));
+      return entry === undefined ? error(404, "not_found", "Không thấy yêu cầu này.") : json(200, phoneRequestView(entry));
+    }
+    // ADR-0008: the background listener card (from the fixture's daemon state), Bật lại and Đăng xuất
+    if (route === "GET daemon") return json(200, listenerStatus(state));
+    if (route === "POST daemon/install") {
+      if (state.sessionState !== "saved" || state.sessionCheck === "refused") return error(409, "session_refused", "Đăng nhập bằng mã QR trước.");
+      setDaemonState(state, "running");
+      return json(202, listenerStatus(state));
+    }
+    if (route === "POST logout") {
+      const hadSession = state.sessionState === "saved";
+      state.sessionState = "no_session";
+      state.loginRun = null;
+      setDaemonState(state, "not_installed");
+      return json(200, { ...loginState(state), had_session: hadSession, is_daemon_removed: hadSession, daemon_message: "Đã dừng và gỡ tiến trình nghe tin nền." });
+    }
+    if (route === "GET ping-targets") return json(200, fixture.pingTargets);
+    return error(404, "not_found", "Không có đường dẫn này trong bản giả lập.");
+  }
+
+  function handleAgentApps(method: string, rest: string[], url: URL): FakeResponse {
+    if (method === "GET" && rest.length === 0) return json(200, { apps: AGENT_APPS_FIXTURE });
+    if (method === "GET" && rest.join("/") === "orca/bots") return json(200, ORCA_BOTS_FIXTURE);
+    const appId = rest[0] ?? "";
+    const isKnownApp = appId === "other" || AGENT_APPS_FIXTURE.some((app) => app.app_id === appId);
+    if (!isKnownApp) return error(404, "not_found", "Không biết app này.");
+    if (method === "GET" && rest[1] === "snippet" && rest.length === 2) {
+      const instance = url.searchParams.get("instance");
+      if (instance === null || !instances.has(instance)) return error(422, "invalid_request", "Thiếu hoặc sai instance.");
+      const transport = url.searchParams.get("transport") === "http" ? "http" : "stdio";
+      const bot = url.searchParams.get("bot")?.trim() ?? "";
+      if (appId === "orca" && bot === "") return error(422, "invalid_request", "Chọn bot Orca sẽ nhận công cụ.");
+      if ((appId === "orca" || appId === "codex") && transport === "http") return error(422, "invalid_request", "Chỉ có mẫu stdio.");
+      const snippet = buildSnippetText(appId, instance, transport, MOCK_HTTP_TOKEN_MASKED, bot === "" ? null : bot);
+      // like the server: never the full token over HTTP; the terminal command prints it (ADR-0007 §9)
+      const command = `npx github:vinhmdev/zano-relay agent-app snippet ${appId}${instance === "default" ? "" : ` --instance ${instance}`}${transport === "http" ? " --transport http" : ""}`;
+      return json(200, {
+        format: snippet.format, text_masked: snippet.text, action: snippet.action, file_path: snippet.filePath, file_key: snippet.fileKey, entry_name: snippet.entryName,
+        is_complete: transport === "stdio", full_snippet_command: command,
+      });
+    }
+    return error(404, "not_found", "Bản giả lập chưa có thao tác này (giai đoạn B).");
+  }
+
+  return {
+    /** true once POST /shutdown answered: the page's next request fails like a stopped server. */
+    isOff(): boolean {
+      return isOff;
+    },
+
+    /** `make web` again (dev:mock's /__mock/start). */
+    turnOn(): void {
+      isOff = false;
+    },
+
+    /** Test hook: what Zalo or launchd changed behind the page's back, e.g. a session refused or a daemon stopped (QA F4). */
+    changeInstance(
+      name: string,
+      change: { sessionCheck?: Schemas["SessionCheckState"]; daemonState?: NonNullable<Schemas["InstanceSummary"]["daemon_state"]> },
+    ): void {
+      const state = instances.get(name);
+      if (state === undefined) throw new Error(`no instance ${name} in the fake`);
+      if (change.sessionCheck !== undefined) {
+        state.sessionCheck = change.sessionCheck;
+        state.refusedAt = change.sessionCheck === "refused" ? now() : null;
+      }
+      if (change.daemonState !== undefined) setDaemonState(state, change.daemonState);
+    },
+
+    handle(request: FakeRequest): FakeResponse {
+      const url = new URL(request.url, "http://127.0.0.1");
+      const segments = url.pathname.replace(/^\/api\/v1\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+      const method = request.method.toUpperCase();
+
+      // the real server's write check: JSON only (ADR-0007 §3 as amended)
+      if (method !== "GET" && !/^application\/json(\s*;|$)/i.test(request.contentType ?? "")) {
+        return error(415, "unsupported_media_type", "Chỉ nhận application/json");
+      }
+      if (method === "POST" && segments.length === 1 && segments[0] === "shutdown") {
+        isOff = true;
+        return json(202, { message: "Đã tắt trang cấu hình. Mở lại bằng npx github:vinhmdev/zano-relay web (hoặc make web)." });
+      }
+
+      if (method === "GET" && segments.length === 1 && segments[0] === "instances") {
+        return json(200, {
+          start_instance: options.startInstance ?? null,
+          instances: [...instances.values()].map((state) => ({
+            ...state.fixture.summary, session_state: state.sessionState, session_check_state: state.sessionCheck, session_refused_at: state.refusedAt,
+            login_state: loginStateView(state),
+          })),
+        });
+      }
+      if (segments[0] === "instances" && segments.length >= 3) {
+        const state = instances.get(segments[1] ?? "");
+        if (state === undefined) return error(404, "not_found", "Không có instance này.");
+        if (!state.fixture.summary.is_openable) return error(422, "instance_unavailable", state.fixture.summary.error ?? "Không mở được.");
+        return handleInstance(method, state, segments.slice(2), request.body);
+      }
+      if (segments[0] === "agent-apps") return handleAgentApps(method, segments.slice(1), url);
+      return error(404, "not_found", "Không có đường dẫn này.");
+    },
+  };
+}
+
+export type ConfigUiApiFake = ReturnType<typeof createConfigUiApiFake>;
+
+/** A `fetch` that answers from the fake, for component tests. Records every request it saw. */
+export function createFakeFetch(fake: ConfigUiApiFake) {
+  const requests: Array<{ method: string; url: string; headers: Record<string, string>; body: unknown }> = [];
+  const fetchFn: typeof fetch = (input, init = {}) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const headers = Object.fromEntries(new Headers(init.headers).entries());
+    const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : null;
+    const method = (init.method ?? "GET").toUpperCase();
+    requests.push({ method, url, headers, body });
+    // a stopped server: the connection is refused
+    if (fake.isOff()) return Promise.reject(new TypeError("Failed to fetch"));
+    const answer = fake.handle({ method, url, contentType: headers["content-type"] ?? null, body });
+    const responseHeaders = answer.contentType === null ? undefined : { "content-type": answer.contentType };
+    const responseBody = answer.body === null ? null : typeof answer.body === "string" ? answer.body : Uint8Array.from(answer.body);
+    return Promise.resolve(new Response(responseBody, { status: answer.status, headers: responseHeaders }));
+  };
+  return { fetchFn, requests };
+}
+
+const CONTENT_SECURITY_POLICY =
+  "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+function readBody(req: IncomingMessage): Promise<unknown> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const text = Buffer.concat(chunks).toString("utf8");
+      try {
+        resolve(text === "" ? null : (JSON.parse(text) as unknown));
+      } catch {
+        resolve(null);
+      }
+    });
+  });
+}
+
+/**
+ * Vite plugin for `--mode mock`: serves the fake under /api/v1 (after Tắt trang it drops every API connection, like a
+ * stopped server, until `/__mock/start`), and in `vite preview` sends the real CSP of ADR-0007 §3 so the built bundle
+ * is checked under it.
+ */
+export function configUiMockPlugin(): Plugin {
+  const latencyMs = Number(process.env.MOCK_LATENCY_MS ?? "150");
+  const fake = createConfigUiApiFake({
+    loginStepMs: Number(process.env.MOCK_LOGIN_STEP_MS ?? "6000"),
+    syncRunMs: Number(process.env.MOCK_SYNC_RUN_MS ?? "5000"),
+    phoneSyncStepMs: Number(process.env.MOCK_PHONE_SYNC_STEP_MS ?? "4000"),
+  });
+
+  const middleware = (isPreview: boolean) => (req: IncomingMessage, res: ServerResponse, next: () => void): void => {
+    const url = req.url ?? "/";
+    if (isPreview) {
+      res.setHeader("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Referrer-Policy", "no-referrer");
+    }
+    if (url === "/__mock/start") {
+      fake.turnOn();
+      res.statusCode = 302;
+      res.setHeader("Location", "/");
+      res.end();
+      return;
+    }
+    if (!url.startsWith("/api/")) {
+      next();
+      return;
+    }
+    if (fake.isOff()) {
+      req.socket.destroy();
+      return;
+    }
+    void readBody(req).then((body) => {
+      const answer = fake.handle({ method: req.method ?? "GET", url, contentType: req.headers["content-type"] ?? null, body });
+      setTimeout(() => {
+        res.statusCode = answer.status;
+        res.setHeader("Cache-Control", "no-store");
+        if (answer.contentType !== null) res.setHeader("Content-Type", answer.contentType);
+        res.end(answer.body ?? undefined);
+      }, latencyMs);
+    });
+  };
+
+  const announce = (port: number | undefined): void => {
+    if (port === undefined) return;
+    console.log(`\n  Mock Zano-relay web: http://127.0.0.1:${port}/`);
+    console.log(`  Sau Tắt trang, bật lại: http://127.0.0.1:${port}/__mock/start\n`);
+  };
+
+  return {
+    name: "zano-relay-config-ui-mock",
+    apply: () => true,
+    configureServer(server) {
+      server.middlewares.use(middleware(false));
+      server.httpServer?.once("listening", () => {
+        const address = server.httpServer?.address();
+        announce(typeof address === "object" && address !== null ? address.port : undefined);
+      });
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(middleware(true));
+      server.httpServer.once("listening", () => {
+        const address = server.httpServer.address();
+        announce(typeof address === "object" && address !== null ? address.port : undefined);
+      });
+    },
+  };
+}

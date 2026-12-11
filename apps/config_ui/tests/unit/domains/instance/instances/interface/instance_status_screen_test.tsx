@@ -1,0 +1,145 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/preact";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { InstanceApiAdapter } from "../../../../../../src/domains/instance/instances/adapters/instance_api_adapter.ts";
+import type { InstanceApi, InstanceStatus } from "../../../../../../src/domains/instance/instances/models/instance_status_model.ts";
+import { InstanceStatusScreen } from "../../../../../../src/domains/instance/instances/interface/instance_status_screen.tsx";
+import { ListenerApiAdapter } from "../../../../../../src/domains/sync/listener/adapters/listener_api_adapter.ts";
+import { MOCK_INSTANCE } from "../../../../../fixtures/config_ui_api_fixture.ts";
+import { createApiClientFixture } from "../../../../../support/api_client_fixture.ts";
+
+describe("InstanceStatusScreen (ADR-0007 §12.2)", () => {
+  afterEach(() => cleanup());
+
+  it("shows daemon, session, send switch and drafts for a healthy instance", async () => {
+    const { apiClient } = createApiClientFixture();
+    render(<InstanceStatusScreen instance={MOCK_INSTANCE.primary} instanceApi={new InstanceApiAdapter(apiClient)} />);
+    expect(await screen.findByText("local.zano-relay.daemon")).toBeTruthy();
+    expect(screen.getByText("tiến trình nền")).toBeTruthy();
+    expect(screen.getByText("2 tin/phút · 5 tin/giờ")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a saved session Zalo refused is not 'logged in': red 'Cần đăng nhập lại' with a button to the login screen (QA F4)", async () => {
+    const { apiClient } = createApiClientFixture();
+    const onOpenLogin = vi.fn();
+    render(<InstanceStatusScreen instance={MOCK_INSTANCE.loggedOut} instanceApi={new InstanceApiAdapter(apiClient)} onOpenLogin={onOpenLogin} />);
+    const alert = await screen.findByTestId("relogin-needed");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toContain("Cần đăng nhập lại.");
+    expect(alert.textContent).toContain("Zalo đã huỷ phiên đã lưu");
+    expect(screen.getByTestId("session-state").textContent).toMatch(/^Đã bị đăng xuất \(Zalo huỷ phiên lúc \d\d:\d\d\)$/);
+    expect(screen.getByTestId("session-state").className).toContain("pill--bad");
+    fireEvent.click(screen.getByRole("button", { name: "Đăng nhập lại" }));
+    expect(onOpenLogin).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the background listener card when given its api (ADR-0008)", async () => {
+    const { apiClient } = createApiClientFixture();
+    render(
+      <InstanceStatusScreen instance={MOCK_INSTANCE.primary} instanceApi={new InstanceApiAdapter(apiClient)} listenerApi={new ListenerApiAdapter(apiClient)} />,
+    );
+    expect((await screen.findByTestId("listener-state")).textContent).toBe("Đang nghe tin");
+    expect(screen.getByTestId("listener-card").textContent).toContain("Nghe tin mới");
+  });
+
+  it("a session Zalo accepted, daemon connected, reads 'Đang chạy, đã kết nối' (never 'Đã đăng nhập' from the file alone)", async () => {
+    const { apiClient } = createApiClientFixture();
+    render(<InstanceStatusScreen instance={MOCK_INSTANCE.primary} instanceApi={new InstanceApiAdapter(apiClient)} />);
+    expect((await screen.findByTestId("session-state")).textContent).toBe("Đang chạy, đã kết nối");
+    expect(screen.queryByTestId("relogin-needed")).toBeNull();
+  });
+
+  it("raises the session incident at the top", async () => {
+    const { apiClient } = createApiClientFixture();
+    render(<InstanceStatusScreen instance={MOCK_INSTANCE.work} instanceApi={new InstanceApiAdapter(apiClient)} />);
+    expect((await screen.findByRole("alert")).textContent).toContain("Mất phiên Zalo từ");
+    expect(screen.getByText("2 lần liên tiếp")).toBeTruthy();
+  });
+
+  it("a soft incident (listener_kicked) shows its own advice, not 'go log in'; the drafts card hides until drafts exist", async () => {
+    const status: InstanceStatus = {
+      name: "default",
+      daemon: { launchd_label: "local.zano-relay.daemon", state: "running", lease_holder: "daemon" },
+      session: {
+        file_state: "saved", open_incident_since: 1_800_000_000_000,
+        incident: { reason: "listener_kicked", since: 1_800_000_000_000, is_session_lost: false, advice: "Đóng Zalo Web ở nơi khác." },
+      },
+      send: {
+        source: "config", allowlist_count: 2, version: 0, is_mcp_send_enabled: false, default_user_mode: "blocked", default_group_mode: "blocked",
+        default_group_trigger: "mention_only", config: { is_send_enabled: false, is_dry_run: false, per_minute: 2, per_hour: 5, config_file: "/c.yaml" },
+      },
+      pending_draft_count: 0,
+      is_draft_feature_ready: false,
+    };
+    const api: InstanceApi = { listInstances: () => Promise.resolve({ instances: [], startInstance: null }), getInstanceStatus: () => Promise.resolve(status) };
+    render(<InstanceStatusScreen instance="default" instanceApi={api} />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Đóng Zalo Web ở nơi khác.");
+    expect(alert.textContent).not.toContain("Mất phiên");
+    expect(screen.queryByText("Nháp")).toBeNull();
+    expect(screen.getByText(/send\.allowlist \(2 mục\)/)).toBeTruthy();
+  });
+
+  it("says why the daemon reads 'chưa cài' or 'không rõ' when launchd's label is another config's or unreadable (QA f61147f finding 4)", async () => {
+    const statusWith = (daemon: InstanceStatus["daemon"]): InstanceStatus => ({
+      name: "default", daemon,
+      session: { file_state: "saved" },
+      send: {
+        source: "config", allowlist_count: 0, version: 0, is_mcp_send_enabled: false, default_user_mode: "blocked", default_group_mode: "blocked",
+        default_group_trigger: "mention_only", config: { is_send_enabled: false, is_dry_run: false, per_minute: 2, per_hour: 5, config_file: "/c.yaml" },
+      },
+      pending_draft_count: 0,
+      is_draft_feature_ready: false,
+    });
+    const show = async (daemon: InstanceStatus["daemon"]): Promise<string | null> => {
+      cleanup();
+      const api: InstanceApi = { listInstances: () => Promise.resolve({ instances: [], startInstance: null }), getInstanceStatus: () => Promise.resolve(statusWith(daemon)) };
+      render(<InstanceStatusScreen instance="default" instanceApi={api} />);
+      await screen.findByText("Tiến trình nền");
+      return screen.queryByTestId("daemon-reason")?.textContent ?? null;
+    };
+    const label = "local.zano-relay.daemon";
+    expect(await show({ launchd_label: label, state: "not_installed", is_label_used_elsewhere: true })).toBe(
+      "Nhãn launchd này đang được một bản cài khác dùng (config hoặc thư mục dữ liệu khác, vd. HOME khác), nên không phải của instance này. "
+        + "Xem: launchctl print gui/$(id -u)/local.zano-relay.daemon. Đừng chạy make daemon-install nếu đó là daemon đang dùng: lệnh đó gỡ job đó và thay bằng instance này.",
+    );
+    expect(await show({ launchd_label: label, state: "unknown", is_job_unreadable: true })).toBe(
+      "Không đọc được nhãn launchd này chạy config nào (launchctl print lỗi hoặc thiếu tham số), nên không khởi động lại nó từ trang này.",
+    );
+    expect(await show({ launchd_label: label, state: "not_installed", is_label_used_elsewhere: false })).toBeNull();
+    expect(await show({ launchd_label: label, state: "running" })).toBeNull();
+  });
+
+  const bareStatus = (session: InstanceStatus["session"]): InstanceStatus => ({
+    name: "default", daemon: { launchd_label: "local.zano-relay.daemon", state: "running" }, session,
+    send: {
+      source: "config", allowlist_count: 0, version: 0, is_mcp_send_enabled: false, default_user_mode: "blocked", default_group_mode: "blocked",
+      default_group_trigger: "mention_only", config: { is_send_enabled: false, is_dry_run: false, per_minute: 2, per_hour: 5, config_file: "/c.yaml" },
+    },
+    pending_draft_count: 0,
+    is_draft_feature_ready: false,
+  });
+  const renderStatus = async (status: InstanceStatus): Promise<void> => {
+    cleanup();
+    const api: InstanceApi = { listInstances: () => Promise.resolve({ instances: [], startInstance: null }), getInstanceStatus: () => Promise.resolve(status) };
+    render(<InstanceStatusScreen instance="default" instanceApi={api} />);
+    await screen.findByText("Tiến trình nền");
+  };
+
+  it("without login_state, a session check 'valid' is never 'Đã đăng nhập' (QA 51b7e43 F3)", async () => {
+    await renderStatus(bareStatus({ file_state: "saved", state: "valid" }));
+    expect(screen.getByTestId("session-state").textContent).toBe("Có phiên đã lưu");
+    expect(screen.queryByText("Đã đăng nhập")).toBeNull();
+  });
+
+  it("logged out with no open incident: the incident row shows Zalo's refusal, not 'không có' (QA 51b7e43 F1)", async () => {
+    const refusedAt = Date.parse("2026-12-10T07:31:00Z");
+    await renderStatus(bareStatus({
+      file_state: "saved", state: "refused", refused_at: refusedAt, open_incident_since: null,
+      login_state: { code: "logged_out", text: "Đã bị đăng xuất (Zalo huỷ phiên lúc 14:31)", refused_at: refusedAt },
+    }));
+    const row = screen.getByTestId("incident-row");
+    expect(row.textContent).toMatch(/^Zalo huỷ phiên lúc \d\d:\d\d/);
+    expect(row.textContent).not.toContain("không có");
+  });
+});

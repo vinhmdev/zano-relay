@@ -1,0 +1,60 @@
+{
+  "name": "zano-relay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Zano-relay: kéo tin nhắn Zalo cá nhân của chủ tài khoản vào SQLite bằng zca-js (API Zalo không chính thức) và phục vụ agent qua MCP.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vinhmdev/zano-relay.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "bin": {
+    "zano-relay": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "migrations",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "prebuild": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "tsc -p tsconfig.build.json && node -e \"require('fs').chmodSync('dist/cli.js',0o755)\" && npm run -s ui:build",
+    "prepare": "npm run -s ui:install && npm run build",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "boundaries": "depcruise src tests scripts $([ -d apps ] && echo apps) --config .dependency-cruiser.cjs",
+    "structure": "node scripts/structure_check_script.ts",
+    "unused": "knip && knip --production --config knip.production.json",
+    "test": "node --test --test-reporter=spec \"tests/**/*_test.ts\"",
+    "ui:install": "npm --prefix apps/config_ui ci",
+    "ui:build": "npm --prefix apps/config_ui run build",
+    "ui:test": "npm --prefix apps/config_ui test",
+    "ui:check": "npm --prefix apps/config_ui run check",
+    "ui:size": "node scripts/ui_size_check_script.ts",
+    "dry-run": "node scripts/dry_run_script.ts",
+    "start": "node dist/cli.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "commander": "15.1.0",
+    "pngjs": "7.0.0",
+    "yaml": "2.9.1",
+    "zca-js": "2.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.4",
+    "@types/pngjs": "6.0.5",
+    "dependency-cruiser": "18.9.0",
+    "eslint": "10.16.0",
+    "knip": "6.48.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0"
+  }
+}

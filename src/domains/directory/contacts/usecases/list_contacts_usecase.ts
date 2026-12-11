@@ -1,0 +1,24 @@
+import type { Db } from "../../../../core/database/database_adapter.ts";
+import { TextMatchService } from "../../../../core/text/text_match_service.ts";
+import { ContactRepository } from "../adapters/contact_repository.ts";
+import type { StoredContact } from "../models/stored_contact_model.ts";
+
+/** Contacts, friends first; with `query`, only names matching it, best first. Offset-paginated. */
+export class ListContactsUseCase {
+  private readonly contacts: ContactRepository;
+
+  constructor(db: Db) {
+    this.contacts = new ContactRepository(db);
+  }
+
+  execute(opts: { query?: string | undefined; friendsOnly: boolean; limit: number; offset: number }): { contacts: StoredContact[]; nextOffset: number | null } {
+    let all = this.contacts.allContacts(opts.friendsOnly);
+    if (opts.query && opts.query.trim()) {
+      const q = opts.query;
+      all = all.map((c) => ({ c, s: Math.max(TextMatchService.matchScore(q, c.name), TextMatchService.matchScore(q, c.zaloName)) }))
+        .filter((x) => x.s > 0).sort((a, b) => b.s - a.s).map((x) => x.c);
+    }
+    const page = all.slice(opts.offset, opts.offset + opts.limit);
+    return { contacts: page, nextOffset: opts.offset + opts.limit < all.length ? opts.offset + opts.limit : null };
+  }
+}

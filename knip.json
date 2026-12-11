@@ -1,0 +1,21 @@
+{
+  "$schema": "https://unpkg.com/knip@6.48.0/schema.json",
+  "entry": [
+    "src/cli.ts",
+    "scripts/*_script.ts",
+    "tests/**/*_test.ts",
+    "tests/support/*_child_fixture.ts"
+  ],
+  "project": [
+    "src/**/*.ts",
+    "scripts/**/*.ts",
+    "tests/**/*.ts"
+  ],
+  "ignoreExportsUsedInFile": true,
+  "ignoreBinaries": [
+    "make"
+  ],
+  "ignore": [
+    "apps/**"
+  ]
+}

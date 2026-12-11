@@ -1,0 +1,99 @@
+import { useEffect, useState } from "preact/hooks";
+import { DateTimeFormatService } from "../../../../shared/format/date_time_format_service.ts";
+import type { PingEvent, PingTarget, PingTargetApi, PingTargetList, UpcomingPingKind } from "../models/ping_target_model.ts";
+
+export interface PingTargetScreenProps {
+  instance: string;
+  pingTargetApi: PingTargetApi;
+}
+
+const KIND_LABELS: Record<PingTarget["kind"], string> = {
+  orca: "Orca",
+  n8n: "n8n",
+  custom: "URL khác",
+};
+
+const EVENT_LABELS: Record<PingEvent, string> = {
+  "zalo.messages": "tin mới",
+  "zalo.session_lost": "mất đăng nhập",
+  "zalo.drafts_pending": "nháp đang chờ",
+};
+
+const UPCOMING_LABELS: Record<UpcomingPingKind, { title: string; line: string }> = {
+  claude_code_channel: { title: "Kênh Claude Code", line: "Đẩy tin mới vào một phiên Claude Code đang mở (sau này)." },
+  api_key_runner: { title: "Tự chạy agent bằng API key", line: "Zano-relay tự chạy agent bằng API key riêng (sau này)." },
+};
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : "Đã có lỗi không rõ.";
+}
+
+function TargetCard({ target }: { target: PingTarget }) {
+  const lastTest = target.last_test ?? null;
+  const failed = target.failed_delivery_count ?? 0;
+  return (
+    <article class="card">
+      <header class="app-card__head">
+        <h3 class="card__title">{target.label}</h3>
+        <span class={`pill pill--${target.is_enabled ? "ok" : "neutral"}`}>{target.is_enabled ? "đang bật" : "đang tắt"}</span>
+      </header>
+      <p class="small">
+        <span class="pill pill--info">{KIND_LABELS[target.kind]}</span> <span class="mono wrap">{target.url_masked}</span>
+      </p>
+      <p class="muted small">Loại tin: {target.events.map((event) => EVENT_LABELS[event]).join(", ") || "—"}</p>
+      <p class="small">
+        Đang chờ gửi: {target.pending_delivery_count ?? 0} · <span class={failed > 0 ? "text-bad" : ""}>Gửi lỗi: {failed}</span>
+      </p>
+      <p class="small">
+        Lần thử gần nhất:{" "}
+        {lastTest === null
+          ? "chưa thử"
+          : `${DateTimeFormatService.formatAt(lastTest.tested_at)} · ${lastTest.is_ok ? "được" : "lỗi"}${
+              lastTest.http_status !== null && lastTest.http_status !== undefined ? ` (HTTP ${lastTest.http_status})` : ""
+            }${lastTest.error !== null && lastTest.error !== undefined ? ` · ${lastTest.error}` : ""}`}
+      </p>
+    </article>
+  );
+}
+
+/** Báo tin, read-only in phase A: each target with its masked URL (ADR-0007 §10). */
+export function PingTargetScreen({ instance, pingTargetApi }: PingTargetScreenProps) {
+  const [list, setList] = useState<PingTargetList | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let isCancelled = false;
+    pingTargetApi.listPingTargets(instance).then(
+      (loaded) => !isCancelled && setList(loaded),
+      (failure: unknown) => !isCancelled && setError(messageOf(failure)),
+    );
+    return () => {
+      isCancelled = true;
+    };
+  }, [instance, pingTargetApi]);
+
+  return (
+    <section class="subscreen">
+      <h2 class="screen__title">Báo tin (webhook)</h2>
+      <p class="muted small">
+        URL nơi nhận là bí mật: trang chỉ hiện tên máy chủ và 4 ký tự cuối. Thêm, sửa và nút Thử sẽ có ở bản sau.
+      </p>
+      {list === null ? (
+        error === null ? <p class="muted">Đang tải…</p> : <p class="notice notice--bad">{error}</p>
+      ) : (
+        <div class="grid">
+          {list.items.length === 0 && <p class="muted">Tài khoản này chưa có nơi nhận tin báo.</p>}
+          {list.items.map((target) => (
+            <TargetCard key={target.target_id} target={target} />
+          ))}
+          {list.upcoming_kinds.map((kind) => (
+            <article key={kind} class="card card--disabled" aria-disabled="true">
+              <h3 class="card__title">{UPCOMING_LABELS[kind].title}</h3>
+              <p class="muted small">{UPCOMING_LABELS[kind].line}</p>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

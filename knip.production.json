@@ -1,0 +1,16 @@
+{
+  "$schema": "https://unpkg.com/knip@6.48.0/schema.json",
+  "entry": [
+    "src/cli.ts!"
+  ],
+  "project": [
+    "src/**/*.ts!"
+  ],
+  "ignoreExportsUsedInFile": {
+    "interface": true,
+    "type": true
+  },
+  "ignore": [
+    "apps/**"
+  ]
+}

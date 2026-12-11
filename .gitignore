@@ -1,0 +1,44 @@
+# dependencies and build output
+node_modules/
+dist/
+# a build beside the running one, and the previous build kept for rollback
+dist-next/
+dist-prev/
+*.tgz
+coverage/
+tmp/
+.tmp/
+
+# local data: database, session, QR, exports, backups (never commit: private messages and login cookies)
+data/
+*.db
+*.db-*
+*.sqlite*
+session*.json
+credentials*.json
+*.qr.png
+qr*.png
+backup/
+backups/
+*.bak
+*.bak-*
+*.bak.*
+*.log
+
+# secrets
+.env
+.env.*
+!.env.example
+
+# editors, OS, agent scratch
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*~
+.orca/
+.claude/
+.codex/
+.cursor/
+CLAUDE.local.md
+AGENTS.local.md

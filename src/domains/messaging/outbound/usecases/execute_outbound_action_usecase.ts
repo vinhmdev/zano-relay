@@ -1,0 +1,386 @@
+import { createHash } from "node:crypto";
+import path from "node:path";
+import type { Db } from "../../../../core/database/database_adapter.ts";
+import type { Logger } from "../../../../core/logging/logger_adapter.ts";
+import { ImageProbeService } from "../../../../core/media/image_probe_service.ts";
+import { TextMatchService } from "../../../../core/text/text_match_service.ts";
+import type { ResolvedConfig } from "../../../../shared/config/app_config.ts";
+import type { Pacer } from "../../../../shared/mcp/mcp_tool_context_model.ts";
+import {
+  THREAD_GROUP,
+  THREAD_USER,
+  type SendMessageQuote,
+  type SendSeenEventMessageParams,
+  type ZaloClient,
+  type ZaloMessageContent,
+} from "../../../../shared/zalo/zalo_client_model.ts";
+import { ListAccountsUseCase } from "../../../identity/account/index.ts";
+import { ResolveGroupUseCase } from "../../../directory/groups/index.ts";
+import { IngestPayloadUseCase } from "../../../sync/ingest/index.ts";
+import type { Conversation } from "../../conversations/index.ts";
+import { ConversationRepository } from "../../conversations/index.ts";
+import { MessageRepository, type Mention, type Message, type StoredMessage } from "../../messages/index.ts";
+import { SendAttemptRepository } from "../adapters/send_attempt_repository.ts";
+import { UploadFileAdapter } from "../adapters/upload_file_adapter.ts";
+import { OutboundRefusedError, type OutboundAction, type SendAttemptInput } from "../models/send_attempt_model.ts";
+import type { ReactionName } from "../models/reaction_name_model.ts";
+import { SendPolicyService, type AllowedTargets } from "../services/send_policy_service.ts";
+
+/** How long send_file waits for Zalo to confirm the upload over the websocket. */
+const UPLOAD_CONFIRM_TIMEOUT_MS = 120_000;
+
+/** What the outbound pipeline needs from its host process. */
+export interface OutboundDeps {
+  db: Db;
+  send: ResolvedConfig["send"];
+  /** largest file send_image / send_file will read */
+  maxFileBytes: number;
+  log: Logger;
+  now(): number;
+  zalo(): Promise<ZaloClient>;
+  pacer(ownUid: string): Pacer;
+  /** the allowlist as Zalo thread ids (ResolveAllowlistUseCase; name entries bound once, in allowlist_bindings) */
+  allowed(): AllowedTargets;
+  /** true only where this process owns the listener and it is connected with its cipher key (file uploads finish over it) */
+  listenerReady(): boolean;
+  /** send_file: give up waiting for Zalo's upload confirmation after this long (default UPLOAD_CONFIRM_TIMEOUT_MS) */
+  uploadTimeoutMs?: number;
+}
+
+export type OutboundRequest =
+  | { action: "send_message"; conversation: Conversation; text: string; mentions: string[]; quote: StoredMessage | null; dryRun: boolean }
+  | { action: "send_image"; conversation: Conversation; path: string; caption: string; dryRun: boolean }
+  | { action: "send_file"; conversation: Conversation; path: string; dryRun: boolean }
+  | { action: "react_to_message"; message: StoredMessage; reaction: ReactionName; dryRun: boolean }
+  | { action: "undo_message"; message: StoredMessage; dryRun: boolean }
+  | { action: "mark_conversation_read"; conversation: Conversation; dryRun: boolean };
+
+export interface OutboundResult {
+  status: "sent" | "dry_run" | "refused" | "failed";
+  attemptId: number;
+  action: OutboundAction;
+  reason?: string;
+  /** what would be / was sent, for the agent to check */
+  preview: Record<string, unknown>;
+  /** messages.id of the stored sent message (send_*), or of the target (react_to_message / undo_message / mark_conversation_read) */
+  messageId?: number | null;
+  resultMsgId?: string | null;
+}
+
+/** A zca-js TMessage-shaped raw payload (listener / cloud history); other sources lack these fields. */
+type RawTMessage = {
+  msgId: string; cliMsgId: string; uidFrom: string; idTo: string; msgType: string; content: unknown; propertyExt?: unknown;
+  ts: string | number; ttl?: number; st?: number; at?: number; cmd?: number;
+};
+
+const isRawTMessage = (v: unknown): v is RawTMessage => {
+  if (!v || typeof v !== "object") return false;
+  const r = v as Record<string, unknown>;
+  return typeof r.msgId === "string" && typeof r.cliMsgId === "string" && typeof r.uidFrom === "string" && typeof r.msgType === "string" && r.ts !== undefined;
+};
+
+const IMAGE_EXT = { jpeg: "jpg", png: "png", webp: "webp", gif: "gif" } as const;
+
+/** A letter or digit right after `@name` means the token is a longer name ("@An" inside "@Anh"). */
+const NAME_CHAR = /[\p{L}\p{N}]/u;
+
+/** Rejects after `ms` with a reason that says the outcome is unknown. */
+function withTimeout<T>(work: Promise<T>, ms: number, reason: string): Promise<T> {
+  let timer: NodeJS.Timeout | null = null;
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(reason)), ms); });
+  return Promise.race([work, timeout]).finally(() => { if (timer) clearTimeout(timer); });
+}
+
+/**
+ * The single path every write goes through: target and allowlist → action checks → dry run or
+ * rate limit (audited as pending in the same transaction) → login and account check → shared
+ * pacing → zca-js call → audit result, and sent messages stored with source 'sent' so the
+ * listener's echo of the same msgId merges into that row.
+ */
+export class ExecuteOutboundActionUseCase {
+  private readonly deps: OutboundDeps;
+  private readonly attempts: SendAttemptRepository;
+  private readonly conversations: ConversationRepository;
+  private readonly messages: MessageRepository;
+
+  constructor(deps: OutboundDeps) {
+    this.deps = deps;
+    this.attempts = new SendAttemptRepository(deps.db, () => deps.now());
+    this.conversations = new ConversationRepository(deps.db, () => deps.now());
+    this.messages = new MessageRepository(deps.db, () => deps.now());
+  }
+
+  /** Audit an attempt whose target could not be resolved (not found / ambiguous). */
+  recordUnresolved(action: OutboundAction, request: Record<string, unknown>, reason: string): number {
+    return this.attempts.record({ accountId: null, action, conversationId: null, threadType: null, zaloThreadId: null, targetLabel: null, messageId: null, request }, "refused", reason);
+  }
+
+  async execute(req: OutboundRequest): Promise<OutboundResult> {
+    const conv = "conversation" in req ? req.conversation : this.conversations.getConversation(req.message.conversationId);
+    const targetMessage = "message" in req ? req.message : null;
+    const audit: SendAttemptInput = {
+      accountId: conv?.accountId ?? targetMessage?.accountId ?? null, action: req.action,
+      conversationId: conv?.id ?? null, threadType: conv?.threadType ?? null, zaloThreadId: conv?.zaloThreadId ?? null,
+      targetLabel: conv?.name ?? null, messageId: targetMessage?.id ?? null, request: this.redact(req),
+    };
+    let prepared: Prepared;
+    try {
+      if (!this.deps.send.enabled) throw new OutboundRefusedError("gửi đang tắt (send.enabled: false)");
+      if (!conv) throw new OutboundRefusedError("không tìm thấy hội thoại của tin nhắn");
+      if (!SendPolicyService.isAllowed(this.deps.allowed(), { zaloThreadId: conv.zaloThreadId })) {
+        throw new OutboundRefusedError(`hội thoại "${conv.name}" (id ${conv.id}) không có trong send.allowlist`);
+      }
+      prepared = this.prepare(req, conv);
+    } catch (err) {
+      if (!(err instanceof OutboundRefusedError)) throw err;
+      const id = this.attempts.record(audit, "refused", err.message);
+      return { status: "refused", attemptId: id, action: req.action, reason: err.message, preview: {} };
+    }
+
+    if (req.dryRun || this.deps.send.dryRun) {
+      const reason = this.deps.send.dryRun ? "send.dry_run: true trong config (chưa gửi thật)" : "dry_run: true";
+      const id = this.attempts.record(audit, "dry_run", reason);
+      return { status: "dry_run", attemptId: id, action: req.action, reason, preview: prepared.preview, messageId: targetMessage?.id ?? null };
+    }
+
+    const slot = this.attempts.reserve(audit, { perMinute: this.deps.send.perMinute, perHour: this.deps.send.perHour });
+    if (!slot.ok) return { status: "refused", attemptId: slot.attemptId, action: req.action, reason: slot.reason, preview: prepared.preview };
+
+    try {
+      const client = await this.deps.zalo();
+      const owner = ListAccountsUseCase.execute(this.deps.db).find((a) => a.id === conv.accountId);
+      if (!owner || owner.zaloUid !== client.ownId) {
+        throw new OutboundRefusedError("hội thoại thuộc tài khoản Zalo khác với tài khoản đang đăng nhập");
+      }
+      await this.deps.pacer(client.ownId).wait();
+      const out = await prepared.run(client);
+      this.attempts.finish(slot.attemptId, "sent", { resultMsgId: out.resultMsgId, messageId: out.messageId });
+      return { status: "sent", attemptId: slot.attemptId, action: req.action, preview: prepared.preview, messageId: out.messageId, resultMsgId: out.resultMsgId };
+    } catch (err) {
+      const reason = (err as Error).message;
+      if (err instanceof OutboundRefusedError) {
+        // refused before anything reached Zalo: a refused row does not count against the limits
+        this.attempts.finish(slot.attemptId, "refused", { reason });
+        return { status: "refused", attemptId: slot.attemptId, action: req.action, reason, preview: prepared.preview };
+      }
+      this.attempts.finish(slot.attemptId, "failed", { reason });
+      this.deps.log.warn(`${req.action} thất bại (attempt ${slot.attemptId}): ${reason}`);
+      return { status: "failed", attemptId: slot.attemptId, action: req.action, reason, preview: prepared.preview };
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+
+  /** Tool arguments for the audit row: ids and text, never file bytes. */
+  private redact(req: OutboundRequest): Record<string, unknown> {
+    switch (req.action) {
+      case "send_message": return { text: req.text, mentions: req.mentions, quote_message_id: req.quote?.id ?? null, dry_run: req.dryRun };
+      case "send_image": return { path: req.path, caption: req.caption, dry_run: req.dryRun };
+      case "send_file": return { path: req.path, dry_run: req.dryRun };
+      case "react_to_message": return { message_id: req.message.id, reaction: req.reaction, dry_run: req.dryRun };
+      case "undo_message": return { message_id: req.message.id, dry_run: req.dryRun };
+      case "mark_conversation_read": return { conversation_id: req.conversation.id, dry_run: req.dryRun };
+    }
+  }
+
+  private prepare(req: OutboundRequest, conv: Conversation): Prepared {
+    const threadType = conv.threadType === "group" ? THREAD_GROUP : THREAD_USER;
+    switch (req.action) {
+      case "send_message": return this.prepareText(req.text, req.mentions, req.quote, conv, threadType);
+      case "send_image": return this.prepareUpload(req.path, req.caption, conv, threadType, "image");
+      case "send_file": return this.prepareUpload(req.path, "", conv, threadType, "file");
+      case "react_to_message": {
+        const ref = this.refOf(req.message);
+        const icon = SendPolicyService.reactionIcon(req.reaction);
+        return {
+          preview: { conversation_id: conv.id, message_id: req.message.id, reaction: req.reaction },
+          run: async (c) => {
+            await c.addReaction(icon, ref, conv.zaloThreadId, threadType);
+            return { messageId: req.message.id, resultMsgId: null };
+          },
+        };
+      }
+      case "undo_message": {
+        if (!req.message.isSelf) throw new OutboundRefusedError("chỉ thu hồi được tin nhắn do chính tài khoản này gửi");
+        if (req.message.isUndone) throw new OutboundRefusedError("tin nhắn đã được thu hồi rồi");
+        const ref = this.refOf(req.message);
+        return {
+          preview: { conversation_id: conv.id, message_id: req.message.id, text: req.message.contentText },
+          run: async (c) => {
+            await c.undo(ref, conv.zaloThreadId, threadType);
+            // record it now so every reader sees it at once; the listener's undo event later adds its own event row
+            new IngestPayloadUseCase(this.deps.db, conv.accountId, () => this.deps.now()).undo({
+              threadType: conv.threadType, zaloThreadId: conv.zaloThreadId, actorUid: c.ownId, targetMsgId: ref.msgId,
+              targetCliMsgId: ref.cliMsgId, eventMsgId: `undo:${ref.msgId}`, occurredAt: this.deps.now(), raw: { via: "mcp", target: ref },
+            });
+            return { messageId: req.message.id, resultMsgId: null };
+          },
+        };
+      }
+      case "mark_conversation_read": {
+        const latest = this.messages.listMessagePage(conv.id, { limit: 20, before: null, since: null, until: null, includeUndone: false })
+          .find((m) => !m.isSelf);
+        if (!latest) throw new OutboundRefusedError("hội thoại không có tin nhắn đến nào để đánh dấu đã đọc");
+        const raw = this.messages.rawPayload(latest.id);
+        if (!isRawTMessage(raw) || typeof raw.idTo !== "string") {
+          throw new OutboundRefusedError("tin nhắn mới nhất không có dữ liệu gốc từ listener/cloud để đánh dấu đã đọc");
+        }
+        const seen: SendSeenEventMessageParams = {
+          msgId: raw.msgId, cliMsgId: raw.cliMsgId, uidFrom: raw.uidFrom, idTo: raw.idTo, msgType: raw.msgType,
+          st: raw.st ?? 0, at: raw.at ?? 0, cmd: raw.cmd ?? 0, ts: raw.ts,
+        };
+        return {
+          preview: { conversation_id: conv.id, up_to_message_id: latest.id },
+          run: async (c) => {
+            await c.sendSeenEvent([seen], threadType);
+            return { messageId: latest.id, resultMsgId: null };
+          },
+        };
+      }
+    }
+  }
+
+  /** msgId + cliMsgId of a stored message, as zca-js needs them for react / undo. */
+  private refOf(m: StoredMessage): { msgId: string; cliMsgId: string } {
+    if (m.msgId.startsWith("cli:")) throw new OutboundRefusedError("tin nhắn chưa có msgId thật từ Zalo");
+    const raw = this.messages.rawPayload(m.id);
+    const cli = m.cliMsgId ?? (isRawTMessage(raw) ? raw.cliMsgId : null);
+    if (!cli) {
+      throw new OutboundRefusedError("thiếu cliMsgId của tin nhắn (tin vừa gửi chỉ có cliMsgId khi listener nhận lại bản echo; chạy daemon rồi thử lại)");
+    }
+    return { msgId: m.msgId, cliMsgId: cli };
+  }
+
+  private quoteOf(m: StoredMessage, conv: Conversation): SendMessageQuote {
+    if (m.conversationId !== conv.id) throw new OutboundRefusedError("tin được trích dẫn thuộc hội thoại khác");
+    const raw = this.messages.rawPayload(m.id);
+    if (!isRawTMessage(raw)) throw new OutboundRefusedError("chỉ trích dẫn được tin nhắn nhận qua listener hoặc cloud history (có dữ liệu gốc)");
+    return {
+      content: raw.content as SendMessageQuote["content"], msgType: raw.msgType,
+      propertyExt: raw.propertyExt as SendMessageQuote["propertyExt"], uidFrom: raw.uidFrom, msgId: raw.msgId, cliMsgId: raw.cliMsgId,
+      ts: String(raw.ts), ttl: raw.ttl ?? 0,
+    };
+  }
+
+  /**
+   * `@<member>` tokens in the text → Zalo mentions (groups only). Each entry takes the next
+   * occurrence of its token after the previous one of the same token, and the token must end at a
+   * non-letter, so "@An" never lands inside "@Anh" and a repeated mention links every occurrence.
+   */
+  private mentionsOf(text: string, members: string[], conv: Conversation): Mention[] {
+    if (members.length === 0) return [];
+    if (conv.threadType !== "group" || conv.groupId === null) throw new OutboundRefusedError("chỉ nhắc tên (mention) được trong nhóm");
+    const roster = new ResolveGroupUseCase(this.deps.db).members(conv.groupId, { activeOnly: true, limit: 10_000, offset: 0 });
+    const nextFrom = new Map<string, number>();
+    const mentions = members.map((ref) => {
+      const token = `@${ref}`;
+      let pos = text.indexOf(token, nextFrom.get(token) ?? 0);
+      while (pos >= 0 && NAME_CHAR.test(text.charAt(pos + token.length))) pos = text.indexOf(token, pos + 1);
+      if (pos < 0) {
+        throw new OutboundRefusedError(nextFrom.has(token)
+          ? `text chỉ có ít lần "${token}" hơn số lần mention "${ref}"`
+          : `text phải chứa "${token}" (đứng riêng, không dính chữ phía sau) cho mention "${ref}"`);
+      }
+      nextFrom.set(token, pos + token.length);
+      const exact = roster.filter((x) => x.zaloUid === ref);
+      const byName = exact.length ? exact : roster.filter((x) => TextMatchService.fold(x.name) === TextMatchService.fold(ref));
+      if (byName.length !== 1 || !byName[0]) {
+        throw new OutboundRefusedError(byName.length ? `mention "${ref}" khớp nhiều thành viên: ${byName.slice(0, 5).map((x) => `${x.name} (${x.zaloUid})`).join(", ")}` : `"${ref}" không phải thành viên nhóm`);
+      }
+      return { uid: byName[0].zaloUid, pos, len: token.length, type: null };
+    });
+    return mentions.sort((x, y) => x.pos - y.pos);
+  }
+
+  private prepareText(text: string, mentionRefs: string[], quote: StoredMessage | null, conv: Conversation, threadType: number): Prepared {
+    const mentions = this.mentionsOf(text, mentionRefs, conv);
+    const q = quote ? this.quoteOf(quote, conv) : null;
+    const content: ZaloMessageContent = {
+      msg: text,
+      ...(mentions.length ? { mentions: mentions.map((m) => ({ uid: m.uid, pos: m.pos, len: m.len })) } : {}),
+      ...(q ? { quote: q } : {}),
+    };
+    return {
+      preview: { conversation_id: conv.id, conversation: conv.name, text, mentions: mentions.map((m) => m.uid), quote_message_id: quote?.id ?? null },
+      run: async (c) => {
+        const res = await c.sendMessage(content, conv.zaloThreadId, threadType);
+        const msgId = res.message?.msgId;
+        if (msgId === undefined) throw new Error("Zalo không trả về msgId");
+        const messageId = this.persistSent(conv, c.ownId, String(msgId), {
+          msgType: "webchat", kind: "text", contentText: text, mentions,
+          quote: quote ? { msgId: quote.msgId, cliMsgId: quote.cliMsgId, senderUid: quote.senderZaloUid, text: quote.contentText } : null,
+        });
+        return { messageId, resultMsgId: String(msgId) };
+      },
+    };
+  }
+
+  private prepareUpload(p: string, caption: string, conv: Conversation, threadType: number, mode: "image" | "file"): Prepared {
+    const { real, bytes } = UploadFileAdapter.read(p, this.deps.send.uploadDirs, this.deps.maxFileBytes);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const fmt = ImageProbeService.format(bytes.subarray(0, 64));
+    let filename: `${string}.${string}`;
+    let metadata: { totalSize: number; width?: number; height?: number } = { totalSize: bytes.length };
+    let timeoutMs: number | null = null;
+    if (mode === "image") {
+      if (fmt === null) throw new OutboundRefusedError("send_image chỉ nhận ảnh JPEG, PNG, WebP hoặc GIF (nội dung tệp được kiểm tra); tệp khác dùng send_file");
+      filename = `${sha256.slice(0, 16)}.${IMAGE_EXT[fmt]}`;
+      const dim = ImageProbeService.dimensions(bytes);
+      // zca-js sends a GIF over HTTP with its pixel size (sendMessage.js, sendGif); without it Zalo shows nothing
+      if (!dim && fmt === "gif") throw new OutboundRefusedError("không đọc được kích thước ảnh GIF");
+      if (dim) metadata = { ...metadata, width: dim.width, height: dim.height };
+    } else {
+      if (fmt !== null) throw new OutboundRefusedError("đây là ảnh; dùng send_image");
+      const base = path.basename(real);
+      const m = /^(.+)\.([A-Za-z0-9]{1,10})$/.exec(base);
+      if (!m) throw new OutboundRefusedError("tên tệp cần có phần mở rộng (vd. .pdf)");
+      filename = base as `${string}.${string}`;
+      // video/other uploads complete over the websocket (zca-js uploadAttachment.js waits for the
+      // upload callback and never times out), so only a connected listener lease holder can finish them
+      if (!this.deps.listenerReady()) {
+        throw new OutboundRefusedError("send_file cần listener đang kết nối: Zalo báo tải tệp xong qua websocket. Gửi qua MCP HTTP của daemon "
+          + "(`make daemon`) khi daemon đã kết nối, không qua stdio");
+      }
+      timeoutMs = this.deps.uploadTimeoutMs ?? UPLOAD_CONFIRM_TIMEOUT_MS;
+    }
+    const content: ZaloMessageContent = { msg: caption, attachments: [{ data: bytes, filename, metadata }] };
+    return {
+      preview: { conversation_id: conv.id, conversation: conv.name, file: path.basename(real), size_bytes: bytes.length, sha256, ...(caption ? { caption } : {}) },
+      run: async (c) => {
+        const sending = c.sendMessage(content, conv.zaloThreadId, threadType);
+        const res = timeoutMs === null ? await sending : await withTimeout(sending, timeoutMs,
+          `Zalo chưa xác nhận tải tệp sau ${Math.round(timeoutMs / 1000)}s; tệp CÓ THỂ đã được gửi (may have been sent): xem hội thoại trước khi gửi lại`);
+        const first = res.attachment[0]?.msgId ?? res.message?.msgId;
+        if (first === undefined) throw new Error("Zalo không trả về msgId");
+        const messageId = this.persistSent(conv, c.ownId, String(first), {
+          msgType: mode === "image" ? (fmt === "gif" ? "chat.gif" : "chat.photo") : "share.file", kind: mode === "image" ? (fmt === "gif" ? "gif" : "photo") : "file",
+          contentText: caption || (mode === "file" ? path.basename(real) : null), mentions: [], quote: null,
+        });
+        return { messageId, resultMsgId: String(first) };
+      },
+    };
+  }
+
+  /** Store what this process just sent (source 'sent'); the listener's echo outranks and completes it. */
+  private persistSent(conv: Conversation, ownUid: string, msgId: string, m: Pick<Message, "msgType" | "kind" | "contentText" | "mentions" | "quote">): number | null {
+    const now = this.deps.now();
+    const msg: Message = {
+      threadType: conv.threadType, zaloThreadId: conv.zaloThreadId, senderUid: ownUid, senderName: null, msgId, cliMsgId: null,
+      msgType: m.msgType, kind: m.kind, contentText: m.contentText, contentJson: null, quote: m.quote, sentAt: now, isSelf: true, ttl: null,
+      source: "sent", attachments: [], mentions: m.mentions, raw: { via: "mcp", msgId, sentAt: now },
+    };
+    try {
+      new IngestPayloadUseCase(this.deps.db, conv.accountId, () => this.deps.now()).message(msg);
+      return this.messages.storedMessagesByMsgId(msgId).find((x) => x.accountId === conv.accountId)?.id ?? null;
+    } catch (err) {
+      // the send already happened; a storage error must not turn it into a reported failure
+      this.deps.log.warn(`đã gửi nhưng không lưu được tin ${msgId}: ${(err as Error).message}`);
+      return null;
+    }
+  }
+}
+
+interface Prepared {
+  preview: Record<string, unknown>;
+  run(client: ZaloClient): Promise<{ messageId: number | null; resultMsgId: string | null }>;
+}

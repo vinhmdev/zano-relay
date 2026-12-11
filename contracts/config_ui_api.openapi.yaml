@@ -1,0 +1,1490 @@
+openapi: 3.1.0
+info:
+  title: Zano-relay config UI API
+  version: 0.5.0-phase-a
+  description: |
+    Local HTTP API served by `zano-relay web` on 127.0.0.1 for the on-demand config page. ADR-0007. Phase A is built
+    (x-phase: a): instances, status, login, daemon restart, sync, phone sync, agent-app detection and snippets, ping
+    targets read-only, and shutdown. Routes marked x-phase: b are design only. Fields marked "phase A addition" were
+    added while building; they are additive.
+
+    0.3.0 (owner decision 2026-12-10, ADR-0007 §3 as amended): no launch ticket, no session token, no `ui link`;
+    the command is `web` (it was `ui`; no alias).
+    `POST /session` and `POST /control/v1/links` are gone; the page is a plain URL, `http://127.0.0.1:<port>/`, on a
+    stable port (default 8760, `--port` / `make web PORT=` to change it; a busy port is an error, never a random one).
+    `POST /shutdown` stops the server (the page's "Tắt trang" button). The page is never a launchd job.
+
+    0.3.1 (review 2026-12-10): without a session token any local process can call the API, so no endpoint returns
+    the full http.token: `POST /agent-apps/{app_id}/snippet/copy` is removed; the snippet is shown masked with the
+    terminal command that prints it whole (`npx github:vinhmdev/zano-relay agent-app snippet <app> --transport http`).
+    A launchd job with the instance's label whose arguments cannot be read is unknown (daemon.state unknown,
+    `is_job_unreadable`, restart 409 `daemon_unknown`), no longer "runs another config".
+    A refusal newer than a QR login made in this page resets login.status to idle, and can_restart_daemon is false
+    while the session is refused. SessionFileState `logged_in` is renamed `saved` (it never meant Zalo accepts the
+    session; the CLI's `instance status --json` field `session` uses the same values).
+
+    0.4.0 (Kết nối tab redesign, 2026-12-10): stdio snippets start the server with the short launcher
+    `npx -y github:vinhmdev/zano-relay --instance <name> mcp` (always with --instance, also `default`)
+    instead of absolute Node and cli.js paths.
+    AgentAppSnippet says what to do with the text (`action` run_command | paste_into_file, the absolute `file_path`
+    and the `file_key` it goes under) instead of the free-text `where_to_paste`. AgentApp gains `install_url`.
+    `GET /agent-apps/orca/bots` lists the Orca bots; the Orca snippet needs `bot` and never carries a placeholder.
+    AgentAppSnippet gains `entry_name`, the server name the snippet uses, so the page never re-derives it.
+
+    Security (ADR-0007 §3): the server binds 127.0.0.1 only. Host must be `127.0.0.1:<port>` or `localhost:<port>`
+    (DNS rebinding). A GET that carries `Sec-Fetch-Site` must say `same-origin` (or `none`, a typed address). Every
+    non-GET request must carry `Sec-Fetch-Site: same-origin` (missing is refused), `Origin` equal to the page's own
+    origin (same host and port) and `Content-Type: application/json`
+    (so a cross-site page cannot send it without a CORS preflight, which is never answered: no CORS headers are
+    sent). Bodies are JSON, at most 64 KiB. Errors for these checks: 403 forbidden_host / forbidden_origin, 415.
+
+    Every path below /instances/{instance} acts on that instance only (ADR-0005). Mutable resources carry `version`;
+    writes send it and get 409 `version_conflict` on a mismatch. Long work answers 202 with a resource to poll.
+
+    Session fields: `session_state` (InstanceSummary, LoginState) and `session.file_state` (InstanceStatus) say only
+    what `session.json` holds (SessionFileState), never whether Zalo accepts it. Read `login_state` (and
+    `session_check_state` / `session.state`) for that.
+
+    Routes tagged `drafts-ui` are the batch view of drafts (ADR-0007 §7.5); the instant channel is Zalo "Cloud của tôi",
+    handled by the daemon and not part of this API.
+servers:
+  - url: http://127.0.0.1:{port}/api/v1
+    variables:
+      port: { default: "8760", description: "fixed: 8760 unless --port / make web PORT= says otherwise" }
+tags:
+  - name: web
+    description: The `web` process itself (shutdown).
+  - name: instances
+  - name: login
+  - name: sync
+  - name: send-policy
+  - name: send-log
+  - name: agent-apps
+    description: Kết nối MCP (ADR-0007 §9). Machine-level; the request never carries a command, path or file content.
+  - name: ping-targets
+    description: Báo tin (ADR-0007 §10). URLs are write-only secrets.
+  - name: drafts-ui
+    description: Drafts screen (batch view); approvals here are origin owner_ui.
+
+paths:
+  /shutdown:
+    x-phase: a
+    post:
+      tags: [web]
+      summary: Stop the `web` server gracefully (the page's "Tắt trang" button; same as Ctrl+C in the terminal)
+      description: >-
+        Answers first, then stops: running work (sync, login, phone sync) is aborted at its next step, the databases
+        close and the `web` process exits 0. Start it again with `make web` or `zano-relay web`.
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        "202":
+          description: Shutting down
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message: { type: string, description: "Vietnamese, for the owner" }
+        "403": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+
+  /instances:
+    x-phase: a
+    get:
+      tags: [instances]
+      summary: Every known instance with its state
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [instances, start_instance]
+                properties:
+                  instances:
+                    type: array
+                    items: { $ref: "#/components/schemas/InstanceSummary" }
+                  start_instance:
+                    type: [string, "null"]
+                    description: >-
+                      0.3.0: the instance `zano-relay web` was started for (--instance, make web NAME=, or
+                      $ZANO_RELAY_INSTANCE); the page opens on it. null when none was named: the page opens on the
+                      instance it remembers, else the default one, else the first it can open.
+        "403": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/status:
+    x-phase: a
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    get:
+      tags: [instances]
+      summary: Health of one instance (daemon, lease, session, sync, webhook, send settings, drafts)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceStatus" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/login:
+    x-phase: a
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    get:
+      tags: [login]
+      summary: Session state and the login in progress, if any
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginState" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [login]
+      summary: Start a QR login in the UI process
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                force: { type: boolean, default: false, description: "required when a real session is saved and the status evidence (login verdict, open incident, daemon.log) does not say Zalo refused it; 409 session_valid_use_force otherwise" }
+      responses:
+        "202":
+          description: Login started; poll GET /login and show GET /login/qr
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginState" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/login/qr:
+    x-phase: a
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    get:
+      tags: [login]
+      summary: The current QR code (PNG), only while a login waits for a scan
+      responses:
+        "200":
+          description: PNG, Cache-Control no-store
+          content:
+            image/png:
+              schema: { type: string, contentEncoding: binary }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/daemon/restart:
+    x-phase: a
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    post:
+      tags: [login]
+      summary: Restart the instance's launchd job (launchctl kickstart -k), offered after a re-login
+      responses:
+        "202":
+          description: Restart requested (phase A addition, the body)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  launchd_label: { type: string }
+                  exit_code: { type: integer, description: "launchctl's exit code (0)" }
+                  running: { type: [boolean, "null"], description: "launchd state read right after; the daemon may still be starting" }
+                  pid: { type: [integer, "null"] }
+        "403": { $ref: "#/components/responses/Error" }
+        "409":
+          description: >-
+            daemon_not_installed when this instance has no launchd job of its own (none loaded, or the loaded job with
+            this label runs another config or data dir, QA F1); daemon_unknown (0.3.1) when a job with this label is
+            loaded but its arguments cannot be read, so whose it is is unknown (never restarted); session_refused when
+            Zalo refused the saved session (the rule of can_restart_daemon: log in again first, never kickstarted);
+            refused when launchctl fails.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /instances/{instance}/daemon:
+    x-phase: a
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    get:
+      tags: [login]
+      summary: The background listener card (ADR-0008), read from launchd itself, the lease heartbeat and the messages table
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DaemonListenerStatus" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/daemon/install:
+    x-phase: a
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    post:
+      tags: [login]
+      summary: Bật lại — (re)install the instance's background listener as a LaunchAgent and start it (ADR-0008)
+      description: >-
+        The same install a successful QR login on this page runs by itself. There is no stop or disable route: the
+        listener stops only on logout (POST /logout, CLI logout) or the developer's CLI uninstall.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        "202":
+          description: Installed and started; the card's state right after (usually starting)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DaemonListenerStatus" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409":
+          description: >-
+            session_refused when there is no saved session or Zalo refused it (log in first); daemon_not_installed
+            when the label is loaded by another config or data dir; daemon_unknown when its arguments cannot be read
+            (neither is ever replaced); refused when a file sits where launchd cannot read it (~/Desktop, TCC), off
+            macOS, or when launchctl fails.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /instances/{instance}/logout:
+    x-phase: a
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    post:
+      tags: [login]
+      summary: Đăng xuất — stop and remove the background listener, then delete session.json (the database is kept)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        "200":
+          description: Logged out on this machine; the login state after it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LogoutResult" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409":
+          description: >-
+            login_in_progress while a QR login of this instance runs (here or in the CLI); busy when launchd still runs
+            the background listener after bootout, and session.json is then kept (try again later)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /instances/{instance}/sync:
+    x-phase: a
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    get:
+      tags: [sync]
+      summary: Last runs, periodic sync settings, coverage summary
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncOverview" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/sync-runs:
+    x-phase: a
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    post:
+      tags: [sync]
+      summary: Sync now (HTTP only, in the UI process; exclusive per account)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                scope: { type: string, enum: [all, contacts, groups], default: all }
+                max_pages_per_group: { type: integer, minimum: 1, maximum: 50, default: 5 }
+      responses:
+        "202":
+          description: Started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncRun" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409":
+          $ref: "#/components/responses/Error"
+          description: |
+            `busy` while another sync of the account is alive. When that sync runs in this `web` process, the
+            message names this page ("Đồng bộ ngay trên trang này đang chạy (lần #…), chờ xong", or "Trang này đang
+            kéo lịch sử từ điện thoại …"), never "another sync (pid …)" with the page's own pid.
+
+  /instances/{instance}/sync-runs/{run_id}:
+    x-phase: a
+    parameters:
+      - { $ref: "#/components/parameters/Instance" }
+      - { name: run_id, in: path, required: true, schema: { type: integer } }
+    get:
+      tags: [sync]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncRun" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/phone-sync-requests:
+    x-phase: a
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    get:
+      tags: [sync]
+      summary: |
+        ADR-0009 addition. The account's open phone sync request (queued or running), so a reloaded page or a second
+        tab picks a running sync up again instead of offering a new one; and its recent failed requests with their reason.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PhoneSyncRequestList" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [sync]
+      summary: Ask the listener holder (daemon) to pull history from the phone; the owner must tap confirm on the phone
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                since:
+                  type: string
+                  default: "7d"
+                  minLength: 1
+                  maxLength: 40
+                  description: |
+                    Start of the range to pull (ADR-0009): relative `<n>d` / `<n>h` / `<n>m` (any n, no 30-day cap), a date
+                    `YYYY-MM-DD` (local midnight), an ISO date-time, epoch ms, or `all` = every message the phone still holds
+                    (stored as since_ms 0). A start in the future, or a relative one before 1970, is 422 `invalid_request`.
+                    The phone decides what it sends: it can only send what it still keeps.
+      responses:
+        "202":
+          description: Queued (or run by the UI itself when no daemon holds the lease)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PhoneSyncRequest" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409":
+          $ref: "#/components/responses/Error"
+          description: |
+            `busy` while a request is open, another process holds the listener, or a sync of the account is running (no
+            daemon on the lease); nothing is stored. When the holder is this `web` process itself, the message says so
+            ("Trang này đang kéo lịch sử từ điện thoại (khoảng …), chờ xong", or for its own "Đồng bộ ngay": "Trang này
+            đang đồng bộ (lần #…), chờ xong rồi kéo từ điện thoại") and never names "another process" or "another sync"
+            with the page's own pid (ADR-0009). A sync of another process keeps "Một lượt đồng bộ khác đang chạy (pid …)".
+
+  /instances/{instance}/phone-sync-requests/{request_id}:
+    x-phase: a
+    parameters:
+      - { $ref: "#/components/parameters/Instance" }
+      - { name: request_id, in: path, required: true, schema: { type: integer } }
+    get:
+      tags: [sync]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PhoneSyncRequest" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/send-settings:
+    x-phase: b
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    get:
+      tags: [send-policy]
+      summary: MCP send switch and defaults (editable), ceiling and limits from config.yaml (read-only)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SendSettings" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [send-policy]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SendSettingsUpdate" }
+      responses:
+        "200":
+          description: Saved; effective for every process at its next write
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SendSettings" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/conversations:
+    x-phase: b
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    get:
+      tags: [send-policy]
+      summary: Conversations with their effective send policy
+      parameters:
+        - { name: query, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: thread_type, in: query, schema: { $ref: "#/components/schemas/ThreadType" } }
+        - { name: mode, in: query, schema: { $ref: "#/components/schemas/SendMode" } }
+        - { name: is_explicit, in: query, schema: { type: boolean }, description: "true = only conversations with their own policy row" }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: OK, newest activity first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/ConversationPolicyRow" }
+                  next_cursor: { type: [string, "null"] }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/conversations/{conversation_id}/policy:
+    x-phase: b
+    parameters:
+      - { $ref: "#/components/parameters/Instance" }
+      - { name: conversation_id, in: path, required: true, schema: { type: integer }, description: "local id in this instance; stored by zalo_thread_id" }
+    put:
+      tags: [send-policy]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConversationPolicyUpdate" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConversationPolicyRow" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [send-policy]
+      summary: Remove the conversation's own row; it falls back to the default for its type
+      parameters:
+        - { name: version, in: query, required: true, schema: { type: integer } }
+      responses:
+        "204": { description: Removed }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/policy-changes:
+    x-phase: b
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    get:
+      tags: [send-policy]
+      summary: History of every permission change
+      parameters:
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: OK, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/PolicyChange" }
+                  next_cursor: { type: [string, "null"] }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/send-attempts:
+    x-phase: b
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    get:
+      tags: [send-log]
+      summary: The send log (send_attempts)
+      parameters:
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/SendAttemptStatus" } }
+        - { name: origin, in: query, schema: { $ref: "#/components/schemas/SendOrigin" } }
+        - { name: conversation_id, in: query, schema: { type: integer } }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: OK, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/SendAttempt" }
+                  next_cursor: { type: [string, "null"] }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/drafts:
+    x-phase: b
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    get:
+      tags: [drafts-ui]
+      parameters:
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/DraftStatus" } }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: OK, oldest pending first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Draft" }
+                  next_cursor: { type: [string, "null"] }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/drafts/{draft_id}:
+    x-phase: b
+    parameters:
+      - { $ref: "#/components/parameters/Instance" }
+      - { $ref: "#/components/parameters/DraftId" }
+    get:
+      tags: [drafts-ui]
+      summary: One draft with the conversation's last messages around its anchor
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DraftDetail" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/drafts/{draft_id}/send:
+    x-phase: b
+    parameters:
+      - { $ref: "#/components/parameters/Instance" }
+      - { $ref: "#/components/parameters/DraftId" }
+    post:
+      tags: [drafts-ui]
+      summary: Send the draft (optionally edited) as origin owner_ui, through every gate of ADR-0007 §6
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, text]
+              additionalProperties: false
+              properties:
+                version: { type: integer }
+                text: { type: string, minLength: 1, maxLength: 4000, description: "final text; differs from the draft when the owner edited it" }
+                confirm_stale: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Sent, dry run, refused or failed (see status)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DraftSendResult" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/drafts/{draft_id}/discard:
+    x-phase: b
+    parameters:
+      - { $ref: "#/components/parameters/Instance" }
+      - { $ref: "#/components/parameters/DraftId" }
+    post:
+      tags: [drafts-ui]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              additionalProperties: false
+              properties:
+                version: { type: integer }
+                reason: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: Discarded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Draft" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /agent-apps:
+    x-phase: a
+    get:
+      tags: [agent-apps]
+      summary: Detected agent apps and the Zano-relay entries in each, per instance
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [apps]
+                properties:
+                  apps:
+                    type: array
+                    items: { $ref: "#/components/schemas/AgentApp" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /agent-apps/orca/bots:
+    x-phase: a
+    get:
+      tags: [agent-apps]
+      summary: The Orca bots this machine can reach (`orca bot list --json`, 3 s at most), for the Orca snippet's `bot`
+      responses:
+        "200":
+          description: OK; `is_list_available` false when the Orca CLI is missing or did not answer (the page asks for a name)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrcaBotList" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /agent-apps/{app_id}/plans:
+    x-phase: b
+    parameters: [{ $ref: "#/components/parameters/AppId" }]
+    post:
+      tags: [agent-apps]
+      summary: Compute a change to the app's config and return a masked diff; nothing is written
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              additionalProperties: false
+              properties:
+                action: { type: string, enum: [add, update, remove, restore] }
+                instance: { type: string, pattern: "^(default|[a-z0-9][a-z0-9-]{0,30})$", description: "required for add, update, remove" }
+                transport: { type: string, enum: [stdio, http], default: stdio }
+                backup_id: { type: string, description: "required for restore; from GET backups" }
+      responses:
+        "201":
+          description: Plan ready; valid 5 minutes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentAppPlan" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /agent-apps/{app_id}/plans/{plan_id}/apply:
+    x-phase: b
+    parameters:
+      - { $ref: "#/components/parameters/AppId" }
+      - { name: plan_id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [agent-apps]
+      summary: Back up, write atomically, re-read and verify; 409 if the file changed since the plan
+      responses:
+        "200":
+          description: Written and verified
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [is_verified, backup_path]
+                properties:
+                  is_verified: { type: boolean }
+                  backup_path: { type: [string, "null"], description: "null when the app's own CLI did the write" }
+                  restart_note: { type: string }
+                  app: { $ref: "#/components/schemas/AgentApp" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /agent-apps/{app_id}/backups:
+    x-phase: b
+    parameters: [{ $ref: "#/components/parameters/AppId" }]
+    get:
+      tags: [agent-apps]
+      responses:
+        "200":
+          description: Newest first, at most 5
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        backup_id: { type: string }
+                        path: { type: string }
+                        created_at: { $ref: "#/components/schemas/EpochMs" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /agent-apps/{app_id}/snippet:
+    x-phase: a
+    parameters: [{ $ref: "#/components/parameters/AppId" }]
+    get:
+      tags: [agent-apps]
+      summary: The entry as text to paste by hand (tokens masked); app_id "other" and "orca" are allowed
+      description: >-
+        No endpoint returns the full http.token (ADR-0007 §9; a local process can set its own Host and Origin, so an
+        HTTP answer is not owner-only). With transport http the text is masked (`is_complete: false`) and
+        `full_snippet_command` is the terminal command that prints the whole snippet to stdout. 0.3.1: the former
+        `POST /agent-apps/{app_id}/snippet/copy`, which returned the token, is removed.
+      parameters:
+        - { name: instance, in: query, required: true, schema: { type: string } }
+        - { name: transport, in: query, schema: { type: string, enum: [stdio, http], default: stdio } }
+        - name: bot
+          in: query
+          description: app_id orca only, and required there (422 without it); 1–100 characters, no control characters
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentAppSnippet" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/ping-targets:
+    x-phase: a  # GET only; POST is phase b
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    get:
+      tags: [ping-targets]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, upcoming_kinds]
+                properties:
+                  is_read_only: { type: boolean, description: "phase A addition: true until targets are editable here (phase B)" }
+                  config_file: { type: string, description: "phase A addition: where notify.webhook_url is set today" }
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/PingTarget" }
+                  upcoming_kinds:
+                    type: array
+                    description: shown as disabled cards
+                    items: { type: string, enum: [claude_code_channel, api_key_runner] }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [ping-targets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PingTargetCreate" }
+      responses:
+        "201":
+          description: Saved; the URL is never returned again
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PingTarget" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/ping-targets/{target_id}:
+    x-phase: b
+    parameters:
+      - { $ref: "#/components/parameters/Instance" }
+      - { $ref: "#/components/parameters/TargetId" }
+    put:
+      tags: [ping-targets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PingTargetUpdate" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PingTarget" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [ping-targets]
+      parameters:
+        - { name: version, in: query, required: true, schema: { type: integer } }
+      responses:
+        "204": { description: Removed; its pending deliveries are cancelled }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/ping-targets/{target_id}/test:
+    x-phase: b
+    parameters:
+      - { $ref: "#/components/parameters/Instance" }
+      - { $ref: "#/components/parameters/TargetId" }
+    post:
+      tags: [ping-targets]
+      summary: Send one zalo.test event now (10 s timeout, outside the outbox). An Orca target starts a real run.
+      responses:
+        "200":
+          description: Result of the test
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PingTestResult" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+components:
+  parameters:
+    Instance:
+      name: instance
+      in: path
+      required: true
+      schema: { type: string, pattern: "^(default|[a-z0-9][a-z0-9-]{0,30})$" }
+    AppId:
+      name: app_id
+      in: path
+      required: true
+      schema: { type: string, enum: [claude_code, claude_desktop, codex, cursor, antigravity, gemini_cli, vscode, windsurf, orca, other] }
+    TargetId:
+      name: target_id
+      in: path
+      required: true
+      schema: { type: string }
+    DraftId:
+      name: draft_id
+      in: path
+      required: true
+      schema: { type: integer }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+
+  responses:
+    Error:
+      description: Error with a stable code and a Vietnamese message for the owner
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [forbidden_host, forbidden_origin, not_found, instance_unavailable, version_conflict,
+                     busy, refused, invalid_request, payload_too_large, unsupported_media_type, login_in_progress,
+                     session_valid_use_force, daemon_not_installed, daemon_unknown, session_refused, file_changed, unparseable_file,
+                     managed_elsewhere, entry_conflict, path_outside_home, plan_expired, url_not_allowed]
+            message: { type: string }
+
+    ThreadType: { type: string, enum: [user, group] }
+    SendMode: { type: string, enum: [auto_send, draft_only, blocked] }
+    GroupTrigger: { type: string, enum: [mention_only, needs_answer] }
+    SendOrigin: { type: string, enum: [mcp, owner_ui, owner_zalo, system] }
+    SendAttemptStatus: { type: string, enum: [pending, sent, dry_run, refused, failed, drafted] }
+    DraftStatus: { type: string, enum: [pending, approved, sending, sent, failed, discarded, expired] }
+    SessionFileState:
+      type: string
+      enum: [saved, no_session, fake, invalid]
+      description: >-
+        What session.json holds (CheckSessionUseCase.execute), read without asking Zalo: saved means only "a real
+        session is saved", not that Zalo accepts it (0.3.1: it was logged_in, which read as a login state). Whether the account is logged in is login_state (and
+        session_check_state / session.state).
+    EpochMs: { type: integer, description: "milliseconds since the Unix epoch" }
+    SessionCheckState:
+      type: string
+      enum: [valid, refused, missing, unknown]
+      description: >-
+        phase A addition (QA F4): whether Zalo accepts the saved session, not only whether session.json exists.
+        valid = the last login with it (or a QR login) was accepted; refused = Zalo refused it after it was saved
+        (expired or logged out: log in again); missing = no usable session file; unknown = saved, but no login since.
+    LoginStateView:
+      type: object
+      required: [code, text]
+      description: >-
+        phase A addition (QA F4): the one login state every surface shows (LoginStateService, the same text as
+        `zano-relay instance status`). Never "logged in" from session.json alone: connected needs the listener's own
+        connect event and a live lease.
+      properties:
+        code: { type: string, enum: [not_logged_in, logged_out, connected, running_not_connected, saved_stopped, saved_not_installed, saved_unknown] }
+        text: { type: string, description: "Vietnamese, e.g. \"Đã bị đăng xuất (Zalo huỷ phiên lúc 13:19)\", \"Đang chạy, đã kết nối\"" }
+        refused_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }], description: "logged_out only" }
+
+    Account:
+      type: [object, "null"]
+      properties:
+        zalo_uid: { type: string }
+        display_name: { type: [string, "null"], description: "null until Zalo has given the account's name (e.g. right after the first login)" }
+
+    InstanceSummary:
+      type: object
+      required: [name, is_default, is_openable]
+      properties:
+        name: { type: string }
+        is_default: { type: boolean }
+        is_openable: { type: boolean }
+        error: { type: [string, "null"], description: "config or clash error when not openable" }
+        account: { $ref: "#/components/schemas/Account" }
+        session_state: { $ref: "#/components/schemas/SessionFileState" }
+        session_check_state: { $ref: "#/components/schemas/SessionCheckState" }
+        session_refused_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }], description: "phase A addition: when Zalo refused it (state refused)" }
+        login_state: { $ref: "#/components/schemas/LoginStateView" }
+        daemon_state: { type: string, enum: [running, waiting, stopped, not_installed, unknown] }
+        pending_draft_count: { type: integer }
+
+    InstanceStatus:
+      type: object
+      required: [name, daemon, session, send]
+      properties:
+        name: { type: string }
+        is_default: { type: boolean, description: "phase A addition" }
+        account: { $ref: "#/components/schemas/Account" }
+        daemon:
+          type: object
+          properties:
+            launchd_label: { type: string }
+            state:
+              type: string
+              enum: [running, waiting, stopped, not_installed, unknown]
+              description: >-
+                running = launchd runs it and it holds the lease; waiting = runs without the lease. not_installed also
+                when launchd has a job with this label that runs another config or data dir (0.3.0, QA F1: the label
+                is per macOS user, not per HOME or checkout; see is_label_used_elsewhere). unknown off macOS, and
+                (0.3.1) when a job with this label is loaded but its arguments cannot be read (see is_job_unreadable).
+            is_label_used_elsewhere:
+              type: boolean
+              description: >-
+                0.3.0 (QA F1): launchd has a job with this label, but its program arguments and environment resolve to
+                another config file or data dir (another HOME, --config or --data-dir). It is not this instance's job:
+                its state is never shown here and POST /daemon/restart answers 409 daemon_not_installed.
+            is_job_unreadable:
+              type: boolean
+              description: >-
+                0.3.1: launchd has a job with this label, but its program arguments cannot be read (missing from
+                `launchctl print`, no zano-relay entry, an option the check does not know), so whose job it is is
+                unknown. state is unknown, pid null, and POST /daemon/restart answers 409 daemon_unknown (fail closed).
+            pid: { type: [integer, "null"], description: "phase A addition: launchd's pid" }
+            lease_holder: { type: [string, "null"], enum: [daemon, listen, phone_sync, null], description: "listener_leases.holder_kind" }
+            lease_pid: { type: [integer, "null"], description: "phase A addition" }
+            lease_heartbeat_age_ms: { type: [integer, "null"] }
+        session:
+          type: object
+          properties:
+            file_state: { $ref: "#/components/schemas/SessionFileState" }
+            state: { $ref: "#/components/schemas/SessionCheckState" }
+            refused_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }], description: "phase A addition: when Zalo last refused this session (state refused)" }
+            refused_reason: { type: [string, "null"], description: "phase A addition: login_failed (the saved session was refused at login), kicked, no_session" }
+            accepted_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }], description: "phase A addition: when Zalo last accepted it (state valid)" }
+            login_state: { $ref: "#/components/schemas/LoginStateView" }
+            login_unavailable_streak: { type: integer }
+            open_incident_since: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }] }
+            incident:
+              description: "phase A addition: the open incident (ADR-0004), e.g. listener_kicked when another Zalo Web holds the listener"
+              oneOf:
+                - type: "null"
+                - type: object
+                  properties:
+                    reason: { type: string, description: "incident reason, e.g. session_expired, login_unavailable, listener_kicked" }
+                    since: { $ref: "#/components/schemas/EpochMs" }
+                    is_session_lost: { type: boolean, description: "true: a new login is needed; false: a soft incident with its own advice" }
+                    advice: { type: string, description: "Vietnamese, for the owner" }
+        last_sync_finished_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }] }
+        webhook:
+          type: object
+          properties:
+            is_configured: { type: boolean }
+            url_masked: { type: [string, "null"], description: "phase A addition: https://<host>/…<last 4>" }
+            pending_delivery_count: { type: integer }
+            failed_delivery_count: { type: integer }
+            last_delivered_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }], description: "phase A addition" }
+        send: { $ref: "#/components/schemas/SendSettings" }
+        pending_draft_count: { type: integer, description: "always 0 until drafts are built" }
+        is_draft_feature_ready: { type: boolean, description: "phase A addition: false until drafts (§7) are built; hide the drafts count" }
+
+    LoginState:
+      type: object
+      required: [session_state, login]
+      properties:
+        session_state: { $ref: "#/components/schemas/SessionFileState" }
+        session_check_state: { $ref: "#/components/schemas/SessionCheckState" }
+        session_refused_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }], description: "phase A addition" }
+        login_state: { $ref: "#/components/schemas/LoginStateView" }
+        account: { $ref: "#/components/schemas/Account" }
+        login:
+          type: object
+          required: [status]
+          properties:
+            status:
+              type: string
+              enum: [idle, waiting_scan, scanned, succeeded, expired, failed]
+              description: >-
+                The QR login started from this page. The session check wins over a past result (0.3.1, QA f61147f
+                finding 1): once Zalo refuses the session after a login here succeeded, status is idle again.
+            qr_renewed_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }] }
+            reason: { type: [string, "null"] }
+            scanned_by: { type: [string, "null"], description: "phase A addition: the display name Zalo reports after the scan" }
+            session_backup_file: { type: [string, "null"], description: "always null since 2026-12-11: a QR login keeps no copy of the previous session.json (owner decision); kept so older pages still parse" }
+        can_restart_daemon:
+          type: boolean
+          description: >-
+            The instance has its own launchd job and Zalo has not refused the saved session (0.3.1: a daemon restarted
+            on a refused session cannot log in, so the page offers a new login instead).
+
+    SyncRun:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: integer }
+        kind: { type: string }
+        status: { type: string, enum: [running, done, error, stopped], description: "sync_runs.status" }
+        started_at: { $ref: "#/components/schemas/EpochMs" }
+        finished_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }] }
+        summary: { type: object, additionalProperties: true }
+        reason: { type: [string, "null"] }
+        phone_sync:
+          type: boolean
+          description: ADR-0009 addition. A sync that pulled history from the phone (`sync --phone-sync`, or a phone sync request).
+        phone_since_ms:
+          oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }]
+          description: |
+            ADR-0009 addition. Start of a phone sync's range (0 = all history); null for other syncs, and for a phone sync
+            recorded before the range was kept (migration 0009).
+
+    SyncOverview:
+      type: object
+      properties:
+        periodic_sync:
+          type: object
+          properties:
+            is_enabled: { type: boolean }
+            interval_minutes: { type: integer }
+            scopes: { type: array, items: { type: string, enum: [contacts, groups, group_history] }, description: "config sync.scopes" }
+            runs_in: { type: string, enum: [daemon], description: "phase A addition: periodic sync runs only in the daemon" }
+        last_sync_finished_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }], description: "phase A addition" }
+        recent_runs:
+          type: array
+          items: { $ref: "#/components/schemas/SyncRun" }
+        conversation_count: { type: integer }
+        message_count: { type: integer }
+
+    PhoneSyncRequest:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: integer }
+        status: { type: string, enum: [queued, running, done, error, cancelled] }
+        run_by: { type: string, enum: [daemon, ui] }
+        since_ms:
+          allOf: [{ $ref: "#/components/schemas/EpochMs" }]
+          description: start of the requested range; 0 = all history (`since` was `all`)
+        requested_at: { $ref: "#/components/schemas/EpochMs" }
+        started_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }] }
+        finished_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }] }
+        progress:
+          oneOf: [{ $ref: "#/components/schemas/PhoneSyncProgress" }, { type: "null" }]
+          description: ADR-0009 addition. Where the running sync stands; null until the runner reports, kept after it ends.
+        result:
+          type: [object, "null"]
+          additionalProperties: true
+          description: |
+            The finished sync's counts: `phone_conversations` (stored), `phone_unresolved` (sent by the phone but Zalo gave
+            no id, not stored; ADR-0009 addition, QA df55bfe #6), `messages_new`, `messages_updated`, `api_calls`, `errors`.
+        reason: { type: [string, "null"] }
+        run_id:
+          type: [integer, "null"]
+          description: ADR-0009 addition. The SyncRun this request started; null while queued, or when it ended before a run started.
+
+    PhoneSyncRequestList:
+      type: object
+      required: [open_request, recent_requests]
+      properties:
+        open_request:
+          oneOf: [{ $ref: "#/components/schemas/PhoneSyncRequest" }, { type: "null" }]
+          description: the queued or running request of the account (at most one), null when none
+        recent_requests:
+          type: array
+          maxItems: 10
+          items: { $ref: "#/components/schemas/PhoneSyncRequest" }
+          description: |
+            The account's last requests that ended in `error` or `cancelled`, newest first, with their reason: one that
+            never started a run (`run_id` null: the daemon did not pick it up, the listener was taken) shows only here.
+            A request refused at POST (409) is not stored and is not listed.
+
+    PhoneSyncProgress:
+      type: object
+      description: |
+        ADR-0009. What the phone has sent so far. zca-js reports the phone's status, the number of conversations in the
+        range, then messages per batch of 30 conversations; the real ids are then looked up (paced, one lookup per 50 ids)
+        and everything is saved.
+      required: [stage, phone_status, conversations_total, conversations_received, messages_received, id_lookups, updated_at]
+      properties:
+        stage:
+          type: string
+          enum: [waiting_phone, receiving, resolving_ids, saving]
+          description: |
+            waiting_phone: asked, the phone has not started sending (it may be waiting for the owner to tap confirm);
+            receiving: the phone is sending; resolving_ids: asking Zalo for the real ids; saving: writing to the database.
+        phone_status:
+          type: [string, "null"]
+          enum: [active, idle, waiting_confirm, confirmed, confirmed_without_prompt, rejected, cancelled, busy, low_storage, logged_out, null]
+          description: the phone's last reported status; idle = Zalo is in the background (Zalo is asked to wake it)
+        conversations_total: { type: [integer, "null"], description: "conversations with messages in the range; null until known" }
+        conversations_received: { type: integer, description: "conversations whose messages have arrived" }
+        messages_received: { type: integer }
+        id_lookups: { type: integer, description: "id lookups done (each paced by the account's shared pacer)" }
+        updated_at: { $ref: "#/components/schemas/EpochMs" }
+
+    SendSettings:
+      type: object
+      required: [version, is_mcp_send_enabled, default_user_mode, default_group_mode, default_group_trigger, config]
+      properties:
+        source:
+          type: string
+          enum: [config, database]
+          description: |
+            phase A addition. `config` until the send policy moves into the database (§4): version 0,
+            is_mcp_send_enabled = send.enabled, defaults blocked / mention_only (a conversation outside send.allowlist
+            cannot be sent to), updated_at and updated_by null, read-only.
+        allowlist_count: { type: integer, description: "phase A addition, source config only: entries in send.allowlist" }
+        version: { type: integer }
+        is_mcp_send_enabled: { type: boolean }
+        default_user_mode: { $ref: "#/components/schemas/SendMode" }
+        default_group_mode: { $ref: "#/components/schemas/SendMode" }
+        default_group_trigger: { $ref: "#/components/schemas/GroupTrigger" }
+        config:
+          type: object
+          description: Read-only values from config.yaml
+          required: [is_send_enabled, is_dry_run, per_minute, per_hour, config_file]
+          properties:
+            is_send_enabled: { type: boolean, description: "send.enabled, the send ceiling" }
+            is_dry_run: { type: boolean }
+            per_minute: { type: integer }
+            per_hour: { type: integer }
+            upload_dirs: { type: array, items: { type: string } }
+            config_file: { type: string }
+            is_allowlist_ignored: { type: boolean, description: "config send.allowlist changed after the one-time import" }
+        updated_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }] }
+        updated_by: { type: [string, "null"], enum: [import, owner_ui, cli, null] }
+
+    SendSettingsUpdate:
+      type: object
+      required: [version]
+      additionalProperties: false
+      properties:
+        version: { type: integer }
+        is_mcp_send_enabled: { type: boolean }
+        default_user_mode: { $ref: "#/components/schemas/SendMode" }
+        default_group_mode: { $ref: "#/components/schemas/SendMode" }
+        default_group_trigger: { $ref: "#/components/schemas/GroupTrigger" }
+
+    ConversationPolicyRow:
+      type: object
+      required: [conversation_id, thread_type, zalo_thread_id, name, mode, is_explicit]
+      properties:
+        conversation_id: { type: integer }
+        thread_type: { $ref: "#/components/schemas/ThreadType" }
+        zalo_thread_id: { type: string }
+        name: { type: string }
+        last_message_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }] }
+        mode: { $ref: "#/components/schemas/SendMode" }
+        group_trigger: { oneOf: [{ $ref: "#/components/schemas/GroupTrigger" }, { type: "null" }] }
+        is_explicit: { type: boolean, description: "false = the default for its type applies" }
+        version: { type: [integer, "null"], description: "null when is_explicit is false" }
+        pending_draft_count: { type: integer }
+
+    ConversationPolicyUpdate:
+      type: object
+      required: [mode]
+      additionalProperties: false
+      properties:
+        version: { type: [integer, "null"], description: "null to create the row" }
+        mode: { $ref: "#/components/schemas/SendMode" }
+        group_trigger: { oneOf: [{ $ref: "#/components/schemas/GroupTrigger" }, { type: "null" }], description: "groups only; null for 1-1" }
+
+    PolicyChange:
+      type: object
+      properties:
+        id: { type: integer }
+        subject: { type: string, enum: [send_settings, conversation_policy] }
+        thread_type: { oneOf: [{ $ref: "#/components/schemas/ThreadType" }, { type: "null" }] }
+        zalo_thread_id: { type: [string, "null"] }
+        target_label: { type: [string, "null"] }
+        before: { type: [object, "null"], additionalProperties: true }
+        after: { type: [object, "null"], additionalProperties: true }
+        changed_by: { type: string, enum: [import, owner_ui, cli] }
+        changed_at: { $ref: "#/components/schemas/EpochMs" }
+
+    SendAttempt:
+      type: object
+      properties:
+        id: { type: integer }
+        action: { type: string, enum: [send_message, send_image, send_file, react_to_message, undo_message, mark_conversation_read] }
+        status: { $ref: "#/components/schemas/SendAttemptStatus" }
+        origin: { $ref: "#/components/schemas/SendOrigin" }
+        conversation_id: { type: [integer, "null"] }
+        target_label: { type: [string, "null"] }
+        draft_id: { type: [integer, "null"] }
+        reason: { type: [string, "null"] }
+        request: { type: object, additionalProperties: true, description: "redacted tool arguments" }
+        created_at: { $ref: "#/components/schemas/EpochMs" }
+        finished_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }] }
+
+    Draft:
+      type: object
+      required: [id, version, status, conversation_id, text, created_at, expires_at]
+      properties:
+        id: { type: integer }
+        version: { type: integer }
+        status: { $ref: "#/components/schemas/DraftStatus" }
+        conversation_id: { type: [integer, "null"] }
+        thread_type: { $ref: "#/components/schemas/ThreadType" }
+        target_label: { type: string }
+        text: { type: string }
+        original_text: { type: string }
+        mentions: { type: array, items: { type: string } }
+        quote_message_id: { type: [integer, "null"] }
+        in_response_to_message_id: { type: [integer, "null"] }
+        trigger_kind: { type: string, enum: [direct, mention, needs_answer] }
+        reason: { type: [string, "null"], description: "the agent's why" }
+        client_label: { type: [string, "null"] }
+        newer_message_count: { type: integer, description: "messages that arrived in the conversation after the draft" }
+        created_at: { $ref: "#/components/schemas/EpochMs" }
+        expires_at: { $ref: "#/components/schemas/EpochMs" }
+        decided_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }] }
+        decided_via: { type: [string, "null"], enum: [owner_ui, owner_zalo, mcp, auto, expiry, null] }
+        discard_reason: { type: [string, "null"], enum: [owner, agent, owner_replied, blocked, replaced, null] }
+        short_code: { type: string, description: "3 characters, shown in the Cloud notice" }
+        cloud_notice_status: { type: string, enum: [none, sent, digest, failed] }
+        send_after: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }], description: "end of the grace period after a Cloud reply" }
+        send_attempt_id: { type: [integer, "null"] }
+
+    DraftDetail:
+      allOf:
+        - { $ref: "#/components/schemas/Draft" }
+        - type: object
+          properties:
+            context_messages:
+              type: array
+              description: up to 20 messages around the anchor, oldest first
+              items:
+                type: object
+                properties:
+                  message_id: { type: integer }
+                  sender_name: { type: [string, "null"] }
+                  is_self: { type: boolean }
+                  text: { type: [string, "null"] }
+                  sent_at: { $ref: "#/components/schemas/EpochMs" }
+
+    DraftSendResult:
+      type: object
+      required: [draft, status]
+      properties:
+        draft: { $ref: "#/components/schemas/Draft" }
+        status: { type: string, enum: [sent, dry_run, refused, failed] }
+        reason: { type: [string, "null"] }
+        send_attempt_id: { type: [integer, "null"] }
+
+    AgentApp:
+      type: object
+      required: [app_id, name, is_installed, write_method, entries]
+      properties:
+        app_id: { type: string }
+        name: { type: string }
+        is_installed: { type: boolean, description: "its program on PATH (or a known bin folder) or its .app bundle" }
+        install_url: { type: [string, "null"], description: "the app's download or setup page" }
+        config_path: { type: [string, "null"], description: "shown with ~ for $HOME" }
+        write_method: { type: string, enum: [app_cli, file_edit, snippet_only] }
+        restart_note: { type: string }
+        problem: { type: [string, "null"], enum: [unparseable_file, unknown_format, null] }
+        entries:
+          type: array
+          description: one per instance, plus any conflicting or foreign-managed entry
+          items:
+            type: object
+            required: [instance, status]
+            properties:
+              instance: { type: [string, "null"] }
+              entry_name: { type: string }
+              transport: { type: [string, "null"], enum: [stdio, http, null] }
+              status: { type: string, enum: [missing, current, outdated, conflict, managed_elsewhere, unreadable] }
+              detail: { type: [string, "null"], description: "e.g. which path is stale; never a token" }
+
+    AgentAppPlan:
+      type: object
+      required: [plan_id, diff, file_sha256, expires_at]
+      properties:
+        plan_id: { type: string }
+        diff: { type: string, description: "unified diff, tokens masked" }
+        file_sha256: { type: [string, "null"], description: "null when the file does not exist yet" }
+        backup_path: { type: [string, "null"] }
+        write_method: { type: string, enum: [app_cli, file_edit] }
+        cli_command: { type: [string, "null"], description: "the app CLI call that will run, token masked" }
+        restart_note: { type: string }
+        expires_at: { $ref: "#/components/schemas/EpochMs" }
+
+    AgentAppSnippet:
+      type: object
+      required: [format, text_masked, action, file_path, file_key, entry_name, is_complete, full_snippet_command]
+      properties:
+        format: { type: string, enum: [json, toml, shell] }
+        text_masked: { type: string }
+        action:
+          type: string
+          enum: [run_command, paste_into_file]
+          description: run_command = run the text in a terminal; paste_into_file = add it to file_path
+        file_path: { type: [string, "null"], description: "absolute path of the file to paste into; null for a command or an unknown app" }
+        file_key: { type: [string, "null"], description: "the key the entry goes under (mcpServers, servers, mcp_servers); null for a command" }
+        entry_name: { type: string, description: "the server name the snippet uses: zano-relay for the default instance, zano-relay-<instance> for a named one" }
+        is_complete:
+          type: boolean
+          description: true when text_masked is the whole snippet (stdio carries no secret); false when a token is masked
+        full_snippet_command:
+          type: string
+          description: "the terminal command that prints the whole snippet, e.g. `npx github:vinhmdev/zano-relay agent-app snippet cursor --transport http`"
+
+    OrcaBotList:
+      type: object
+      required: [bot_names, is_list_available]
+      properties:
+        bot_names: { type: array, items: { type: string } }
+        is_list_available: { type: boolean }
+
+    PingEvent: { type: string, enum: [zalo.messages, zalo.session_lost, zalo.drafts_pending] }
+
+    PingTarget:
+      type: object
+      required: [target_id, version, kind, label, url_masked, events, is_enabled]
+      properties:
+        target_id: { type: string }
+        version: { type: integer }
+        kind: { type: string, enum: [orca, n8n, custom] }
+        label: { type: string }
+        url_masked: { type: string, description: "https://<host>/…<last 4>; the full URL is never returned" }
+        events: { type: array, items: { $ref: "#/components/schemas/PingEvent" } }
+        is_enabled: { type: boolean }
+        last_test: { oneOf: [{ $ref: "#/components/schemas/PingTestResult" }, { type: "null" }] }
+        pending_delivery_count: { type: integer }
+        failed_delivery_count: { type: integer }
+        source: { type: string, enum: [config, file], description: "phase A addition: config = notify.webhook_url (target_id `config`, read-only)" }
+        config_file: { type: string, description: "phase A addition, source config only" }
+
+    PingTargetCreate:
+      type: object
+      required: [kind, label, url]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [orca, n8n, custom] }
+        label: { type: string, minLength: 1, maxLength: 60 }
+        url: { type: string, format: uri, maxLength: 2048, description: "https, or http to 127.0.0.1 / [::1] / localhost only" }
+        events: { type: array, items: { $ref: "#/components/schemas/PingEvent" }, default: [zalo.messages, zalo.session_lost] }
+        is_enabled: { type: boolean, default: true }
+
+    PingTargetUpdate:
+      type: object
+      required: [version]
+      additionalProperties: false
+      properties:
+        version: { type: integer }
+        label: { type: string, minLength: 1, maxLength: 60 }
+        url: { type: string, format: uri, maxLength: 2048, description: "only when replacing the URL" }
+        events: { type: array, items: { $ref: "#/components/schemas/PingEvent" } }
+        is_enabled: { type: boolean }
+
+    PingTestResult:
+      type: object
+      required: [tested_at, is_ok]
+      properties:
+        tested_at: { $ref: "#/components/schemas/EpochMs" }
+        is_ok: { type: boolean }
+        http_status: { type: [integer, "null"] }
+        duration_ms: { type: [integer, "null"] }
+        error: { type: [string, "null"], description: "redacted; never the URL" }
+
+    DaemonListenerStatus:
+      type: object
+      required: [launchd_label, state, message, is_autostart, pid, last_exit_code, lease_holder, lease_heartbeat_age_ms, last_message_at, can_reinstall]
+      description: >-
+        The background listener of one instance (ADR-0008). Read from launchd (`launchctl print`, only the instance's
+        own job, ADR-0007 §17), the listener lease and the newest message the listener stored; never from a flag kept
+        in memory.
+      properties:
+        launchd_label: { type: string }
+        state:
+          type: string
+          enum: [listening, starting, waiting, stopped, not_installed, needs_login, label_used_elsewhere, unknown, unsupported]
+          description: >-
+            listening: the job runs and holds the lease (Đang nghe tin). starting: it runs, logging in to Zalo. waiting:
+            another process (phone sync, listen) holds the listener; it continues by itself. stopped: loaded but not
+            running (crashed, killed, or exited on a session problem). not_installed: no job. needs_login: no session, or
+            Zalo refused it. label_used_elsewhere / unknown: the label is not this instance's, never touched.
+            unsupported: no launchd (not macOS).
+        message: { type: string, description: "Vietnamese, one line: what is happening and what to do" }
+        is_autostart: { type: boolean, description: "the plist in ~/Library/LaunchAgents runs a runtime copy (installed by this page), not a make daemon-install" }
+        pid: { type: [integer, "null"] }
+        last_exit_code: { type: [integer, "null"], description: "launchd's last exit code of a loaded job" }
+        lease_holder: { type: [string, "null"], enum: [daemon, listen, phone_sync, null] }
+        lease_heartbeat_age_ms: { type: [integer, "null"] }
+        last_message_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }], description: "when the newest message the listener received was sent" }
+        can_reinstall: { type: boolean, description: "Bật lại may be offered: a saved session Zalo has not refused, and the label is this instance's (or free)" }
+
+    LogoutResult:
+      allOf:
+        - { $ref: "#/components/schemas/LoginState" }
+        - type: object
+          required: [had_session, is_daemon_removed, daemon_message]
+          properties:
+            had_session: { type: boolean }
+            is_daemon_removed: { type: boolean }
+            daemon_message: { type: [string, "null"], description: "Vietnamese; null when the server has no autostart (no launchd)" }

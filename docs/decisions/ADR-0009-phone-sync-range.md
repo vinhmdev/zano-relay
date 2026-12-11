@@ -1,0 +1,111 @@
+# ADR-0009: Phone sync takes any range, all history included
+
+- Status: accepted (2026-12-10)
+- Deciders: Vinh (owner), decision of 2026-12-10, verbatim: "kéo lịch sử từ điện thoại đang bị giới hạn cứng tối đa
+  30 ngày, hãy cho khoản thời gian dynamic hơn, hoặc kéo all".
+- Refines: [ADR-0007](ADR-0007-local-config-ui-and-send-policy.md) §5 (the page's phone sync). Its queue, lease and
+  runner rules stand unchanged.
+- Related: [glossary](../glossary.md) (phone sync, phone sync range, phone sync progress),
+  [database](../database.md) (`phone_sync_requests`, migration 0008), contract
+  `contracts/config_ui_api.openapi.yaml` 0.5.0 (`PhoneSyncRequest.since`, `PhoneSyncProgress`).
+
+## Context
+
+Phone sync (`sync --phone-sync`, MCP `sync_from_phone`, the page's "Kéo lịch sử từ điện thoại") asks the owner's phone,
+through zca-js `api.syncMessages`, to send its history. The owner found it capped at 30 days. Where that cap really was,
+checked on 2026-12-10 against branch main 8fc1deb and `node_modules/zca-js` 2.4.0:
+
+| Place | What it did | Cap? |
+|---|---|---|
+| `apps/config_ui/.../sync_screen.tsx:107-111` | `PHONE_SINCE_OPTIONS` = 1, 7, 30 days, a `<select>` with nothing else | **yes: the only hard cap** |
+| `Makefile:17,193-194` | `SINCE := 30d` passed to `sync --phone-sync --since` | default only, any value accepted |
+| `src/domains/sync/account_sync/interface/account_sync_handler.ts:21` | `--since` through `TimeService.parseTime`, default `14d` | no |
+| `src/domains/sync/phone_sync_requests/interface/phone_sync_request_http_handler.ts:13,47` | `since` ≤ 40 chars through `parseTime`, default `7d` | no |
+| `src/domains/sync/account_sync/interface/sync_tool_handler.ts:175,186` | MCP `since` through `parseTime`, default `7d` | no |
+| `src/core/time/time_service.ts` `parseTime` | `<n>d` with any n, dates, ISO, epoch ms; no `all` | no (but no word for "everything") |
+| zca-js `dist/apis/syncMessages.js` | `from = options.from ?? 14 days ago`; one conversation query `{ from, to: MAX_SAFE_INTEGER, limit: 2147483647 }`, then message queries `{ partition, from, to: lastTs, limit: 2147483647 }` in groups of 30 conversations | **no window, no row limit** |
+| zca-js `dist/sync/session.js` | one request per group (cmd 590, `batchSize: 2000` per upload batch), 120 s to confirm, 30 s between batches | no time limit; a stalled phone fails after 30 s |
+
+So the protocol request carries the start we give it and no end or size limit. What the phone then sends is the
+phone's business: it can only send what it still keeps (deleted messages, or history older than a Zalo reinstall
+without a backup, are gone), and whether it trims a very old `from` was **not checked against a real phone**
+(UNVERIFIED: no real Zalo call is allowed in this work). "All" therefore means "everything the phone will send", and
+the help, the page and the MCP description say so.
+
+## Decisions
+
+### 1. One range parser for every surface, with `all`
+
+`TimeService.parseSince` (core/time) is the only parser of a phone sync start: the CLI `--since` (through
+`CliContextAdapter.sinceArg`), the page route `POST /instances/{i}/phone-sync-requests` and the MCP tool all call it.
+It accepts every `parseTime` form with no cap on how far back (`400d`, `2019-01-01`, ISO, epoch ms) plus `all`
+(case-insensitive) = epoch 0. It refuses a start in the future (nothing to pull) and a relative start before 1970
+("dùng all"). The page sends one of three shapes, `<n>d`, `YYYY-MM-DD` or `all`, and checks the obvious mistakes first
+(days < 1, no date, a future date); the server checks again with the same parser.
+
+`all` is stored as `since_ms = 0` and shown as "toàn bộ lịch sử".
+
+### 2. Defaults stay where they were
+
+`sync --phone-sync` without `--since` = 14 days; `make sync-phone` = `SINCE=30d`; the page and MCP = 7 days. A wider
+range is always an explicit choice of the owner: a longer range costs the phone more work and the account more calls.
+`--since` without `--phone-sync` is now an error instead of being ignored.
+
+### 3. Progress is visible while it runs
+
+A long range can take minutes. `RunAccountSyncUseCase` folds zca-js progress events (phone status, conversation count,
+messages per group of 30 conversations) and its own id lookups into a `PhoneSyncProgress`
+(`PhoneSyncProgressService`): stage `waiting_phone` → `receiving` → `resolving_ids` → `saving`.
+
+- CLI and daemon log: one Vietnamese line per change ("Điện thoại: đã nhận 30/90 hội thoại, 4.210 tin."), replacing
+  the raw JSON lines.
+- Page: the runner (daemon or `web`) writes it to `phone_sync_requests.progress_json` (migration 0008) at every
+  change, only while the request is open; `GET …/phone-sync-requests/{id}` returns it as `progress`; the page shows
+  the line and a bar of conversations received.
+
+### 4. Pacing: the id lookups go through the account's pacer
+
+`syncMessages` itself makes one websocket request per 30 conversations and the phone paces the uploads; we cannot and
+do not speed that up. After the phone has sent everything, zca-js asks Zalo for the real ids with
+`api.decryptGlobalID`, one HTTP call per 50 ids, back to back with no pause. A sync of all history can mean thousands of
+ids, so hundreds of calls in a burst. `ZcaClientAdapter.syncFromPhone` therefore wraps `api.decryptGlobalID` for the
+length of one sync so that each lookup first awaits `PhoneSyncOptions.beforeIdLookup`, which the use case points at the
+account's shared pacer (`pacing.min_delay_ms`, ≥ 1.5 s, shared with the daemon, MCP and every other process; the same
+pace every other Zalo call keeps). Each lookup counts as an API call, and a stop that has not already ended the sync
+(see §5) ends it at the next lookup. The original function is put back when the sync ends, however it ends. Cost: about
+1.5 s per 50 ids, so roughly 2–3 minutes for 5 000 distinct senders and conversations, on top of the phone's own time.
+
+The wrapper relies on zca-js 2.4.0 reading `api.decryptGlobalID` off the API object at call time
+(`dist/apis/syncMessages.js` `resolveIds`); a zca-js upgrade must re-check it (the adapter test reproduces that shape).
+
+### 5. Idempotent, not resumable
+
+- **Idempotent.** Every message is one row per `(account_id, msg_id)` (`messages` UNIQUE, migration 0001); a message
+  the phone sends without a global id (`msgId "0"`) is keyed `cli:<sender>:<cliMsgId>` (`MessageMapper.fromSyncedMessage`).
+  Running the same or an overlapping range again inserts nothing twice (tested: re-run of all history, the cli-id-only
+  message included).
+- **Not resumable.** zca-js returns the whole result only at the end, in memory; there is no cursor to continue from,
+  and asking in several windows would mean several sync sessions, each of which may need the owner's confirmation on
+  the phone. A sync that fails or is stopped midway stores nothing from that attempt; the owner runs it again, and
+  thanks to idempotency that is safe. `sync_state` scope `phone_sync` records the requested start and when it last
+  completed.
+- **A stop is not immediate while the phone is sending.** zca-js `syncMessages` takes no abort signal, so while the
+  phone is sending, a stop takes effect only when the phone finishes or stalls: zca-js gives up after 120 s without a
+  confirm (or without the phone coming back from the background) and after 30 s without the next batch
+  (`dist/sync/session.js` `confirmTimeout`, `batchTimeout`). Per path:
+  - CLI `sync --phone-sync`, and the page running it with no daemon, start a listener only for the sync: Ctrl+C,
+    Tắt trang or a lost listener lease closes that listener at once and the sync fails right away
+    (`TemporaryListenerAdapter`); the phone's session is left to time out on its side. A stop during the id lookups
+    ends the sync at the next lookup (§4).
+  - Over the daemon's own listener (the daemon serving the page's request, MCP `sync_from_phone`) there is no such
+    shortcut: the daemon's shutdown waits for a running phone sync to end (`ServePhoneSyncRequestsUseCase.stop`), which
+    is when the phone finishes or stalls, plus the paced id lookups.
+
+## Consequences
+
+- The owner can pull 90 days, a year, from a date, or everything, from the CLI, the page or an agent.
+- A very long range keeps the phone busy and the run open for minutes; the page and the CLI say so before it starts
+  ("Khoảng dài có thể mất nhiều phút"). MCP `sync_from_phone` answers within `wait_seconds` (≤ 55 s) and the sync goes on
+  in the daemon; `get_sync_status` shows the `phone_sync` state.
+- The real limit on how far back is the phone's storage, which this project cannot see or test without a real account.
+  If a real run shows the phone trimming old ranges, that is recorded here and in docs/development.md, not hidden.

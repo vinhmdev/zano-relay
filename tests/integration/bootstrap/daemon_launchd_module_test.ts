@@ -1,0 +1,350 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { DaemonLaunchdModule, type DaemonLaunchdDeps } from "../../../src/bootstrap/daemon_launchd_module.ts";
+import { UiModule } from "../../../src/bootstrap/ui_module.ts";
+import { DatabaseAdapter } from "../../../src/core/database/database_adapter.ts";
+import { LoggerAdapter } from "../../../src/core/logging/logger_adapter.ts";
+import type { LaunchdJobState } from "../../../src/core/process/launchd_adapter.ts";
+import { LaunchdPlistService } from "../../../src/core/process/launchd_plist_service.ts";
+import { AppConfig, type ResolvedConfig } from "../../../src/shared/config/app_config.ts";
+import type { QrLoginDriver } from "../../../src/domains/identity/session/index.ts";
+import { SessionFileRepository } from "../../../src/domains/identity/session/adapters/session_file_repository.ts";
+import { SaveAccountUseCase } from "../../../src/domains/identity/account/index.ts";
+import { ListenerLeaseRepository } from "../../../src/domains/sync/listener_leases/index.ts";
+import { isolatedHome, writeConfig } from "../../support/home_fixture.ts";
+import { launchdJob, OWNER_HOME } from "../../support/launchd_fixture.ts";
+import { FakeZaloClient } from "../../support/zalo_client_fake.ts";
+
+const { home } = isolatedHome();
+const LABEL = "local.zano-relay.daemon";
+const DATA_DIR = path.join(home, ".local", "share", "zano-relay");
+const SESSION = path.join(DATA_DIR, "session.json");
+const PLIST = path.join(home, "Library", "LaunchAgents", `${LABEL}.plist`);
+const RUNTIME = path.join(home, "Library", "Application Support", "zano-relay", "runtime");
+writeConfig(path.join(home, ".config", "zano-relay", "config.yaml"), "sync:\n  enabled: false\n");
+
+/** A tiny built package (what `web` would copy): package.json with `files`, dist/cli.js, no dependencies. */
+const PACKAGE = path.join(home, "checkout");
+fs.mkdirSync(path.join(PACKAGE, "dist"), { recursive: true });
+fs.writeFileSync(path.join(PACKAGE, "package.json"), JSON.stringify({ name: "zano-relay", version: "0.1.0", files: ["dist"] }));
+fs.writeFileSync(path.join(PACKAGE, "dist", "cli.js"), "// cli\n");
+const NODE = path.join(home, "node", "bin", "node");
+fs.mkdirSync(path.dirname(NODE), { recursive: true });
+fs.writeFileSync(NODE, "");
+
+const config = (): ResolvedConfig => AppConfig.loadAppConfig({});
+
+/**
+ * A fake launchd: never the machine's real launchctl. bootstrap reads the plist it is given and "runs" it; bootout
+ * unloads; print shows what a loaded job runs (its arguments and PATH), like `launchctl print`.
+ */
+function fakeLaunchd(preloaded: Record<string, LaunchdJobState> = {}) {
+  const jobs = new Map<string, LaunchdJobState>(Object.entries(preloaded));
+  const calls: string[] = [];
+  /** a job launchd does not let go: bootout fails and the job stays loaded (finding 1) */
+  const stuck = { isBootoutStuck: false };
+  let nextPid = 5000;
+  const deps: DaemonLaunchdDeps = {
+    home, userHome: home, packageDir: PACKAGE, nodePath: NODE, sleep: async () => {},
+    jobState: async (label) => {
+      calls.push(`print ${label}`);
+      return jobs.get(label) ?? { loaded: false, running: false, pid: null };
+    },
+    bootstrap: async (file) => {
+      calls.push(`bootstrap ${file}`);
+      const xml = fs.readFileSync(file, "utf8");
+      const label = /<key>Label<\/key>\s*<string>([^<]+)<\/string>/.exec(xml)?.[1] ?? "";
+      const pid = nextPid++;
+      jobs.set(label, {
+        loaded: true, running: true, pid, lastExitCode: null,
+        job: { plistPath: file, arguments: LaunchdPlistService.programArgumentsOf(xml), environment: { PATH: "/usr/bin" }, workingDirectory: null },
+      });
+      return { code: 0 };
+    },
+    bootout: async (label) => {
+      calls.push(`bootout ${label}`);
+      if (stuck.isBootoutStuck) return { code: 5 };
+      jobs.delete(label);
+      return { code: 0 };
+    },
+    env: {},
+  };
+  const writes = (): string[] => calls.filter((c) => !c.startsWith("print "));
+  return { deps, jobs, calls, writes, stuck };
+}
+
+const resetFiles = (): void => {
+  fs.rmSync(PLIST, { force: true });
+  fs.rmSync(RUNTIME, { recursive: true, force: true });
+  fs.rmSync(SESSION, { force: true });
+};
+
+test("install: copies the build out of the checkout, writes a 0600 plist that runs it with the given node, and bootstraps it", async () => {
+  resetFiles();
+  const l = fakeLaunchd();
+  const r = await DaemonLaunchdModule.install(config(), l.deps);
+  assert.equal(r.label, LABEL);
+  assert.equal(r.plistFile, PLIST);
+  assert.equal(fs.statSync(PLIST).mode & 0o777, 0o600);
+  const args = LaunchdPlistService.programArgumentsOf(fs.readFileSync(PLIST, "utf8"));
+  assert.deepEqual(args, [NODE, path.join(RUNTIME, r.copy.id, "dist", "cli.js"), "--instance", "default", "daemon", "--launchd"]);
+  assert.ok(!args?.some((a) => a.startsWith(PACKAGE)), "never the checkout itself");
+  assert.match(fs.readFileSync(PLIST, "utf8"), /<key>WorkingDirectory<\/key>\s*<string>[^<]*Application Support\/zano-relay\/runtime\//);
+  const log = path.join(home, "Library", "Logs", "zano-relay", "daemon.log");
+  assert.equal(fs.statSync(log).mode & 0o777, 0o600);
+  assert.deepEqual(l.writes(), [`bootstrap ${PLIST}`]);
+});
+
+test("reinstall of the instance's own loaded job: bootout first, then bootstrap; the old runtime copy is dropped", async () => {
+  resetFiles();
+  const l = fakeLaunchd();
+  const first = await DaemonLaunchdModule.install(config(), l.deps);
+  fs.appendFileSync(path.join(PACKAGE, "dist", "cli.js"), "// new build\n");
+  const second = await DaemonLaunchdModule.install(config(), l.deps);
+  assert.notEqual(second.copy.id, first.copy.id);
+  assert.equal(second.isReplaced, true);
+  assert.deepEqual(l.writes(), [`bootstrap ${PLIST}`, `bootout ${LABEL}`, `bootstrap ${PLIST}`]);
+  assert.deepEqual(fs.readdirSync(RUNTIME), [second.copy.id]);
+});
+
+test("a label used by another config, or one whose arguments cannot be read, is never booted out, replaced or written", async () => {
+  for (const [why, job, code] of [
+    ["another HOME's live daemon", launchdJob({ home: OWNER_HOME }), "daemon_not_installed"],
+    ["unreadable arguments", { loaded: true, running: true, pid: 1, job: { plistPath: null, arguments: null, environment: {}, workingDirectory: null } }, "daemon_unknown"],
+  ] as const) {
+    resetFiles();
+    const l = fakeLaunchd({ [LABEL]: job });
+    await assert.rejects(() => DaemonLaunchdModule.install(config(), l.deps), (err: unknown) => err instanceof Error && err.name === "DaemonLaunchdError" && (err as Error & { code?: string }).code === code, why);
+    const removed = await DaemonLaunchdModule.remove(config(), l.deps);
+    assert.equal(removed.isRemoved, false, why);
+    assert.deepEqual(l.writes(), [], `${why}: no launchctl write`);
+    assert.equal(fs.existsSync(PLIST), false, `${why}: no plist written`);
+  }
+});
+
+test("node, config or data under ~/Desktop is refused before anything is written (a LaunchAgent hangs there, TCC)", async () => {
+  resetFiles();
+  const l = fakeLaunchd();
+  const desktopNode = path.join(home, "Desktop", "node");
+  await assert.rejects(() => DaemonLaunchdModule.install(config(), { ...l.deps, nodePath: desktopNode }), /~\/Desktop/);
+  assert.deepEqual(l.writes(), []);
+  assert.equal(fs.existsSync(PLIST), false);
+});
+
+test("remove (logout): bootout of the own job and its plist deleted; another HOME's plist at the same path is left alone", async () => {
+  resetFiles();
+  const l = fakeLaunchd();
+  await DaemonLaunchdModule.install(config(), l.deps);
+  const r = await DaemonLaunchdModule.remove(config(), l.deps);
+  assert.equal(r.isRemoved, true);
+  assert.equal(fs.existsSync(PLIST), false);
+  assert.equal(l.jobs.has(LABEL), false);
+  assert.deepEqual(fs.existsSync(RUNTIME) ? fs.readdirSync(RUNTIME) : [], [], "no copy kept once nothing runs it");
+  // a plist with this label that runs another HOME's config (not loaded): not ours to delete
+  fs.mkdirSync(path.dirname(PLIST), { recursive: true });
+  const foreign = LaunchdPlistService.render({
+    label: LABEL, programArguments: ["/usr/bin/node", "/opt/zr/dist/cli.js", "--config", "/Users/someone/.config/zano-relay/config.yaml", "daemon", "--launchd"],
+    workingDirectory: "/opt/zr", environment: {}, logFile: "/tmp/x.log",
+  });
+  fs.writeFileSync(PLIST, foreign);
+  assert.equal((await DaemonLaunchdModule.remove(config(), l.deps)).isRemoved, false);
+  assert.equal(fs.readFileSync(PLIST, "utf8"), foreign);
+  fs.rmSync(PLIST);
+});
+
+test("a job still loaded after bootout: remove says it still runs and keeps the plist; a reinstall refuses instead of loading a second one", async () => {
+  resetFiles();
+  const l = fakeLaunchd();
+  const installed = await DaemonLaunchdModule.install(config(), l.deps);
+  l.stuck.isBootoutStuck = true;
+  const r = await DaemonLaunchdModule.remove(config(), l.deps);
+  assert.equal(r.isRemoved, false);
+  assert.equal(r.isStillRunning, true);
+  assert.match(r.message, /vẫn chạy/);
+  assert.match(r.message, /mã 5/);
+  assert.equal(fs.existsSync(PLIST), true, "the plist of a job launchd still runs stays");
+  assert.deepEqual(fs.readdirSync(RUNTIME), [installed.copy.id], "its runtime copy stays");
+  await assert.rejects(() => DaemonLaunchdModule.install(config(), l.deps), /vẫn chạy/);
+  assert.equal(l.writes().filter((w) => w.startsWith("bootstrap")).length, 1, "no second bootstrap over a job still loaded");
+});
+
+test("web start from a git checkout does not move jobs onto that build unless ZANO_RELAY_DEV_REFRESH=1; install from it still works", async () => {
+  resetFiles();
+  const l = fakeLaunchd();
+  const old = await DaemonLaunchdModule.install(config(), l.deps);
+  fs.mkdirSync(path.join(PACKAGE, ".git"), { recursive: true });
+  try {
+    fs.appendFileSync(path.join(PACKAGE, "dist", "cli.js"), "// checkout build\n");
+    assert.deepEqual(await DaemonLaunchdModule.refreshInstalled([config()], l.deps, LoggerAdapter.silentLogger), []);
+    assert.deepEqual(l.writes(), [`bootstrap ${PLIST}`], "nothing reinstalled");
+    assert.deepEqual(fs.readdirSync(RUNTIME), [old.copy.id], "no copy of the checkout made");
+    const dev = { ...l.deps, env: { ZANO_RELAY_DEV_REFRESH: "1" } };
+    assert.deepEqual(await DaemonLaunchdModule.refreshInstalled([config()], dev, LoggerAdapter.silentLogger), [LABEL]);
+    // a QR login or Bật lại from the checkout installs its build (QA needs it)
+    fs.appendFileSync(path.join(PACKAGE, "dist", "cli.js"), "// another checkout build\n");
+    const again = await DaemonLaunchdModule.install(config(), l.deps);
+    assert.ok(LaunchdPlistService.programArgumentsOf(fs.readFileSync(PLIST, "utf8"))?.[1]?.includes(again.copy.id));
+  } finally {
+    fs.rmSync(path.join(PACKAGE, ".git"), { recursive: true, force: true });
+  }
+});
+
+test("web start: a job this autostart installed moves to the new build; a make-installed job is left alone", async () => {
+  resetFiles();
+  const l = fakeLaunchd();
+  const old = await DaemonLaunchdModule.install(config(), l.deps);
+  assert.deepEqual(await DaemonLaunchdModule.refreshInstalled([config()], l.deps, LoggerAdapter.silentLogger), [], "same build: nothing to do");
+  fs.appendFileSync(path.join(PACKAGE, "dist", "cli.js"), "// newer build\n");
+  assert.deepEqual(await DaemonLaunchdModule.refreshInstalled([config()], l.deps, LoggerAdapter.silentLogger), [LABEL]);
+  const args = LaunchdPlistService.programArgumentsOf(fs.readFileSync(PLIST, "utf8"));
+  assert.ok(!args?.[1]?.includes(old.copy.id));
+
+  resetFiles();
+  const make = fakeLaunchd({ [LABEL]: launchdJob({ home }) });
+  fs.mkdirSync(path.dirname(PLIST), { recursive: true });
+  fs.writeFileSync(PLIST, LaunchdPlistService.render({ label: LABEL, programArguments: ["/usr/local/bin/node", "/opt/zano-relay/dist/cli.js", "daemon", "--launchd"], workingDirectory: "/opt/zano-relay", environment: {}, logFile: "/tmp/d.log" }));
+  assert.deepEqual(await DaemonLaunchdModule.refreshInstalled([config()], make.deps, LoggerAdapter.silentLogger), []);
+  assert.deepEqual(make.writes(), []);
+  fs.rmSync(PLIST);
+});
+
+/** Plain node:http with the page's own Origin (writes need it). */
+function call(port: number, method: string, p: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
+  const payload = body === undefined ? undefined : JSON.stringify(body);
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: "127.0.0.1", port, path: `/api/v1${p}`, method,
+      headers: {
+        host: `127.0.0.1:${port}`,
+        ...(payload !== undefined ? { "content-type": "application/json", "content-length": String(Buffer.byteLength(payload)), origin: `http://127.0.0.1:${port}`, "sec-fetch-site": "same-origin" } : {}),
+      },
+    }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, json: JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as Record<string, unknown> }));
+    });
+    req.on("error", reject);
+    req.end(payload);
+  });
+}
+
+/** A QR login that is scanned at once. */
+const scannedAtOnce: QrLoginDriver = async (hooks) => {
+  await hooks.onQr(Buffer.from("89504e470d0a1a0a", "hex"));
+  hooks.onScanned("Chủ tài khoản");
+  hooks.onCredentials({ imei: "imei-new", userAgent: "UA", cookie: [] });
+  return new FakeZaloClient();
+};
+
+test("page: a QR login starts the background listener by itself; the card reads launchd and the lease; Bật lại reinstalls; Đăng xuất stops it and deletes the session", async () => {
+  resetFiles();
+  const l = fakeLaunchd();
+  const server = await UiModule.startServer({
+    firstInstance: "default", globals: {}, port: 0, log: LoggerAdapter.silentLogger, connect: async () => new FakeZaloClient(),
+    launchdJobState: (label) => l.deps.jobState(label), kickstart: async () => ({ code: 0 }), loginDriver: scannedAtOnce,
+    uiDir: path.join(home, "no-ui"), home, userHome: home, daemonLaunchd: l.deps,
+  });
+  const api = (method: string, p: string, body?: unknown) => call(server.port, method, `/instances/default${p}`, method === "GET" ? undefined : (body ?? {}));
+  try {
+    const before = await api("GET", "/daemon");
+    assert.equal(before.json.state, "needs_login");
+    assert.equal(before.json.can_reinstall, false);
+    assert.equal((await api("POST", "/daemon/install")).json.error !== undefined, true, "no session: nothing to start");
+    assert.deepEqual(l.writes(), []);
+
+    assert.equal((await api("POST", "/login")).status, 202);
+    for (let i = 0; i < 100 && !l.writes().some((w) => w.startsWith("bootstrap")); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(l.writes(), [`bootstrap ${PLIST}`], "the login installed and started it");
+    const login = await api("GET", "/login");
+    assert.equal(login.json.can_restart_daemon, false, "nothing to restart by hand any more");
+
+    // launchd runs it; until the daemon holds the lease it is starting, then listening
+    assert.equal((await api("GET", "/daemon")).json.state, "starting");
+    // the job's process takes the lease (this test process stands in for it: a live pid)
+    const pid = process.pid;
+    l.jobs.set(LABEL, { ...l.jobs.get(LABEL)!, pid });
+    const db = DatabaseAdapter.openDatabase(path.join(DATA_DIR, "zano-relay.db"));
+    const account = new SaveAccountUseCase(db).ensureAccount("uid-1");
+    const leases = new ListenerLeaseRepository(db);
+    assert.equal(leases.acquire(account, leases.newHolder("daemon")).acquired, true);
+    db.close();
+    const listening = await api("GET", "/daemon");
+    assert.equal(listening.json.state, "listening");
+    assert.equal(listening.json.pid, pid);
+    assert.equal(listening.json.is_autostart, true);
+    assert.equal(listening.json.last_message_at, null);
+
+    // killed and not yet restarted by launchd: an error state with Bật lại
+    l.jobs.set(LABEL, { ...l.jobs.get(LABEL)!, running: false, pid: null, lastExitCode: 143 });
+    const stopped = await api("GET", "/daemon");
+    assert.equal(stopped.json.state, "stopped");
+    assert.match(String(stopped.json.message), /mã thoát 143/);
+    assert.equal(stopped.json.can_reinstall, true);
+    const again = await api("POST", "/daemon/install");
+    assert.equal(again.status, 202);
+    assert.deepEqual(l.writes().slice(1), [`bootout ${LABEL}`, `bootstrap ${PLIST}`]);
+    assert.equal((await api("POST", "/daemon/stop")).status, 404, "there is no stop route");
+
+    const out = await api("POST", "/logout");
+    assert.equal(out.status, 200);
+    assert.equal(out.json.had_session, true);
+    assert.equal(out.json.is_daemon_removed, true);
+    assert.equal(fs.existsSync(SESSION), false);
+    assert.equal(fs.existsSync(PLIST), false);
+    assert.equal(l.jobs.has(LABEL), false);
+    assert.equal((await api("GET", "/daemon")).json.state, "needs_login");
+    assert.equal((await api("GET", "/login")).json.session_state, "no_session");
+    assert.ok(!fs.readdirSync(DATA_DIR).some((n) => n.startsWith("session-backup-")), "logout keeps no copy of the session");
+  } finally {
+    await server.close();
+  }
+});
+
+test("page: Đăng xuất while launchd will not let the job go is refused (409) and keeps session.json, so the daemon cannot rewrite it", async () => {
+  resetFiles();
+  SessionFileRepository.saveSession(SESSION, { imei: "i", userAgent: "UA", cookie: [] });
+  const l = fakeLaunchd();
+  await DaemonLaunchdModule.install(config(), l.deps);
+  l.stuck.isBootoutStuck = true;
+  const server = await UiModule.startServer({
+    firstInstance: "default", globals: {}, port: 0, log: LoggerAdapter.silentLogger, connect: async () => new FakeZaloClient(),
+    launchdJobState: (label) => l.deps.jobState(label), kickstart: async () => ({ code: 0 }),
+    uiDir: path.join(home, "no-ui"), home, userHome: home, daemonLaunchd: l.deps,
+  });
+  try {
+    const out = await call(server.port, "POST", "/instances/default/logout", {});
+    assert.equal(out.status, 409);
+    assert.equal((out.json.error as { code: string }).code, "busy");
+    assert.match((out.json.error as { message: string }).message, /vẫn chạy/);
+    assert.equal(fs.existsSync(SESSION), true, "the session stays while the daemon may still use it");
+    assert.equal(fs.existsSync(PLIST), true);
+    l.stuck.isBootoutStuck = false;
+    const retry = await call(server.port, "POST", "/instances/default/logout", {});
+    assert.equal(retry.status, 200);
+    assert.equal(fs.existsSync(SESSION), false);
+  } finally {
+    await server.close();
+  }
+});
+
+test("without the autostart wired (tests, no launchd) the card's routes are not mounted and logout only deletes the session", async () => {
+  resetFiles();
+  SessionFileRepository.saveSession(SESSION, { imei: "i", userAgent: "UA", cookie: [] });
+  const server = await UiModule.startServer({
+    firstInstance: "default", globals: {}, port: 0, log: LoggerAdapter.silentLogger, connect: async () => new FakeZaloClient(),
+    launchdJobState: async () => ({ loaded: false, running: false, pid: null }), kickstart: async () => ({ code: 0 }),
+    uiDir: path.join(home, "no-ui"), home, userHome: home,
+  });
+  try {
+    assert.equal((await call(server.port, "GET", "/instances/default/daemon")).status, 404);
+    const out = await call(server.port, "POST", "/instances/default/logout", {});
+    assert.equal(out.json.had_session, true);
+    assert.equal(out.json.is_daemon_removed, false);
+    assert.equal(fs.existsSync(SESSION), false);
+  } finally {
+    await server.close();
+  }
+});

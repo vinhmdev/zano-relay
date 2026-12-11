@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Zano-relay: mẫu launchd cho daemon của một instance CÓ TÊN (ADR-0005: mỗi tài khoản Zalo một instance, một tiến trình).
+  Instance mặc định dùng mẫu local.zano-relay.daemon.plist.
+  Không sửa tay: `make daemon-plist NAME=<tên>` thay các chỗ @...@ rồi ghi ra dist/local.zano-relay.<tên>.plist,
+  `make daemon-install NAME=<tên>` chép bản đó vào ~/Library/LaunchAgents/ và nạp nó.
+    @LABEL@    local.zano-relay.<tên>
+    @INSTANCE@ <tên> (truyền bằng cờ --instance, thấy rõ trong `launchctl print`)
+    @NODE@     đường dẫn tuyệt đối của node (command -v node)
+    @NODE_DIR@ thư mục chứa node đó (đầu PATH của daemon)
+    @CLI_JS@   <repo>/dist/cli.js
+    @WORKDIR@  <repo> (thư mục làm việc; dữ liệu nằm ở data_dir trong config của instance)
+    @LOG_DIR@  ~/Library/Logs/zano-relay/instances/<tên> (log đã che cookie/token)
+  Mã thoát, KeepAlive, ThrottleInterval, Umask: giống hệt mẫu của instance mặc định (xem chú thích ở đó và ADR-0003).
+  Config: daemon đọc ~/.config/zano-relay/instances/<tên>/config.yaml (HOME do launchd đặt cho LaunchAgent);
+  data_dir, http.port và notify.webhook_url lấy từ đó. Không có URL webhook hay bí mật nào trong plist này.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>@LABEL@</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@NODE@</string>
+    <string>@CLI_JS@</string>
+    <string>--instance</string>
+    <string>@INSTANCE@</string>
+    <string>daemon</string>
+    <string>--launchd</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>@WORKDIR@</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>@NODE_DIR@:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>60</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>Umask</key>
+  <integer>63</integer>
+  <key>StandardOutPath</key>
+  <string>@LOG_DIR@/daemon.log</string>
+  <key>StandardErrorPath</key>
+  <string>@LOG_DIR@/daemon.log</string>
+</dict>
+</plist>

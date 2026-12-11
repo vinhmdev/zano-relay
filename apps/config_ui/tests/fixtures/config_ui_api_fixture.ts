@@ -1,0 +1,433 @@
+/**
+ * Realistic data for the config UI mock (dev:mock) and the component tests. Every value is typed by the generated
+ * contract types, so a contract change that breaks a fixture fails `npm run typecheck`. Names and ids are made up.
+ */
+import type { components } from "../../src/generated/config_ui_api.ts";
+
+type Schemas = components["schemas"];
+
+/** Mock instance names and what each one demonstrates. */
+export const MOCK_INSTANCE = {
+  /** Logged in, daemon running: login needs `force`, then succeeds and offers a daemon restart. */
+  primary: "default",
+  /** Not logged in, daemon not installed: the first QR expires, "Tạo mã mới" then succeeds; restart is refused. */
+  work: "cong-viec",
+  /** Broken config: listed, cannot be opened. */
+  broken: "hong",
+  /** session.json is there but Zalo refused it (the daemon exited 2): "Cần đăng nhập lại", re-login without force. */
+  loggedOut: "bi-dang-xuat",
+} as const;
+
+export interface MockInstanceFixture {
+  summary: Schemas["InstanceSummary"];
+  status: Schemas["InstanceStatus"] | null;
+  sync: Schemas["SyncOverview"];
+  /** phone sync requests that ended in error or cancelled, newest first (GET …/phone-sync-requests `recent_requests`) */
+  failedPhoneRequests?: Schemas["PhoneSyncRequest"][];
+  pingTargets: { items: Schemas["PingTarget"][]; upcoming_kinds: Array<"claude_code_channel" | "api_key_runner"> };
+}
+
+const HOUR_MS = 3_600_000;
+
+function sendSettings(overrides: Partial<Schemas["SendSettings"]> = {}): Schemas["SendSettings"] {
+  return {
+    version: 3,
+    is_mcp_send_enabled: false,
+    default_user_mode: "draft_only",
+    default_group_mode: "draft_only",
+    default_group_trigger: "mention_only",
+    config: {
+      is_send_enabled: false,
+      is_dry_run: false,
+      per_minute: 2,
+      per_hour: 5,
+      upload_dirs: ["~/Downloads/zano-relay-upload"],
+      config_file: "~/.config/zano-relay/config.yaml",
+      is_allowlist_ignored: false,
+    },
+    updated_at: Date.UTC(2026, 11, 10, 2, 15),
+    updated_by: "import",
+    ...overrides,
+  };
+}
+
+export function createInstanceFixtures(nowMs: number): Record<string, MockInstanceFixture> {
+  const primaryAccount = { zalo_uid: "4471829301234567890", display_name: "Nguyễn Văn An" };
+  const workAccount = { zalo_uid: "5582930412345678901", display_name: "An (công việc)" };
+  return {
+    [MOCK_INSTANCE.primary]: {
+      summary: {
+        name: MOCK_INSTANCE.primary,
+        is_default: true,
+        is_openable: true,
+        error: null,
+        account: primaryAccount,
+        session_state: "saved",
+        session_check_state: "valid",
+        session_refused_at: null,
+        daemon_state: "running",
+        pending_draft_count: 2,
+      },
+      status: {
+        name: MOCK_INSTANCE.primary,
+        account: primaryAccount,
+        daemon: {
+          launchd_label: "local.zano-relay.daemon",
+          state: "running",
+          lease_holder: "daemon",
+          lease_heartbeat_age_ms: 9_000,
+        },
+        session: {
+          file_state: "saved",
+          state: "valid",
+          refused_at: null,
+          refused_reason: null,
+          accepted_at: nowMs - 3 * HOUR_MS,
+          login_unavailable_streak: 0,
+          open_incident_since: null,
+        },
+        last_sync_finished_at: nowMs - 42 * 60_000,
+        webhook: { is_configured: true, pending_delivery_count: 1, failed_delivery_count: 0 },
+        send: sendSettings(),
+        pending_draft_count: 2,
+      },
+      sync: {
+        periodic_sync: { is_enabled: true, interval_minutes: 60, scopes: ["contacts", "groups", "group_history"] },
+        recent_runs: [
+          {
+            id: 412,
+            kind: "sync",
+            status: "done",
+            started_at: nowMs - 43 * 60_000,
+            finished_at: nowMs - 42 * 60_000,
+            summary: {
+              accountId: 1, friends: 214, groups: 18, members: 1_342, groupHistoryPages: 4, phoneConversations: 0, phoneUnresolved: 0, apiCalls: 41,
+              ingest: { messagesInserted: 96, messagesUpdated: 0, edits: 0, reactions: 2, undos: 0, events: 1 }, errors: [],
+            },
+            reason: null,
+          },
+          {
+            id: 411,
+            kind: "sync",
+            status: "error",
+            started_at: nowMs - 2 * HOUR_MS,
+            finished_at: nowMs - 2 * HOUR_MS + 8_000,
+            summary: { accountId: 1, friends: 214, groups: 0, members: 0, groupHistoryPages: 0, apiCalls: 2, errors: ["429"] },
+            reason: "Zalo trả lỗi 429 (quá nhiều yêu cầu); lần sau sẽ chạy tiếp.",
+          },
+          {
+            // a phone sync of the last 7 days (ADR-0009, QA df55bfe #4)
+            id: 410,
+            kind: "sync",
+            status: "done",
+            started_at: nowMs - 4 * HOUR_MS,
+            finished_at: nowMs - 4 * HOUR_MS + 95_000,
+            summary: { accountId: 1, phoneConversations: 12, phoneUnresolved: 1, apiCalls: 3, errors: [] },
+            reason: null,
+            phone_sync: true,
+            phone_since_ms: nowMs - 4 * HOUR_MS - 7 * 24 * HOUR_MS - 20_000,
+          },
+          {
+            id: 409,
+            kind: "listen",
+            status: "stopped",
+            started_at: nowMs - 26 * HOUR_MS,
+            finished_at: nowMs - 3 * HOUR_MS,
+            summary: {
+              accountId: 1, stopReason: "signal", connects: 1, reconnects: 2, handlerErrors: 0,
+              ingest: { messagesInserted: 1_532, messagesUpdated: 7, edits: 3, reactions: 40, undos: 2, events: 5 },
+            },
+            reason: null,
+          },
+          {
+            // an all-history phone sync the phone turned down; its request (#68) carries the same reason
+            id: 408,
+            kind: "sync",
+            status: "error",
+            started_at: nowMs - 28 * HOUR_MS,
+            finished_at: nowMs - 28 * HOUR_MS + 40_000,
+            summary: { accountId: 1, phoneConversations: 0, apiCalls: 1, errors: [] },
+            reason: null,
+            phone_sync: true,
+            phone_since_ms: 0,
+          },
+        ],
+        conversation_count: 186,
+        message_count: 48_213,
+      },
+      failedPhoneRequests: [
+        {
+          id: 68, status: "error", run_by: "ui", since_ms: 0, requested_at: nowMs - 28 * HOUR_MS - 1_000, started_at: nowMs - 28 * HOUR_MS - 1_000,
+          finished_at: nowMs - 28 * HOUR_MS + 40_000, progress: null, result: null, reason: "Điện thoại đã từ chối yêu cầu.", run_id: 408,
+        },
+        {
+          id: 66, status: "error", run_by: "daemon", since_ms: nowMs - 30 * HOUR_MS - 30 * 24 * HOUR_MS, requested_at: nowMs - 30 * HOUR_MS,
+          started_at: null, finished_at: nowMs - 30 * HOUR_MS + 60_000, progress: null, result: null,
+          reason: "tiến trình nền không nhận yêu cầu trong 60 giây", run_id: null,
+        },
+      ],
+      pingTargets: {
+        items: [
+          {
+            target_id: "t1",
+            version: 2,
+            kind: "orca",
+            label: "Orca – bot Zalo",
+            url_masked: "https://hooks.orca.example/…7f3c",
+            events: ["zalo.messages", "zalo.session_lost"],
+            is_enabled: true,
+            last_test: { tested_at: nowMs - 5 * HOUR_MS, is_ok: true, http_status: 202, duration_ms: 312, error: null },
+            pending_delivery_count: 1,
+            failed_delivery_count: 0,
+          },
+          {
+            target_id: "t2",
+            version: 1,
+            kind: "n8n",
+            label: "n8n ở nhà",
+            url_masked: "http://127.0.0.1/…a9d0",
+            events: ["zalo.session_lost"],
+            is_enabled: false,
+            last_test: { tested_at: nowMs - 30 * HOUR_MS, is_ok: false, http_status: null, duration_ms: 10_000, error: "Hết 10 giây chờ" },
+            pending_delivery_count: 0,
+            failed_delivery_count: 3,
+          },
+        ],
+        upcoming_kinds: ["claude_code_channel", "api_key_runner"],
+      },
+    },
+    [MOCK_INSTANCE.work]: {
+      summary: {
+        name: MOCK_INSTANCE.work,
+        is_default: false,
+        is_openable: true,
+        error: null,
+        account: workAccount,
+        session_state: "no_session",
+        session_check_state: "missing",
+        daemon_state: "not_installed",
+        pending_draft_count: 0,
+      },
+      status: {
+        name: MOCK_INSTANCE.work,
+        account: workAccount,
+        daemon: { launchd_label: "local.zano-relay.cong-viec", state: "not_installed", lease_holder: null, lease_heartbeat_age_ms: null },
+        session: { file_state: "no_session", state: "missing", login_unavailable_streak: 2, open_incident_since: nowMs - 3 * HOUR_MS },
+        last_sync_finished_at: null,
+        webhook: { is_configured: false, pending_delivery_count: 0, failed_delivery_count: 0 },
+        send: sendSettings({
+          version: 1,
+          default_user_mode: "blocked",
+          default_group_mode: "blocked",
+          config: {
+            is_send_enabled: false,
+            is_dry_run: true,
+            per_minute: 5,
+            per_hour: 30,
+            config_file: "~/.config/zano-relay/instances/cong-viec/config.yaml",
+          },
+        }),
+        pending_draft_count: 0,
+      },
+      sync: {
+        periodic_sync: { is_enabled: false, interval_minutes: 60, scopes: [] },
+        recent_runs: [],
+        conversation_count: 0,
+        message_count: 0,
+      },
+      pingTargets: { items: [], upcoming_kinds: ["claude_code_channel", "api_key_runner"] },
+    },
+    [MOCK_INSTANCE.loggedOut]: {
+      summary: {
+        name: MOCK_INSTANCE.loggedOut,
+        is_default: false,
+        is_openable: true,
+        error: null,
+        account: { zalo_uid: "6693041523456789012", display_name: "An (bán hàng)" },
+        session_state: "saved",
+        session_check_state: "refused",
+        session_refused_at: nowMs - 20 * 60_000,
+        daemon_state: "stopped",
+        pending_draft_count: 0,
+      },
+      status: {
+        name: MOCK_INSTANCE.loggedOut,
+        account: { zalo_uid: "6693041523456789012", display_name: "An (bán hàng)" },
+        daemon: { launchd_label: "local.zano-relay.bi-dang-xuat", state: "stopped", pid: null, lease_holder: null, lease_heartbeat_age_ms: null },
+        session: {
+          file_state: "saved",
+          state: "refused",
+          refused_at: nowMs - 20 * 60_000,
+          refused_reason: "login_failed",
+          accepted_at: null,
+          login_unavailable_streak: 0,
+          open_incident_since: null,
+        },
+        last_sync_finished_at: nowMs - 26 * HOUR_MS,
+        webhook: { is_configured: false, pending_delivery_count: 0, failed_delivery_count: 0 },
+        send: sendSettings({ version: 1 }),
+        pending_draft_count: 0,
+      },
+      sync: { recent_runs: [], conversation_count: 12, message_count: 840 },
+      pingTargets: { items: [], upcoming_kinds: ["claude_code_channel", "api_key_runner"] },
+    },
+    [MOCK_INSTANCE.broken]: {
+      summary: {
+        name: MOCK_INSTANCE.broken,
+        is_default: false,
+        is_openable: false,
+        error: "config.yaml dòng 7: http.port phải từ 1024 đến 65535",
+        account: null,
+      },
+      status: null,
+      sync: { recent_runs: [] },
+      pingTargets: { items: [], upcoming_kinds: [] },
+    },
+  };
+}
+
+export const AGENT_APPS_FIXTURE: Schemas["AgentApp"][] = [
+  {
+    app_id: "claude_code",
+    name: "Claude Code",
+    is_installed: true,
+    install_url: "https://code.claude.com/docs/en/setup",
+    config_path: "~/.claude.json",
+    write_method: "app_cli",
+    restart_note: "Phiên mới thấy ngay; phiên đang mở cần /mcp kết nối lại.",
+    problem: null,
+    entries: [
+      { instance: "default", entry_name: "zano-relay", transport: "stdio", status: "current", detail: null },
+      { instance: "cong-viec", entry_name: "zano-relay-cong-viec", transport: "stdio", status: "outdated", detail: "đường dẫn Node không còn" },
+    ],
+  },
+  {
+    app_id: "antigravity",
+    name: "Antigravity",
+    is_installed: true,
+    install_url: "https://antigravity.google/download",
+    config_path: "~/.gemini/config/mcp_config.json",
+    write_method: "file_edit",
+    restart_note: "Mở phiên Antigravity mới, hoặc làm mới trong bảng MCP của ứng dụng.",
+    problem: null,
+    entries: [
+      { instance: "default", entry_name: "zano-relay", transport: null, status: "missing", detail: null },
+      { instance: null, entry_name: "zano-relay-orca-78b399", transport: "stdio", status: "managed_elsewhere", detail: "Orca tự ghi mục này" },
+    ],
+  },
+  {
+    app_id: "vscode",
+    name: "VS Code (Copilot agent)",
+    is_installed: true,
+    install_url: "https://code.visualstudio.com/download",
+    config_path: "~/Library/Application Support/Code/User/mcp.json",
+    write_method: "file_edit",
+    restart_note: "Reload Window.",
+    problem: null,
+    entries: [{ instance: "default", entry_name: "zano-relay", transport: null, status: "missing", detail: "file chưa có" }],
+  },
+  {
+    app_id: "orca",
+    name: "Orca",
+    is_installed: true,
+    install_url: "https://github.com/stablyai/orca",
+    config_path: null,
+    write_method: "snippet_only",
+    restart_note: "Bot nhận công cụ ngay, không cần mở lại.",
+    problem: null,
+    entries: [],
+  },
+  {
+    app_id: "claude_desktop",
+    name: "Claude Desktop",
+    is_installed: false,
+    install_url: "https://claude.com/download",
+    config_path: "~/Library/Application Support/Claude/claude_desktop_config.json",
+    write_method: "file_edit",
+    restart_note: "Thoát hẳn rồi mở lại app.",
+    problem: null,
+    entries: [],
+  },
+  {
+    app_id: "cursor",
+    name: "Cursor",
+    is_installed: false,
+    install_url: "https://cursor.com/download",
+    config_path: "~/.cursor/mcp.json",
+    write_method: "file_edit",
+    restart_note: "Bật lại server trong Cursor Settings.",
+    problem: null,
+    entries: [],
+  },
+  {
+    app_id: "codex",
+    name: "Codex CLI",
+    is_installed: false,
+    install_url: "https://developers.openai.com/codex/cli",
+    config_path: "~/.codex/config.toml",
+    write_method: "snippet_only",
+    restart_note: "Phiên mới.",
+    problem: null,
+    entries: [],
+  },
+];
+
+/** The fake HTTP token the mock puts into HTTP snippets: masked on screen; only the terminal command prints it whole. */
+export const MOCK_HTTP_TOKEN = "zr_mock_4c1d7a9e0b2f6c3d8e5a1b7c9f2c";
+export const MOCK_HTTP_TOKEN_MASKED = "zr_…9f2c";
+
+/** The file each mock app reads, as the server reports it (absolute, a made-up home). */
+const MOCK_CONFIG_FILES: Record<string, { path: string; key: string } | undefined> = {
+  claude_desktop: { path: "/Users/u/Library/Application Support/Claude/claude_desktop_config.json", key: "mcpServers" },
+  codex: { path: "/Users/u/.codex/config.toml", key: "mcp_servers" },
+  cursor: { path: "/Users/u/.cursor/mcp.json", key: "mcpServers" },
+  antigravity: { path: "/Users/u/.gemini/config/mcp_config.json", key: "mcpServers" },
+  vscode: { path: "/Users/u/Library/Application Support/Code/User/mcp.json", key: "servers" },
+};
+
+/**
+ * Like the server's snippet: the short npx launcher with `--instance` always (default too), the chosen Orca bot quoted,
+ * and for Claude Code `claude mcp remove … && claude mcp add …` when the fixture already lists an entry for the instance.
+ */
+export function buildSnippetText(appId: string, instance: string, transport: "stdio" | "http", token: string, bot: string | null): {
+  format: "json" | "toml" | "shell";
+  text: string;
+  action: "run_command" | "paste_into_file";
+  filePath: string | null;
+  fileKey: string | null;
+  entryName: string;
+} {
+  const entryName = instance === "default" ? "zano-relay" : `zano-relay-${instance}`;
+  const args = ["-y", "github:vinhmdev/zano-relay", "--instance", instance, "mcp"];
+  const command = { format: "shell" as const, action: "run_command" as const, filePath: null, fileKey: null, entryName };
+  if (appId === "claude_code") {
+    const add =
+      transport === "stdio"
+        ? `claude mcp add --scope user ${entryName} -- npx ${args.join(" ")}`
+        : `claude mcp add --scope user --transport http ${entryName} http://127.0.0.1:8787/mcp --header 'Authorization: Bearer ${token}'`;
+    const status = AGENT_APPS_FIXTURE.find((app) => app.app_id === "claude_code")?.entries.find((entry) => entry.instance === instance)?.status ?? "missing";
+    const isReplace = status !== "missing" && status !== "conflict";
+    return { ...command, text: isReplace ? `claude mcp remove --scope user ${entryName} && ${add}` : add };
+  }
+  if (appId === "orca") {
+    return { ...command, text: `orca bot tools add 'npx ${args.join(" ")}' --name ${entryName} --bot '${(bot ?? "").replace(/'/g, "'\\''")}'` };
+  }
+  const file = MOCK_CONFIG_FILES[appId];
+  if (appId === "codex") {
+    return {
+      format: "toml", action: "paste_into_file", filePath: file?.path ?? null, fileKey: "mcp_servers", entryName,
+      text: `[mcp_servers.${entryName}]\ncommand = "npx"\nargs = [${args.map((a) => JSON.stringify(a)).join(", ")}]\n`,
+    };
+  }
+  const key = file?.key ?? "mcpServers";
+  // like the server: apps opened from the Dock that do not load the shell's PATH get env.PATH
+  const env = ["claude_desktop", "cursor", "antigravity", "windsurf"].includes(appId) ? { env: { PATH: "/Users/u/.nvm/versions/node/v24.15.0/bin:/usr/bin:/bin" } } : {};
+  const entry =
+    transport === "stdio"
+      ? { command: "npx", args, ...env }
+      : { url: "http://127.0.0.1:8787/mcp", headers: { Authorization: `Bearer ${token}` } };
+  return { format: "json", action: "paste_into_file", filePath: file?.path ?? null, fileKey: key, entryName, text: JSON.stringify({ [key]: { [entryName]: entry } }, null, 2) };
+}
+
+/** What `orca bot list` gives the mock. */
+export const ORCA_BOTS_FIXTURE = { bot_names: ["Bot Manager", "Google Workspace"], is_list_available: true };

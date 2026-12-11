@@ -1,0 +1,37 @@
+/** The product's machine name (ADR-0006): `zano-relay` (product name Zano-relay). */
+export const MACHINE_NAME = "zano-relay";
+
+/** The package spec npx fetches (GitHub, no npm registry); agent apps start the MCP server with `npx -y <spec> mcp`. */
+export const NPX_PACKAGE = `github:vinhmdev/${MACHINE_NAME}`;
+
+/** How the README runs the CLI (no clone, no install); the help usage line shows it. */
+export const NPX_COMMAND = `npx ${NPX_PACKAGE}`;
+
+/** The config page: where user-facing advice sends the owner to log in again (QR), before any terminal command. */
+export const PAGE_COMMAND = `${NPX_COMMAND} web`;
+
+const ENV_PREFIX = "ZANO_RELAY_";
+
+/** Settings that can come from the environment; each is `ZANO_RELAY_<key>`. */
+export type EnvKey = "CONFIG" | "DATA_DIR" | "MEDIA_DIR" | "HTTP_PORT" | "HTTP_TOKEN" | "DELAY_MS";
+
+/** `$ZANO_RELAY_<key>`, the name the docs and messages use. */
+function envName(key: EnvKey): string {
+  return `${ENV_PREFIX}${key}`;
+}
+
+/** `$ZANO_RELAY_<key>`; empty counts as not set. */
+function readEnv(env: NodeJS.ProcessEnv, key: EnvKey): string | undefined {
+  return env[envName(key)] || undefined;
+}
+
+/**
+ * A CLI command as the owner should type it for one instance: `npx github:vinhmdev/zano-relay [--instance <name>] <subcommand>`,
+ * with `--instance` only for a named instance, so advice never sends a named instance's user to the default one.
+ */
+function cliCommand(subcommand: string, instance: { name: string; isDefault: boolean }): string {
+  return `${NPX_COMMAND}${instance.isDefault ? "" : ` --instance ${instance.name}`} ${subcommand}`;
+}
+
+/** Product and machine names, the one rule that reads a setting from the environment, and instance-aware commands. */
+export const ProductNameConfig = { envName, readEnv, cliCommand } as const;

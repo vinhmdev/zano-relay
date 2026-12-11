@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Zano-relay: mẫu launchd cho `zano-relay daemon` của instance mặc định (tiến trình duy nhất giữ listener Zalo).
+  Không sửa tay: `make daemon-plist` thay các chỗ @...@ rồi ghi ra dist/local.zano-relay.daemon.plist,
+  `make daemon-install` chép bản đó vào ~/Library/LaunchAgents/ và nạp nó.
+    @NODE@     đường dẫn tuyệt đối của node (command -v node)
+    @NODE_DIR@ thư mục chứa node đó (đầu PATH của daemon)
+    @CLI_JS@   <repo>/dist/cli.js
+    @WORKDIR@  <repo> (thư mục làm việc; dữ liệu nằm ở data_dir trong config.yaml, mặc định ~/.local/share/zano-relay)
+    @LOG_DIR@  ~/Library/Logs/zano-relay (log đã che cookie/token)
+  KeepAlive/SuccessfulExit=false: chỉ chạy lại khi thoát mã khác 0. Mã 0 = dừng bằng tay, nhường cho
+  Zalo Web mở ở nơi khác (cố ý không giành lại), hoặc lỗi không tự hết được nhờ cờ --launchd: config sai,
+  thiếu http.token, chưa đăng nhập/phiên hết hạn (ghi log rồi thoát 0, sửa xong chạy make daemon-install).
+  Listener đang do tiến trình khác giữ: --launchd chờ trong tiến trình (không đăng nhập, không thoát 4).
+  Mã 1 (lỗi mạng...) và 3 (mất kết nối quá nhiều lần) mới được chạy lại; ThrottleInterval 60: không dày
+  hơn mỗi phút. Xem docs/decisions/ADR-0003-per-user-data-dir-and-daemon-exit-codes.md.
+  Umask 63 = 077: mọi file daemon tạo chỉ chủ máy đọc được. make daemon-install tạo sẵn daemon.log với quyền 0600
+  (thư mục log 0700) để không phụ thuộc cách launchd tạo file log.
+  Config: daemon đọc ~/.config/zano-relay/config.yaml (HOME do launchd đặt cho LaunchAgent); data_dir và
+  notify.webhook_url lấy từ đó. Không có URL webhook hay bí mật nào trong plist này.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>local.zano-relay.daemon</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@NODE@</string>
+    <string>@CLI_JS@</string>
+    <string>daemon</string>
+    <string>--launchd</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>@WORKDIR@</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>@NODE_DIR@:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>60</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>Umask</key>
+  <integer>63</integer>
+  <key>StandardOutPath</key>
+  <string>@LOG_DIR@/daemon.log</string>
+  <key>StandardErrorPath</key>
+  <string>@LOG_DIR@/daemon.log</string>
+</dict>
+</plist>
