@@ -166,7 +166,7 @@ test("instances lists every instance (default first) with config, data dir, port
   // not installed: the npx page command of that instance, and how the listener gets installed (QR login, or Bật lại)
   const fresh = harness();
   await fresh.run("--instance", "work", "instance", "status");
-  assert.match(fresh.out.at(-1) ?? "", /local\.zano-relay\.work — chưa cài \(mở trang cấu hình: npx github:vinhmdev\/zano-relay --instance work web; đăng nhập QR xong thì tiến trình nền tự cài, đã đăng nhập thì bấm Bật lại ở thẻ Nghe tin mới\)/);
+  assert.match(fresh.out.at(-1) ?? "", /local\.zano-relay\.work — chưa cài \(mở trang cấu hình: npx github:vinhmdev\/zano-relay --instance work web; đăng nhập QR xong thì tiến trình nền tự cài; thẻ Nghe tin mới có nút Bật lại thì bấm nút đó để cài lại\)/);
   assert.doesNotMatch(fresh.out.at(-1) ?? "", /\bmake\b/);
   await fresh.run("instance", "status");
   assert.match(fresh.out.at(-1) ?? "", /local\.zano-relay\.daemon — chưa cài \(mở trang cấu hình: npx github:vinhmdev\/zano-relay web;/);
@@ -182,7 +182,7 @@ test("instances lists every instance (default first) with config, data dir, port
   const u = harness({ launchd: { "local.zano-relay.daemon": { loaded: true, running: true, pid: 4246 } } });
   await u.run("instance", "status");
   assert.match(u.out.at(-1) ?? "", /local\.zano-relay\.daemon — không rõ \(không đọc được nhãn local\.zano-relay\.daemon chạy config nào: launchctl print lỗi hoặc thiếu tham số; xem: launchctl print gui\/\$\(id -u\)\/local\.zano-relay\.daemon\)/);
-  assert.doesNotMatch(u.out.at(-1) ?? "", /4246|config hoặc thư mục dữ liệu khác|make daemon-install/);
+  assert.doesNotMatch(u.out.at(-1) ?? "", /4246|config hoặc thư mục dữ liệu khác|mở trang cấu hình|Bật lại|\bmake\b/, "no install advice for a job it cannot read");
   // QA 51b7e43 finding 3: launchctl print failing for another reason than 113 (not found) is unknown, never "chưa cài"
   for (const code of [5, 1, 124]) {
     const failed = await InstanceModule.statusOf("default", { home, launchdJobState: (label) => LaunchdAdapter.jobState(label, async () => ({ code, stdout: "" }), "darwin", 501), isPortFree: async () => true });

@@ -12,6 +12,8 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
   bộ gần đây.
 - Khung kéo lịch sử từ điện thoại hiện đúng khoảng đã chọn, ví dụ "Khoảng: 30 ngày (từ …)".
 - Bấm **Đồng bộ ngay** khi tiến trình nghe tin nền đang kéo lịch sử hoặc đang đồng bộ thì trang nói rõ việc đó.
+- `instance create`, `instance status` và `instances` chỉ lệnh dạng `npx github:vinhmdev/zano-relay …`, không còn bảo chạy
+  `make`. Sau khi tạo instance, lệnh nói rõ trên macOS trang cấu hình tự cài tiến trình nghe tin nền khi đăng nhập QR xong.
 
 ### Đổi
 

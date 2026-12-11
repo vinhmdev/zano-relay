@@ -15,7 +15,7 @@ import { DataPathConfig, type Paths } from "../shared/config/data_path_config.ts
 import { DEFAULT_HTTP_PORT, DEFAULT_INSTANCE, InstanceConfig, type InstanceLayout } from "../shared/config/instance_config.ts";
 import { InstanceRegistryAdapter } from "../shared/config/instance_registry_adapter.ts";
 import { LaunchdJobConfig } from "../shared/config/launchd_job_config.ts";
-import { NPX_COMMAND, PAGE_COMMAND, ProductNameConfig } from "../shared/config/product_name_config.ts";
+import { NPX_COMMAND, ProductNameConfig } from "../shared/config/product_name_config.ts";
 import { ListAccountsUseCase } from "../domains/identity/account/index.ts";
 import {
   CheckSessionUseCase, LoginStateService, type LoginStateInput, type LoginStateView, type SessionCheck, type SessionRefusal, type SessionState,
@@ -239,14 +239,14 @@ const launchdText = (st: InstanceStatus): string => {
     return `chưa cài cho instance này (nhãn này đang được một bản cài khác dùng: config hoặc thư mục dữ liệu khác, vd. HOME khác; ${check}. `
       + "Trang cấu hình không đụng tới job đó)";
   }
-  if (!s.loaded) return `chưa cài (mở trang cấu hình: ${page}; đăng nhập QR xong thì tiến trình nền tự cài, đã đăng nhập thì bấm Bật lại ở thẻ Nghe tin mới)`;
+  if (!s.loaded) return `chưa cài (mở trang cấu hình: ${page}; đăng nhập QR xong thì tiến trình nền tự cài; thẻ Nghe tin mới có nút Bật lại thì bấm nút đó để cài lại)`;
   return s.running ? `đang chạy${s.pid ? ` (pid ${s.pid})` : ""}` : "đã nạp, không chạy";
 };
 
 /** The login line: LoginStateService's text, plus what to do (QA F4). */
 function loginText(s: InstanceStatus): string {
   // the page first, in the npx form (QA 51b7e43 F5); --instance opens that instance's screen
-  const page = `${PAGE_COMMAND}${s.isDefault ? "" : ` --instance ${s.name}`}`;
+  const page = ProductNameConfig.cliCommand("web", s);
   if (s.session === "fake") return "Chưa đăng nhập (phiên của client giả)";
   if (s.session === "invalid") return `Chưa đăng nhập (session.json hỏng: đăng nhập lại trên trang cấu hình, ${page})`;
   if (s.loginState.code === "not_logged_in") return `Chưa đăng nhập (đăng nhập trên trang cấu hình: ${page})`;
