@@ -21,6 +21,7 @@ import type { Conversation } from "../../conversations/index.ts";
 import { ConversationRepository } from "../../conversations/index.ts";
 import { MessageRepository, type Mention, type Message, type StoredMessage } from "../../messages/index.ts";
 import { SendAttemptRepository } from "../adapters/send_attempt_repository.ts";
+import { SendSettingsRepository } from "../adapters/send_settings_repository.ts";
 import { UploadFileAdapter } from "../adapters/upload_file_adapter.ts";
 import { OutboundRefusedError, type OutboundAction, type SendAttemptInput } from "../models/send_attempt_model.ts";
 import type { ReactionName } from "../models/reaction_name_model.ts";
@@ -32,7 +33,12 @@ const UPLOAD_CONFIRM_TIMEOUT_MS = 120_000;
 /** What the outbound pipeline needs from its host process. */
 export interface OutboundDeps {
   db: Db;
+  /** the values read at start; `send.enabled` is NOT taken from here but re-read from `configFile` on every write */
   send: ResolvedConfig["send"];
+  /** the config.yaml this process runs with: its `send.enabled` is the send switch (ADR-0010) */
+  configFile: string;
+  /** the commands the refusal names to turn sending on, for this instance (the config page, `config send on`) */
+  turnOnHint: { page: string; cli: string };
   /** largest file send_image / send_file will read */
   maxFileBytes: number;
   log: Logger;
@@ -92,7 +98,7 @@ function withTimeout<T>(work: Promise<T>, ms: number, reason: string): Promise<T
 }
 
 /**
- * The single path every write goes through: target and allowlist → action checks → dry run or
+ * The single path every write goes through: send switch (config.yaml, re-read) → target and allowlist → action checks → dry run or
  * rate limit (audited as pending in the same transaction) → login and account check → shared
  * pacing → zca-js call → audit result, and sent messages stored with source 'sent' so the
  * listener's echo of the same msgId merges into that row.
@@ -110,6 +116,33 @@ export class ExecuteOutboundActionUseCase {
     this.messages = new MessageRepository(deps.db, () => deps.now());
   }
 
+  /**
+   * Why a write is refused right now because of the send switch, or null when sending is on. Read from config.yaml at
+   * every call, so the owner's switch on the config page or `config send on|off` applies without a restart (ADR-0010);
+   * a file that cannot be read refuses too (fail closed).
+   */
+  sendSwitchRefusal(): string | null {
+    let isEnabled: boolean;
+    try {
+      isEnabled = new SendSettingsRepository(this.deps.configFile).read().isEnabled;
+    } catch (err) {
+      return `không đọc được file cấu hình nên không gửi: ${(err as Error).message}`;
+    }
+    if (isEnabled) return null;
+    const { page, cli } = this.deps.turnOnHint;
+    return `Gửi tin qua Zalo đang tắt (send.enabled: false). Chỉ chủ tài khoản bật được: công tắc "Cho phép gửi tin qua Zalo" ở mục `
+      + `Tổng quan của trang cấu hình (${page}), hoặc lệnh ${cli}. Agent không tự bật được; nếu cần gửi, hãy báo chủ tài khoản. `
+      + "(Sending to Zalo is turned off by the owner; agents cannot turn it on.)";
+  }
+
+  /** Refuse and audit a write before its target is even looked up when sending is off; null when it may go on. */
+  refuseWhenSendOff(action: OutboundAction, request: Record<string, unknown>): OutboundResult | null {
+    const reason = this.sendSwitchRefusal();
+    if (reason === null) return null;
+    const id = this.attempts.record({ accountId: null, action, conversationId: null, threadType: null, zaloThreadId: null, targetLabel: null, messageId: null, request }, "refused", reason);
+    return { status: "refused", attemptId: id, action, reason, preview: {} };
+  }
+
   /** Audit an attempt whose target could not be resolved (not found / ambiguous). */
   recordUnresolved(action: OutboundAction, request: Record<string, unknown>, reason: string): number {
     return this.attempts.record({ accountId: null, action, conversationId: null, threadType: null, zaloThreadId: null, targetLabel: null, messageId: null, request }, "refused", reason);
@@ -125,7 +158,8 @@ export class ExecuteOutboundActionUseCase {
     };
     let prepared: Prepared;
     try {
-      if (!this.deps.send.enabled) throw new OutboundRefusedError("gửi đang tắt (send.enabled: false)");
+      const switchRefusal = this.sendSwitchRefusal();
+      if (switchRefusal !== null) throw new OutboundRefusedError(switchRefusal);
       if (!conv) throw new OutboundRefusedError("không tìm thấy hội thoại của tin nhắn");
       if (!SendPolicyService.isAllowed(this.deps.allowed(), { zaloThreadId: conv.zaloThreadId })) {
         throw new OutboundRefusedError(`hội thoại "${conv.name}" (id ${conv.id}) không có trong send.allowlist`);

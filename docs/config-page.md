@@ -28,8 +28,11 @@ npx github:vinhmdev/zano-relay --instance cong-viec web --port 8790 --no-open
 
 ## Tổng quan
 
-Mục **Tổng quan** cho biết trạng thái nghe tin nền, phiên đăng nhập, sự cố đang mở, lần đồng bộ cuối, webhook và quyền
-gửi tin đọc từ `config.yaml`.
+Mục **Tổng quan** cho biết trạng thái nghe tin nền, phiên đăng nhập, sự cố đang mở, lần đồng bộ cuối và webhook.
+
+Thẻ đầu tiên là công tắc **Cho phép gửi tin qua Zalo**. Bấm để bật hoặc tắt việc agent gửi tin; khi bật, trang hỏi lại
+một lần và chỉ bật khi bấm **Bật gửi tin**. Công tắc có hiệu lực ngay với mọi agent đang chạy. Thẻ cũng báo khi còn điều
+chặn tin đi thật (đang chạy thử, danh sách hội thoại được gửi còn trống). Chi tiết: [Bật gửi tin](send-messages.md).
 
 Thẻ **Nghe tin mới** cho biết máy có đang nghe tin và tin cuối nhận lúc nào. Thẻ báo dừng hoặc chưa cài thì bấm
 **Bật lại**. Trang không có nút dừng nghe tin; muốn dừng thì đăng xuất. Chi tiết: [Nghe tin nền](background-listener.md).

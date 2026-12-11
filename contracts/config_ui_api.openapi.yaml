@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Zano-relay config UI API
-  version: 0.5.0-phase-a
+  version: 0.6.0-phase-a
   description: |
     Local HTTP API served by `zano-relay web` on 127.0.0.1 for the on-demand config page. ADR-0007. Phase A is built
     (x-phase: a): instances, status, login, daemon restart, sync, phone sync, agent-app detection and snippets, ping
@@ -30,6 +30,14 @@ info:
     and the `file_key` it goes under) instead of the free-text `where_to_paste`. AgentApp gains `install_url`.
     `GET /agent-apps/orca/bots` lists the Orca bots; the Orca snippet needs `bot` and never carries a placeholder.
     AgentAppSnippet gains `entry_name`, the server name the snippet uses, so the page never re-derives it.
+
+    0.6.0 (owner decision 2026-12-11, ADR-0010): the send switch "Cho phép gửi tin qua Zalo" is built.
+    `GET, PUT /instances/{instance}/send-settings` are phase A: the PUT takes `{ "is_send_enabled": true|false }` and
+    writes `send.enabled` into the instance's config.yaml (comments kept, 0600); every MCP server reads it at its next
+    write, so no restart. There is no separate "MCP send switch": SendSettings `is_mcp_send_enabled` and
+    `config.is_send_enabled` are replaced by one `is_send_enabled`. SendSettings gains `cli_command` and
+    `config_problem`. No MCP tool reads or changes the switch (owner decision): only this page and the CLI
+    (`npx github:vinhmdev/zano-relay config send on|off`).
 
     Security (ADR-0007 §3): the server binds 127.0.0.1 only. Host must be `127.0.0.1:<port>` or `localhost:<port>`
     (DNS rebinding). A GET that carries `Sec-Fetch-Site` must say `same-origin` (or `none`, a typed address). Every
@@ -419,11 +427,11 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
 
   /instances/{instance}/send-settings:
-    x-phase: b
+    x-phase: a
     parameters: [{ $ref: "#/components/parameters/Instance" }]
     get:
       tags: [send-policy]
-      summary: MCP send switch and defaults (editable), ceiling and limits from config.yaml (read-only)
+      summary: The send switch (editable) and the other send values of config.yaml (read-only), as the file says now
       responses:
         "200":
           description: OK
@@ -438,6 +446,11 @@ paths:
         content:
           application/json:
             schema: { $ref: "#/components/schemas/SendSettingsUpdate" }
+      description: >-
+        Phase A (ADR-0010): turns the send switch on or off by writing `send.enabled` into the instance's config.yaml
+        (a YAML document edit: comments and other keys kept; atomic, 0600). 409 `refused` when the file cannot be read
+        or written (broken YAML, readable by others). Guarded by the same Host, Origin, Sec-Fetch-Site and JSON checks
+        as every write.
       responses:
         "200":
           description: Saved; effective for every process at its next write
@@ -1199,27 +1212,36 @@ components:
 
     SendSettings:
       type: object
-      required: [version, is_mcp_send_enabled, default_user_mode, default_group_mode, default_group_trigger, config]
+      required: [version, is_send_enabled, default_user_mode, default_group_mode, default_group_trigger, config]
       properties:
         source:
           type: string
           enum: [config, database]
           description: |
-            phase A addition. `config` until the send policy moves into the database (§4): version 0,
-            is_mcp_send_enabled = send.enabled, defaults blocked / mention_only (a conversation outside send.allowlist
-            cannot be sent to), updated_at and updated_by null, read-only.
+            phase A addition. `config` until per-conversation modes move into the database (ADR-0007 §4): version 0,
+            defaults blocked / mention_only (a conversation outside send.allowlist cannot be sent to), updated_at and
+            updated_by null; only `is_send_enabled` can be changed.
         allowlist_count: { type: integer, description: "phase A addition, source config only: entries in send.allowlist" }
         version: { type: integer }
-        is_mcp_send_enabled: { type: boolean }
+        is_send_enabled:
+          type: boolean
+          description: >-
+            The send switch "Cho phép gửi tin qua Zalo": `send.enabled` in config.yaml as the file says now (ADR-0010).
+            Off: every MCP write tool refuses. The master switch above the per-conversation modes.
+        cli_command: { type: string, description: "phase A addition: the CLI command that flips the switch for this instance" }
+        config_problem:
+          type: [string, "null"]
+          description: >-
+            phase A addition: why config.yaml cannot be read now (then the values are those read when `web` opened the
+            instance, is_send_enabled is false as every write sees it, and PUT answers 409); null when it reads fine.
         default_user_mode: { $ref: "#/components/schemas/SendMode" }
         default_group_mode: { $ref: "#/components/schemas/SendMode" }
         default_group_trigger: { $ref: "#/components/schemas/GroupTrigger" }
         config:
           type: object
-          description: Read-only values from config.yaml
-          required: [is_send_enabled, is_dry_run, per_minute, per_hour, config_file]
+          description: Read-only values from config.yaml (changed by hand; a running MCP server reads them when it starts)
+          required: [is_dry_run, per_minute, per_hour, config_file]
           properties:
-            is_send_enabled: { type: boolean, description: "send.enabled, the send ceiling" }
             is_dry_run: { type: boolean }
             per_minute: { type: integer }
             per_hour: { type: integer }
@@ -1231,11 +1253,13 @@ components:
 
     SendSettingsUpdate:
       type: object
-      required: [version]
       additionalProperties: false
+      description: >-
+        Phase A accepts `is_send_enabled` (required) and an optional `version` 0; the mode fields are phase B (422
+        until then). With source config the switch is a plain on/off: the last write wins.
       properties:
         version: { type: integer }
-        is_mcp_send_enabled: { type: boolean }
+        is_send_enabled: { type: boolean }
         default_user_mode: { $ref: "#/components/schemas/SendMode" }
         default_group_mode: { $ref: "#/components/schemas/SendMode" }
         default_group_trigger: { $ref: "#/components/schemas/GroupTrigger" }

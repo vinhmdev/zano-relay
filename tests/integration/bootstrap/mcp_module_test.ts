@@ -12,6 +12,7 @@ import { PNG } from "pngjs";
 import { HttpConfigError, HttpPortInUseError, McpModule } from "../../../src/bootstrap/mcp_module.ts";
 import { DatabaseAdapter } from "../../../src/core/database/database_adapter.ts";
 import { MigrationAdapter } from "../../../src/core/database/migration_adapter.ts";
+import { AppConfig } from "../../../src/shared/config/app_config.ts";
 import { MessageMapper } from "../../../src/domains/messaging/messages/index.ts";
 import { ListenerLeaseRepository } from "../../../src/domains/sync/listener_leases/index.ts";
 import { SyncRunRepository } from "../../../src/domains/sync/sync_runs/index.ts";
@@ -71,11 +72,13 @@ test("retired tool, field and type names are gone from code, scripts and docs (r
 });
 
 describe("MCP tools (in-memory transport)", () => {
-  test("default config: read, media and sync tools only, with annotations; write tools are not even listed", async () => {
+  test("default config: every tool is listed with annotations, the write tools too (they refuse while sending is off, ADR-0010)", async () => {
     const s = await setup();
     try {
       const { tools } = await s.mcp.listTools();
-      assert.deepEqual(tools.map((t) => t.name).sort(), [...READ_TOOLS].sort());
+      assert.deepEqual(tools.map((t) => t.name).sort(), [...READ_TOOLS, ...WRITE_TOOLS].sort());
+      // no tool reads or flips the send switch: only the owner does, on the config page or with the CLI (owner decision)
+      assert.ok(!tools.some((t) => /send_setting|send_switch|config/.test(t.name)), tools.map((t) => t.name).join(", "));
       const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
       assert.equal(byName.list_conversations?.annotations?.readOnlyHint, true);
       // get_attachment downloads on demand (review plausible 6), so it is not read-only
@@ -331,6 +334,91 @@ describe("MCP tools (in-memory transport)", () => {
       assert.equal(s.client.count("syncMessages"), 0);
     } finally {
       await s.done();
+    }
+  });
+});
+
+describe("MCP write tools: the send switch (send.enabled, re-read on every write, ADR-0010)", () => {
+  test("sending off: every write tool refuses before looking anything up, says how the owner turns it on, is audited, and sends nothing", async () => {
+    const s = await setup(SEND_ON(["Nguyễn Văn Đạt"]).replace("enabled: true", "enabled: false"));
+    try {
+      const calls: Array<[string, Record<string, unknown>]> = [
+        ["send_message", { conversation: "Nguyễn Văn Đạt", text: "xin chào" }],
+        ["send_image", { conversation: "Nguyễn Văn Đạt", path: "/nope.png" }],
+        ["send_file", { conversation: "Nguyễn Văn Đạt", path: "/nope.pdf" }],
+        ["react_to_message", { message: "1", reaction: "like" }],
+        ["undo_message", { message: "1" }],
+        ["mark_conversation_read", { conversation: "không tồn tại" }],
+      ];
+      for (const [name, args] of calls) {
+        const r = await callTool(s.mcp, name, args);
+        assert.equal(r.isError, true, name);
+        assert.equal(r.data.status, "refused", name);
+        const reason = String(r.data.reason);
+        assert.match(reason, /Gửi tin qua Zalo đang tắt/, name);
+        assert.match(reason, /Cho phép gửi tin qua Zalo/, name);
+        assert.match(reason, /npx github:vinhmdev\/zano-relay web/, name);
+        assert.match(reason, /npx github:vinhmdev\/zano-relay config send on/, name);
+        assert.match(reason, /Agent không tự bật được/, name);
+      }
+      assert.equal(count(s.db, "send_attempts", "status = 'refused' AND account_id IS NULL"), calls.length);
+      assert.equal(s.client.calls.length, 0, "no Zalo call at all, not even a login");
+      const st = await callTool(s.mcp, "get_sync_status");
+      assert.equal((st.data.send as { enabled: boolean }).enabled, false);
+    } finally {
+      await s.done();
+    }
+  });
+
+  test("the owner's switch reaches a running server at its next call: on → it sends, off again → refused (no restart)", async () => {
+    const s = await setup(SEND_ON(["Nguyễn Văn Đạt"]).replace("enabled: true", "enabled: false"));
+    try {
+      const file = s.config.source.path;
+      const flip = (on: boolean): void => {
+        fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/enabled: (true|false)/, `enabled: ${on}`));
+      };
+      assert.equal((await callTool(s.mcp, "send_message", { conversation: "Nguyễn Văn Đạt", text: "1" })).data.status, "refused");
+      flip(true);
+      const sent = await callTool(s.mcp, "send_message", { conversation: "Nguyễn Văn Đạt", text: "2" });
+      assert.equal(sent.data.status, "sent", JSON.stringify(sent.data));
+      assert.equal(s.client.count("sendMessage"), 1);
+      assert.equal(((await callTool(s.mcp, "get_sync_status")).data.send as { enabled: boolean }).enabled, true, "get_sync_status reads the switch now");
+      flip(false);
+      const again = await callTool(s.mcp, "send_message", { conversation: "Nguyễn Văn Đạt", text: "3" });
+      assert.equal(again.data.status, "refused");
+      assert.equal(s.client.count("sendMessage"), 1);
+      // a config.yaml that cannot be read now (another user can read it) refuses: fail closed, nothing sent
+      flip(true);
+      fs.chmodSync(file, 0o644);
+      const loose = await callTool(s.mcp, "send_message", { conversation: "Nguyễn Văn Đạt", text: "4" });
+      assert.equal(loose.data.status, "refused");
+      assert.match(String(loose.data.reason), /không đọc được file cấu hình/);
+      assert.equal(s.client.count("sendMessage"), 1);
+    } finally {
+      await s.done();
+    }
+  });
+
+  test("a named instance's refusal names its own commands (--instance)", async () => {
+    const tmp = tempDir();
+    const db = memoryDb();
+    try {
+      await seedArchive(db);
+      const file = path.join(tmp.dir, "config.yaml");
+      fs.writeFileSync(file, "data_dir: ./data\n", { mode: 0o600 });
+      const config = AppConfig.loadAppConfig({ config: file, instance: "work" }, { env: {}, home: tmp.dir, cwd: tmp.dir });
+      const t = testContext(db, config);
+      const client = await connectInMemory(t.ctx);
+      try {
+        const r = await callTool(client, "send_message", { conversation: "Nguyễn Văn Đạt", text: "x" });
+        assert.match(String(r.data.reason), /npx github:vinhmdev\/zano-relay --instance work config send on/);
+        assert.match(String(r.data.reason), /npx github:vinhmdev\/zano-relay --instance work web/);
+      } finally {
+        await client.close();
+      }
+    } finally {
+      db.close();
+      tmp.cleanup();
     }
   });
 });
@@ -817,7 +905,8 @@ describe("MCP over stdio (built dist/cli.js)", () => {
       for (const l of lines) assert.equal((JSON.parse(l) as { jsonrpc: string }).jsonrpc, "2.0", `non-protocol stdout line: ${l}`);
       type Frame = ReturnType<typeof responses>[number];
       const byId = new Map<number | undefined, Frame>(responses().map((r) => [r.id, r]));
-      assert.equal(byId.get(2)?.result?.tools?.length, READ_TOOLS.length);
+      // the write tools are listed with sending off too: they refuse at the call (ADR-0010)
+      assert.equal(byId.get(2)?.result?.tools?.length, READ_TOOLS.length + WRITE_TOOLS.length);
       assert.notEqual(byId.get(3)?.result?.isError, true);
       assert.equal(byId.get(4)?.result?.isError, true);
       const noSession = byId.get(4)?.result?.content?.[0]?.text ?? "";

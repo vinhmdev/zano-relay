@@ -1,7 +1,7 @@
 # Bật gửi tin
 
-Mặc định Zano-relay không cho agent gửi gì lên Zalo: khi `send.enabled: false`, các công cụ gửi không hiện với agent.
-Trang này nói cách bật gửi tin an toàn và cách kiểm những gì agent đã gửi.
+Mặc định Zano-relay không cho agent gửi gì lên Zalo: công tắc **Cho phép gửi tin qua Zalo** (`send.enabled`) đang tắt,
+nên mọi công cụ gửi đều từ chối. Trang này nói cách bật gửi tin an toàn và cách kiểm những gì agent đã gửi.
 
 > [!CAUTION]
 > Agent gửi tin nhân danh tài khoản Zalo của chủ máy. Gửi dồn dập hay nội dung lặp làm tăng nguy cơ Zalo khoá tài khoản.
@@ -11,11 +11,10 @@ Trang này nói cách bật gửi tin an toàn và cách kiểm những gì agen
 
 1. Mở `~/.config/zano-relay/config.yaml` bằng trình soạn thảo (instance có tên:
    `~/.config/zano-relay/instances/TÊN/config.yaml`).
-2. Sửa mục `send:`:
+2. Đặt danh sách hội thoại được gửi, chạy thử và giới hạn trong mục `send:`:
 
    ```yaml
    send:
-     enabled: true
      dry_run: true                 # true = kiểm tra + ghi nhật ký nhưng KHÔNG gửi. Đổi sang false khi đã tin agent
      allowlist:                    # chỉ gửi tới các hội thoại này; rỗng = không ai. NÊN dùng zalo_thread_id
        - "4001000000000000501"     # zalo_thread_id (lấy từ list_conversations); conversation_id KHÔNG được nhận
@@ -26,15 +25,38 @@ Trang này nói cách bật gửi tin an toàn và cách kiểm những gì agen
        - ~/Pictures/zalo-gui
    ```
 
-3. Khởi động lại ứng dụng agent và tiến trình nghe tin nền để nhận cấu hình mới:
+3. Khởi động lại ứng dụng agent và tiến trình nghe tin nền để nhận các giá trị này:
 
    ```bash
    launchctl kickstart -k gui/$(id -u)/local.zano-relay.daemon
    ```
 
    Instance có tên thì thay nhãn bằng `local.zano-relay.TÊN`.
-4. Giữ `dry_run: true` vài ngày, xem agent định gửi gì (mục [Xem nhật ký gửi](#xem-nhật-ký-gửi)), rồi mới đổi sang
+4. Bật công tắc gửi tin. Trên [trang cấu hình](config-page.md), mục **Tổng quan**, bấm công tắc
+   **Cho phép gửi tin qua Zalo**, rồi bấm **Bật gửi tin**. Hoặc chạy:
+
+   ```bash
+   npx github:vinhmdev/zano-relay config send on
+   ```
+
+   Instance có tên thì thêm `--instance TÊN` trước `config`. Công tắc có hiệu lực ngay với mọi agent đang chạy, không
+   cần khởi động lại.
+5. Giữ `dry_run: true` vài ngày, xem agent định gửi gì (mục [Xem nhật ký gửi](#xem-nhật-ký-gửi)), rồi mới đổi sang
    `dry_run: false`.
+
+## Tắt gửi tin
+
+Bấm lại công tắc **Cho phép gửi tin qua Zalo** trên trang cấu hình, hoặc chạy:
+
+```bash
+npx github:vinhmdev/zano-relay config send off
+```
+
+Từ lần gọi kế tiếp, mọi công cụ gửi từ chối, báo agent rằng chủ tài khoản đã tắt gửi tin và ghi lần từ chối vào nhật ký
+gửi. Xem công tắc đang bật hay tắt: `npx github:vinhmdev/zano-relay config send`.
+
+Công tắc lưu ở `send.enabled` trong `config.yaml`; trang và lệnh chỉ sửa đúng dòng đó, giữ nguyên chú thích và các giá
+trị khác. Không công cụ MCP nào đọc hay đổi công tắc này: agent không tự bật được.
 
 `dry_run` trong `config.yaml` thắng tham số `dry_run` của agent: khi cấu hình đang `true`, không tin nào được gửi thật.
 

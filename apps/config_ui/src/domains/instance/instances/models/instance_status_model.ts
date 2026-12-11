@@ -2,32 +2,10 @@ import type { DaemonState, InstanceAccount, InstanceList, SessionCheckState, Ses
 
 import type { LoginStateView } from "../../../../shared/format/login_state_format_service.ts";
 
-/** Health of one instance (contract schema InstanceStatus, ADR-0007 §12.2). */
-export type SendMode = "auto_send" | "draft_only" | "blocked";
-export type GroupTrigger = "mention_only" | "needs_answer";
-
-export interface SendSettingsView {
-  /** "config" in phase A: the send policy still lives in config.yaml (read-only here) */
-  source?: "config" | "database";
-  allowlist_count?: number;
-  version: number;
-  is_mcp_send_enabled: boolean;
-  default_user_mode: SendMode;
-  default_group_mode: SendMode;
-  default_group_trigger: GroupTrigger;
-  config: {
-    is_send_enabled: boolean;
-    is_dry_run: boolean;
-    per_minute: number;
-    per_hour: number;
-    upload_dirs?: string[];
-    config_file: string;
-    is_allowlist_ignored?: boolean;
-  };
-  updated_at?: number | null;
-  updated_by?: "import" | "owner_ui" | "cli" | null;
-}
-
+/**
+ * Health of one instance (contract schema InstanceStatus, ADR-0007 §12.2). Its `send` block is not read here: the send
+ * switch card loads `/send-settings` itself (messaging/send_settings, ADR-0010).
+ */
 export interface InstanceStatus {
   name: string;
   is_default?: boolean;
@@ -62,7 +40,6 @@ export interface InstanceStatus {
     pending_delivery_count?: number;
     failed_delivery_count?: number;
   };
-  send: SendSettingsView;
   pending_draft_count?: number;
   /** false until drafts are built: the drafts card is hidden */
   is_draft_feature_ready?: boolean;

@@ -33,7 +33,7 @@ src/
 | **messaging**: what was said | `conversations` | 1-1 and group conversations, and their latest activity | `conversations` | MCP `list_conversations` |
 | | `messages` | Messages and their children; full-text search; per-source coverage | `messages`, `message_mentions`, `reactions`, `message_events`; reads `messages_fts`, which SQLite triggers in the migrations keep in sync (no code writes it) | `search`; MCP `get_messages`, `get_message`, `search_messages`, `list_messages_in_range`, `list_active_conversations` |
 | | `export` | Rendering one conversation as md, json or csv | — | `export` |
-| | `outbound` | Every write to Zalo (send, react, recall, mark read) behind allowlist, rate limits, dry run, pacing and the audit | `send_attempts`, `allowlist_bindings` | `allowlist`; MCP `send_message`, `send_image`, `send_file`, `react_to_message`, `undo_message`, `mark_conversation_read` (only when `send.enabled`) |
+| | `outbound` | Every write to Zalo (send, react, recall, mark read) behind the send switch, allowlist, rate limits, dry run, pacing and the audit | `send_attempts`, `allowlist_bindings`; the `send.enabled` key of config.yaml (the send switch, [ADR-0010](decisions/ADR-0010-send-switch-on-page-and-cli.md)) | `allowlist`, `config send [on\|off]`; config UI `GET, PUT /instances/{i}/send-settings`; MCP `send_message`, `send_image`, `send_file`, `react_to_message`, `undo_message`, `mark_conversation_read` (every server but `--read-only`; refused while `send.enabled` is false) |
 | **media**: files carried by messages | `attachments` | Attachment URLs and metadata per message | `attachments` | — |
 | | `media_files` | Downloaded bytes: https only, size cap while streaming, sha256-named and deduplicated in the media dir | `media_files` | MCP `list_attachments`, `get_attachment`, `download_media` |
 | **sync**: getting data in | `sync_state` | Resume checkpoints | `sync_state` | — |
@@ -58,13 +58,13 @@ The MCP server, the daemon and the config file are wired in `bootstrap/` and `sh
 `interface/<noun>_tool_handler.ts`. The config UI (the `web` command, [ADR-0007](decisions/ADR-0007-local-config-ui-and-send-policy.md))
 is wired the same way: `bootstrap/ui_module.ts` owns the HTTP server and its request checks (Host, Origin), each feature contributes its routes from
 `interface/<noun>_http_handler.ts` (`session`: login, logout and daemon restart; `account_sync`: sync runs;
-`phone_sync_requests`; `webhook`: ping targets, read-only), and the route types live in `shared/ui/`. Agent-app
+`phone_sync_requests`; `webhook`: ping targets, read-only; `outbound`: the send switch), and the route types live in `shared/ui/`. Agent-app
 detection ("Kết nối MCP") is `bootstrap/agent_app_module.ts` (KV-07). The background listener (its LaunchAgent, the
 `GET/POST /instances/{i}/daemon…` routes and the hooks the login and logout call) is `bootstrap/daemon_launchd_module.ts`
 (KV-07, [ADR-0008](decisions/ADR-0008-background-listener-autostart.md)); the UI shows it with `sync/listener`. The page itself is a second unit,
 `apps/config_ui/`, which imports nothing from `src/`. It uses the server's domains where a screen belongs to one
 (`identity/session` login and logout, `sync/account_sync`, `sync/listener` the background listener card,
-`notification/ping_targets`) and adds two **UI-only domains** with no server feature of the same name:
+`notification/ping_targets`, `messaging/send_settings` the send switch card on Tổng quan) and adds two **UI-only domains** with no server feature of the same name:
 
 | UI domain | Feature | What it shows | Server side |
 |---|---|---|---|

@@ -15,6 +15,7 @@ import type { InstanceSummary } from "../domains/instance/instances/index.ts";
 import { UiOffScreen, UiProcessApiAdapter, UiShutdownScreen } from "../domains/instance/ui_process/index.ts";
 import { SyncApiAdapter, SyncScreen } from "../domains/sync/account_sync/index.ts";
 import { ListenerApiAdapter } from "../domains/sync/listener/index.ts";
+import { SendSettingsApiAdapter } from "../domains/messaging/send_settings/index.ts";
 import { AgentAppApiAdapter, AgentAppScreen } from "../domains/integration/agent_apps/index.ts";
 import { PingTargetApiAdapter, PingTargetScreen } from "../domains/notification/ping_targets/index.ts";
 
@@ -155,6 +156,7 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
       loginApi: new LoginApiAdapter(apiClient),
       syncApi: new SyncApiAdapter(apiClient),
       listenerApi: new ListenerApiAdapter(apiClient),
+      sendSettingsApi: new SendSettingsApiAdapter(apiClient),
       agentAppApi: new AgentAppApiAdapter(apiClient),
       pingTargetApi: new PingTargetApiAdapter(apiClient),
     };
@@ -223,6 +225,7 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
             onOpenLogin={() => selectTab("login")}
             onRefresh={wiring.loadInstances}
             listenerApi={wiring.listenerApi}
+            sendSettingsApi={wiring.sendSettingsApi}
           />
         )}
         {instance !== null && tab === "login" && (

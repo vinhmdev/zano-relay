@@ -67,6 +67,8 @@ interface InstanceState {
   isLoginFinalApplied: boolean;
   syncRuns: Map<number, { run: Schemas["SyncRun"]; startedAt: number }>;
   phoneRequests: Map<number, { request: Schemas["PhoneSyncRequest"]; requestedAt: number }>;
+  /** the send switch as the mock config.yaml says (ADR-0010) */
+  isSendEnabled: boolean;
 }
 
 function json(status: number, body: unknown): FakeResponse {
@@ -112,6 +114,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       isLoginFinalApplied: false,
       syncRuns: new Map(),
       phoneRequests: new Map(),
+      isSendEnabled: fixture.status?.send.is_send_enabled ?? false,
     });
   }
 
@@ -239,6 +242,11 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
     if (state.fixture.status !== null) state.fixture.status.daemon.state = daemonState;
   }
 
+  function sendSettingsView(state: InstanceState): Schemas["SendSettings"] | null {
+    const send = state.fixture.status?.send;
+    return send === undefined ? null : { ...send, is_send_enabled: state.isSendEnabled };
+  }
+
   function handleInstance(method: string, state: InstanceState, rest: string[], body: unknown): FakeResponse {
     const { fixture } = state;
     const name = fixture.summary.name;
@@ -248,7 +256,15 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       if (status === null) return error(422, "instance_unavailable", "Instance này không mở được.");
       const session = { ...status.session, file_state: state.sessionState, state: state.sessionCheck, refused_at: state.refusedAt, login_state: loginStateView(state) };
       if (state.sessionCheck === "valid") session.open_incident_since = null;
-      return json(200, { ...status, session });
+      return json(200, { ...status, session, send: sendSettingsView(state) });
+    }
+    // ADR-0010: the send switch, as the real server writes send.enabled
+    if (route === "GET send-settings") return json(200, sendSettingsView(state));
+    if (route === "PUT send-settings") {
+      const update = body as Partial<Schemas["SendSettingsUpdate"]> | undefined;
+      if (typeof update?.is_send_enabled !== "boolean") return error(422, "invalid_request", "Yêu cầu không hợp lệ: is_send_enabled phải là true hoặc false");
+      state.isSendEnabled = update.is_send_enabled;
+      return json(200, sendSettingsView(state));
     }
     if (route === "GET login") return json(200, loginState(state));
     if (route === "POST login") {

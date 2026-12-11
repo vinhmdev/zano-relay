@@ -2,10 +2,11 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { DateTimeFormatService } from "../../../../shared/format/date_time_format_service.ts";
 import { LoginStateFormatService } from "../../../../shared/format/login_state_format_service.ts";
-import type { InstanceApi, InstanceStatus, SendMode } from "../models/instance_status_model.ts";
+import type { InstanceApi, InstanceStatus } from "../models/instance_status_model.ts";
 import type { SessionCheckState, SessionFileState } from "../models/instance_summary_model.ts";
 import { DAEMON_LABELS } from "./instance_switcher_screen.tsx";
 import { ListenerStatusScreen, type ListenerApi } from "../../../sync/listener/index.ts";
+import { SendSwitchScreen, type SendSettingsApi } from "../../../messaging/send_settings/index.ts";
 
 export interface InstanceStatusScreenProps {
   instance: string;
@@ -16,6 +17,8 @@ export interface InstanceStatusScreenProps {
   onRefresh?: () => void;
   /** the background listener card under the session (ADR-0008) */
   listenerApi?: ListenerApi;
+  /** the send switch "Cho phép gửi tin qua Zalo", first on the screen (ADR-0010) */
+  sendSettingsApi?: SendSettingsApi;
 }
 
 const LEASE_LABELS: Record<"daemon" | "listen" | "phone_sync", string> = {
@@ -50,12 +53,6 @@ function sessionBadge(session: InstanceStatus["session"]): { label: string; tone
   return { label: SESSION_LABELS[session.file_state], tone: session.file_state === "saved" ? "ok" : "warn" };
 }
 
-const MODE_LABELS: Record<SendMode, string> = {
-  auto_send: "Cho phép",
-  draft_only: "Chỉ nháp",
-  blocked: "Chặn",
-};
-
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Đã có lỗi không rõ.";
 }
@@ -69,8 +66,8 @@ function Fact({ label, children }: { label: string; children: ComponentChildren 
   );
 }
 
-/** Tổng quan: daemon, session, last sync, webhook, send settings (read-only here), drafts (ADR-0007 §12.2). */
-export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onRefresh, listenerApi }: InstanceStatusScreenProps) {
+/** Tổng quan: the send switch, daemon, session, last sync, webhook, drafts (ADR-0007 §12.2, ADR-0010). */
+export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onRefresh, listenerApi, sendSettingsApi }: InstanceStatusScreenProps) {
   const [status, setStatus] = useState<InstanceStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadCount, setReloadCount] = useState(0);
@@ -127,7 +124,6 @@ export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onRef
   const incident = status.session.incident ?? null;
   // an incident that is not a lost session (e.g. listener_kicked) carries its own advice; never "go log in"
   const isSoftIncident = incident !== null && incident.is_session_lost === false;
-  const send = status.send;
   const webhook = status.webhook;
   const pendingDraftCount = status.pending_draft_count ?? 0;
   const isRefused = status.session.login_state?.code === "logged_out" || status.session.state === "refused";
@@ -163,6 +159,7 @@ export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onRef
         </p>
       )}
       <div class="grid">
+        {sendSettingsApi !== undefined && <SendSwitchScreen key={`${instance}:${reloadCount}`} instance={instance} sendSettingsApi={sendSettingsApi} />}
         <div class="card">
           <h3 class="card__title">Tiến trình nền</h3>
           <dl class="facts">
@@ -236,35 +233,6 @@ export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onRef
               <span class={(webhook?.failed_delivery_count ?? 0) > 0 ? "text-bad" : ""}>{webhook?.failed_delivery_count ?? 0}</span>
             </Fact>
           </dl>
-        </div>
-
-        <div class="card">
-          <h3 class="card__title">Gửi qua MCP</h3>
-          <dl class="facts">
-            <Fact label="Công tắc gửi qua MCP">
-              <span class={`pill pill--${send.is_mcp_send_enabled ? "ok" : "neutral"}`}>{send.is_mcp_send_enabled ? "Bật" : "Tắt"}</span>
-            </Fact>
-            <Fact label="Trần gửi (send.enabled)">{send.config.is_send_enabled ? "bật" : "tắt"}</Fact>
-            <Fact label="Chạy thử (dry run)">{send.config.is_dry_run ? "bật" : "tắt"}</Fact>
-            <Fact label="Giới hạn">
-              {send.config.per_minute} tin/phút · {send.config.per_hour} tin/giờ
-            </Fact>
-            <Fact label="Mặc định 1-1">{MODE_LABELS[send.default_user_mode]}</Fact>
-            <Fact label="Mặc định nhóm">
-              {MODE_LABELS[send.default_group_mode]} · {send.default_group_trigger === "mention_only" ? "chỉ khi tag" : "khi cần trả lời"}
-            </Fact>
-          </dl>
-          <p class="muted small">
-            Trần gửi, chạy thử và giới hạn đặt trong <span class="mono wrap">{send.config.config_file}</span>.
-          </p>
-          {send.source === "config" && (
-            <p class="muted small">
-              Hiện chỉ gửi được tới hội thoại trong send.allowlist ({send.allowlist_count ?? 0} mục); đổi quyền gửi trên trang này có ở bản sau.
-            </p>
-          )}
-          {send.config.is_allowlist_ignored === true && (
-            <p class="notice notice--warn small">send.allowlist trong config đã đổi sau lần chuyển và không còn được dùng.</p>
-          )}
         </div>
 
         {status.is_draft_feature_ready !== false && <div class="card">

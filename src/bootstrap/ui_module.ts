@@ -22,7 +22,7 @@ import { StaticFileAdapter } from "../core/network/static_file_adapter.ts";
 import { BrowserOpenAdapter } from "../core/process/browser_open_adapter.ts";
 import { LaunchdAdapter, type LaunchdJobState } from "../core/process/launchd_adapter.ts";
 import { CliContextAdapter, type CliDeps, type GlobalOpts } from "../shared/cli/cli_context_adapter.ts";
-import { AppConfig, ConfigError, type ResolvedConfig } from "../shared/config/app_config.ts";
+import { AppConfig, ConfigError } from "../shared/config/app_config.ts";
 import { InstanceConfig } from "../shared/config/instance_config.ts";
 import { InstanceRegistryAdapter } from "../shared/config/instance_registry_adapter.ts";
 import { LaunchdJobConfig, type OwnLaunchdState } from "../shared/config/launchd_job_config.ts";
@@ -32,6 +32,7 @@ import type { UiInstanceContext, UiRequest, UiResponse, UiRoute } from "../share
 import type { ZaloClient } from "../shared/zalo/zalo_client_model.ts";
 import { ListAccountsUseCase } from "../domains/identity/account/index.ts";
 import { CheckSessionUseCase, LoginHttpHandler, TrackLoginStreakUseCase, type LoginStateView, type QrLoginDriver, type SessionCheck } from "../domains/identity/session/index.ts";
+import { SendSettingsHttpHandler } from "../domains/messaging/outbound/index.ts";
 import { GetWebhookStatusUseCase, PingTargetHttpHandler } from "../domains/notification/webhook/index.ts";
 import { GetSyncStatusUseCase, SyncHttpHandler } from "../domains/sync/account_sync/index.ts";
 import { ListenerLeaseRepository } from "../domains/sync/listener_leases/index.ts";
@@ -105,27 +106,6 @@ export interface UiServer {
 
 /** One opened instance: its context, or why it cannot be opened. */
 type OpenedInstance = { ctx: UiInstanceContext; close(): void } | { error: string };
-
-/** Contract SendSettings in phase A: the send policy still lives in config.yaml (ADR-0007 §4 not built yet). */
-function sendSettingsOf(config: ResolvedConfig): Record<string, unknown> {
-  return {
-    version: 0,
-    source: "config",
-    // until the send policy moves into the database, "send via MCP" is exactly send.enabled
-    is_mcp_send_enabled: config.send.enabled,
-    // a conversation outside send.allowlist cannot be sent to today
-    default_user_mode: "blocked",
-    default_group_mode: "blocked",
-    default_group_trigger: "mention_only",
-    allowlist_count: config.send.allowlist.length,
-    config: {
-      is_send_enabled: config.send.enabled, is_dry_run: config.send.dryRun, per_minute: config.send.perMinute, per_hour: config.send.perHour,
-      upload_dirs: config.send.uploadDirs, config_file: config.source.path, is_allowlist_ignored: false,
-    },
-    updated_at: null,
-    updated_by: null,
-  };
-}
 
 /** launchd + lease → the contract's daemon state. */
 function daemonState(job: LaunchdJobState | null, leaseKind: string | null): "running" | "waiting" | "stopped" | "not_installed" | "unknown" {
@@ -204,7 +184,8 @@ async function instanceStatus(ctx: UiInstanceContext, o: UiServerOptions): Promi
       is_configured: webhook.enabled, url_masked: webhook.enabled && ctx.config.notify.webhookUrl ? SecretRedactionService.maskUrlWithTail(ctx.config.notify.webhookUrl) : null,
       pending_delivery_count: webhook.deliveries.pending, failed_delivery_count: webhook.deliveries.failed, last_delivered_at: webhook.lastDeliveredAt,
     },
-    send: sendSettingsOf(ctx.config),
+    // config.yaml as it is now: the send switch can change while this page runs (ADR-0010)
+    send: SendSettingsHttpHandler.describe(ctx),
     pending_draft_count: 0,
     // drafts (ADR-0007 §7) are not built yet: the count is always 0 until they are
     is_draft_feature_ready: false,
@@ -380,6 +361,7 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
     ...SyncHttpHandler.routes(),
     ...PhoneSyncRequestHttpHandler.routes(),
     ...PingTargetHttpHandler.routes(),
+    ...SendSettingsHttpHandler.routes(),
     ...(o.daemonLaunchd ? DaemonLaunchdModule.routes(o.daemonLaunchd) : []),
   ];
   const agentApps = (): AgentAppDeps => o.agentApps ?? AgentAppModule.defaultDeps();

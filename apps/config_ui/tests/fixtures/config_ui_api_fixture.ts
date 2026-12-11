@@ -29,15 +29,19 @@ export interface MockInstanceFixture {
 
 const HOUR_MS = 3_600_000;
 
-function sendSettings(overrides: Partial<Schemas["SendSettings"]> = {}): Schemas["SendSettings"] {
+/** The send settings of a mock instance (ADR-0010): config.yaml as the source, the send switch off, 2 allow-listed conversations. */
+export function sendSettings(overrides: Partial<Schemas["SendSettings"]> = {}): Schemas["SendSettings"] {
   return {
-    version: 3,
-    is_mcp_send_enabled: false,
-    default_user_mode: "draft_only",
-    default_group_mode: "draft_only",
+    version: 0,
+    source: "config",
+    is_send_enabled: false,
+    allowlist_count: 2,
+    cli_command: "npx github:vinhmdev/zano-relay config send on|off",
+    config_problem: null,
+    default_user_mode: "blocked",
+    default_group_mode: "blocked",
     default_group_trigger: "mention_only",
     config: {
-      is_send_enabled: false,
       is_dry_run: false,
       per_minute: 2,
       per_hour: 5,
@@ -45,8 +49,8 @@ function sendSettings(overrides: Partial<Schemas["SendSettings"]> = {}): Schemas
       config_file: "~/.config/zano-relay/config.yaml",
       is_allowlist_ignored: false,
     },
-    updated_at: Date.UTC(2026, 11, 10, 2, 15),
-    updated_by: "import",
+    updated_at: null,
+    updated_by: null,
     ...overrides,
   };
 }
@@ -216,11 +220,9 @@ export function createInstanceFixtures(nowMs: number): Record<string, MockInstan
         last_sync_finished_at: null,
         webhook: { is_configured: false, pending_delivery_count: 0, failed_delivery_count: 0 },
         send: sendSettings({
-          version: 1,
-          default_user_mode: "blocked",
-          default_group_mode: "blocked",
+          allowlist_count: 0,
+          cli_command: "npx github:vinhmdev/zano-relay --instance cong-viec config send on|off",
           config: {
-            is_send_enabled: false,
             is_dry_run: true,
             per_minute: 5,
             per_hour: 30,
@@ -265,7 +267,7 @@ export function createInstanceFixtures(nowMs: number): Record<string, MockInstan
         },
         last_sync_finished_at: nowMs - 26 * HOUR_MS,
         webhook: { is_configured: false, pending_delivery_count: 0, failed_delivery_count: 0 },
-        send: sendSettings({ version: 1 }),
+        send: sendSettings(),
         pending_draft_count: 0,
       },
       sync: { recent_runs: [], conversation_count: 12, message_count: 840 },

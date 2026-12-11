@@ -5,6 +5,20 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 
 ## [Chưa phát hành]
 
+### Thêm
+
+- Công tắc **Cho phép gửi tin qua Zalo** ở mục **Tổng quan** của trang cấu hình, và lệnh
+  `npx github:vinhmdev/zano-relay config send on|off`. Bật hay tắt đều có hiệu lực ngay với mọi agent đang chạy, không
+  cần khởi động lại. Xem [Bật gửi tin](docs/send-messages.md).
+- `SECURITY.md` và `CHANGELOG.md`.
+- Báo lỗ hổng bảo mật riêng tư qua nút **Report a vulnerability** ở tab Security của repo.
+- Công cụ MCP `search_messages` lọc được theo người gửi, loại hội thoại (người hay nhóm), khoảng ngày, và xếp tin mới
+  nhất trước.
+- `list_messages_in_range` lọc được tin của một người gửi.
+- `get_contact` kèm các nhóm người đó đang ở và vai trò; `get_group_members` kèm mô tả nhóm. `list_contacts` tìm được
+  theo username.
+- Hướng dẫn của MCP server bảo agent đọc Zalo qua công cụ, không mở thẳng file SQLite.
+
 ### Sửa
 
 - Đăng xuất giữa lúc trang đang kéo lịch sử từ điện thoại hoặc đang **Đồng bộ ngay** thì việc đó dừng ngay.
@@ -22,19 +36,10 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 
 ### Đổi
 
+- Các công cụ gửi luôn có với agent (trừ server chỉ đọc). Khi gửi tin đang tắt, mỗi lần gọi bị từ chối kèm lời báo chủ
+  tài khoản bật ở đâu, và được ghi vào nhật ký gửi. Agent đang chạy bản cũ cần khởi động lại một lần.
 - Viết lại README và tài liệu trong `docs/` theo [chuẩn viết tài liệu](docs/documentation-standard.md). Tài liệu cho
   người dùng tách thành các trang theo từng việc, có [mục lục](docs/README.md).
-
-### Thêm
-
-- `SECURITY.md` và `CHANGELOG.md`.
-- Báo lỗ hổng bảo mật riêng tư qua nút **Report a vulnerability** ở tab Security của repo.
-- Công cụ MCP `search_messages` lọc được theo người gửi, loại hội thoại (người hay nhóm), khoảng ngày, và xếp tin mới
-  nhất trước.
-- `list_messages_in_range` lọc được tin của một người gửi.
-- `get_contact` kèm các nhóm người đó đang ở và vai trò; `get_group_members` kèm mô tả nhóm. `list_contacts` tìm được
-  theo username.
-- Hướng dẫn của MCP server bảo agent đọc Zalo qua công cụ, không mở thẳng file SQLite.
 
 ## [0.1.0] - 2026-12-11
 

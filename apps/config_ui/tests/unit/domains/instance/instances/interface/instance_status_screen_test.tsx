@@ -4,18 +4,27 @@ import { InstanceApiAdapter } from "../../../../../../src/domains/instance/insta
 import type { InstanceApi, InstanceStatus } from "../../../../../../src/domains/instance/instances/models/instance_status_model.ts";
 import { InstanceStatusScreen } from "../../../../../../src/domains/instance/instances/interface/instance_status_screen.tsx";
 import { ListenerApiAdapter } from "../../../../../../src/domains/sync/listener/adapters/listener_api_adapter.ts";
+import { SendSettingsApiAdapter } from "../../../../../../src/domains/messaging/send_settings/adapters/send_settings_api_adapter.ts";
 import { MOCK_INSTANCE } from "../../../../../fixtures/config_ui_api_fixture.ts";
 import { createApiClientFixture } from "../../../../../support/api_client_fixture.ts";
 
 describe("InstanceStatusScreen (ADR-0007 §12.2)", () => {
   afterEach(() => cleanup());
 
-  it("shows daemon, session, send switch and drafts for a healthy instance", async () => {
+  it("shows daemon, session and, first, the send switch for a healthy instance (ADR-0010)", async () => {
     const { apiClient } = createApiClientFixture();
-    render(<InstanceStatusScreen instance={MOCK_INSTANCE.primary} instanceApi={new InstanceApiAdapter(apiClient)} />);
+    render(
+      <InstanceStatusScreen
+        instance={MOCK_INSTANCE.primary}
+        instanceApi={new InstanceApiAdapter(apiClient)}
+        sendSettingsApi={new SendSettingsApiAdapter(apiClient)}
+      />,
+    );
     expect(await screen.findByText("local.zano-relay.daemon")).toBeTruthy();
     expect(screen.getByText("tiến trình nền")).toBeTruthy();
-    expect(screen.getByText("2 tin/phút · 5 tin/giờ")).toBeTruthy();
+    expect((await screen.findByText("Đang tắt")).getAttribute("data-testid")).toBe("send-switch-state");
+    expect(document.querySelector(".card")?.getAttribute("data-testid")).toBe("send-switch-card");
+    expect(screen.queryByText("Gửi qua MCP")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -64,10 +73,6 @@ describe("InstanceStatusScreen (ADR-0007 §12.2)", () => {
         file_state: "saved", open_incident_since: 1_800_000_000_000,
         incident: { reason: "listener_kicked", since: 1_800_000_000_000, is_session_lost: false, advice: "Đóng Zalo Web ở nơi khác." },
       },
-      send: {
-        source: "config", allowlist_count: 2, version: 0, is_mcp_send_enabled: false, default_user_mode: "blocked", default_group_mode: "blocked",
-        default_group_trigger: "mention_only", config: { is_send_enabled: false, is_dry_run: false, per_minute: 2, per_hour: 5, config_file: "/c.yaml" },
-      },
       pending_draft_count: 0,
       is_draft_feature_ready: false,
     };
@@ -77,17 +82,12 @@ describe("InstanceStatusScreen (ADR-0007 §12.2)", () => {
     expect(alert.textContent).toContain("Đóng Zalo Web ở nơi khác.");
     expect(alert.textContent).not.toContain("Mất phiên");
     expect(screen.queryByText("Nháp")).toBeNull();
-    expect(screen.getByText(/send\.allowlist \(2 mục\)/)).toBeTruthy();
   });
 
   it("says why the daemon reads 'chưa cài' or 'không rõ' when launchd's label is another config's or unreadable (QA f61147f finding 4)", async () => {
     const statusWith = (daemon: InstanceStatus["daemon"]): InstanceStatus => ({
       name: "default", daemon,
       session: { file_state: "saved" },
-      send: {
-        source: "config", allowlist_count: 0, version: 0, is_mcp_send_enabled: false, default_user_mode: "blocked", default_group_mode: "blocked",
-        default_group_trigger: "mention_only", config: { is_send_enabled: false, is_dry_run: false, per_minute: 2, per_hour: 5, config_file: "/c.yaml" },
-      },
       pending_draft_count: 0,
       is_draft_feature_ready: false,
     });
@@ -112,10 +112,6 @@ describe("InstanceStatusScreen (ADR-0007 §12.2)", () => {
 
   const bareStatus = (session: InstanceStatus["session"]): InstanceStatus => ({
     name: "default", daemon: { launchd_label: "local.zano-relay.daemon", state: "running" }, session,
-    send: {
-      source: "config", allowlist_count: 0, version: 0, is_mcp_send_enabled: false, default_user_mode: "blocked", default_group_mode: "blocked",
-      default_group_trigger: "mention_only", config: { is_send_enabled: false, is_dry_run: false, per_minute: 2, per_hour: 5, config_file: "/c.yaml" },
-    },
     pending_draft_count: 0,
     is_draft_feature_ready: false,
   });

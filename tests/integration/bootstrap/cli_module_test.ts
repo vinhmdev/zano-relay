@@ -506,6 +506,39 @@ test("allowlist shows what each entry matches and only the CLI resets a name bin
   }
 });
 
+test("config send [on|off] shows and flips the send switch in config.yaml (comments kept, 0600); a bad value is refused (ADR-0010)", async () => {
+  const { dir, cleanup } = tempDir();
+  try {
+    const h = harness();
+    const data = path.join(dir, "data");
+    const cfg = path.join(dir, "send.yaml");
+    writePrivateFile(cfg, Buffer.from("# của tôi\nsend:\n  enabled: false # tắt\n  dry_run: true\n"));
+    await h.run(data, "--config", cfg, "config", "send");
+    assert.match(h.out.join("\n"), /Gửi tin qua Zalo: TẮT \(send\.enabled trong .*send\.yaml\)/);
+    assert.match(h.out.join("\n"), /Đổi: npx github:vinhmdev\/zano-relay config send on/);
+    h.out.length = 0;
+    await h.run(data, "--config", cfg, "config", "send", "on");
+    const shown = h.out.join("\n");
+    assert.match(shown, /Gửi tin qua Zalo: BẬT/);
+    assert.match(shown, /dry_run đang bật/, "says why nothing is really sent yet");
+    assert.match(shown, /allowlist rỗng/);
+    assert.match(shown, /Có hiệu lực ngay/);
+    assert.equal(fs.readFileSync(cfg, "utf8"), "# của tôi\nsend:\n  enabled: true # tắt\n  dry_run: true\n");
+    assert.equal(fileMode(cfg), "0600");
+    h.out.length = 0;
+    await h.run(data, "--config", cfg, "config", "send", "ON");
+    assert.match(h.out[0] ?? "", /Không đổi gì: gửi tin qua Zalo vốn đã bật/);
+    await h.run(data, "--config", cfg, "config", "send", "off");
+    assert.match(fs.readFileSync(cfg, "utf8"), /enabled: false # tắt/);
+    const bad = spawnSync(process.execPath, [path.resolve(import.meta.dirname, "../../../src/cli.ts"), "--data-dir", data, "--config", cfg, "config", "send", "yes"], { encoding: "utf8" });
+    assert.equal(bad.status, 1, bad.stderr);
+    assert.match(bad.stderr, /chỉ nhận on hoặc off/);
+    assert.match(fs.readFileSync(cfg, "utf8"), /enabled: false/);
+  } finally {
+    cleanup();
+  }
+});
+
 test("recalled messages are 'undone' everywhere: search --exclude-undone (old --exclude-deleted still works), export field is_undone (review important 7)", async () => {
   const { dir, cleanup } = tempDir();
   const data = path.join(dir, "data");

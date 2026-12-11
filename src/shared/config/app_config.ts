@@ -221,6 +221,55 @@ function readConfigFile(file: string): ConfigFile {
   return result.data;
 }
 
+/**
+ * config.yaml as it is on disk now (same checks as at start: mode 0600, valid YAML, schema), or every default when it
+ * does not exist. For the few values read on every use instead of once per process (`send.enabled`, ADR-0010).
+ */
+function readConfigFileNow(file: string): ConfigFile {
+  return fs.existsSync(file) ? readConfigFile(file) : ConfigFileSchema.parse({});
+}
+
+/** Header of a config.yaml created by `setConfigValue` because the instance had none (every other key keeps its default). */
+const CREATED_CONFIG_HEADER = `# Zano-relay — file cấu hình (YAML), quyền 0600. Tạo khi bật/tắt gửi tin; mọi giá trị khác dùng mặc định.
+# File mẫu đầy đủ, có chú thích: ${NPX_COMMAND} init-config --force (ghi đè file này).
+`;
+/** How often an edit is redone when another writer changed the file between our read and our write. */
+const MAX_EDIT_TRIES = 3;
+
+const readTextOrNull = (file: string): string | null => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
+
+/**
+ * Set one key of config.yaml in place (ADR-0010): a YAML document edit, so comments, key order and every other value
+ * stay as the owner wrote them. The file must pass the same checks as at start first (a broken or world-readable file
+ * is never rewritten), and the result must still pass the schema, or nothing is written. Written atomically (temp file
+ * then rename) with mode 0600, to the file a symlink points at. A missing file is created with only this key. When
+ * another writer changed the file between the read and the write, the edit is redone on the new content.
+ * Returns false when the file already said so (it is then not touched).
+ */
+function setConfigValue(file: string, keyPath: readonly [string, ...string[]], value: boolean | number | string): boolean {
+  const target = fs.existsSync(file) ? fs.realpathSync(file) : file;
+  for (let attempt = 1; ; attempt++) {
+    if (fs.existsSync(target)) readConfigFile(target);
+    const before = readTextOrNull(target);
+    const doc = YAML.parseDocument(before ?? CREATED_CONFIG_HEADER);
+    if (doc.errors.length > 0) throw new ConfigError(`${target}: YAML không hợp lệ: ${doc.errors[0]?.message ?? ""}`);
+    const parent = keyPath.slice(0, -1);
+    // `send:` with nothing under it is a null value, not a map: give it one before setting the key inside
+    if (parent.length > 0 && !YAML.isMap(doc.getIn(parent, true))) doc.setIn(parent, doc.createNode({}));
+    doc.setIn(keyPath, value);
+    const after = doc.toString();
+    if (after === before) return false;
+    const check = ConfigFileSchema.safeParse(YAML.parse(after) ?? {});
+    if (!check.success) throw new ConfigError(`${target}: đổi ${keyPath.join(".")} làm file không hợp lệ (${check.error.issues[0]?.message ?? ""}); không ghi.`);
+    if (readTextOrNull(target) !== before) {
+      if (attempt < MAX_EDIT_TRIES) continue;
+      throw new ConfigError(`${target} đang bị chương trình khác sửa liên tục; không ghi. Thử lại sau.`);
+    }
+    PrivateFileAdapter.writePrivateFile(target, after);
+    return true;
+  }
+}
+
 function intFromEnv(env: NodeJS.ProcessEnv, key: EnvKey): number | undefined {
   const v = ProductNameConfig.readEnv(env, key);
   if (v === undefined) return undefined;
@@ -349,8 +398,10 @@ media:
   allowed_hosts: [zdn.vn, zadn.vn, dlfl.vn]
 
 send:
-  # TẮT mặc định. Khi false, các công cụ gửi (send_message, send_image, send_file, react_to_message,
-  # undo_message, mark_conversation_read) không hề xuất hiện với agent.
+  # Công tắc "Cho phép gửi tin qua Zalo", TẮT mặc định. Bật/tắt ở mục Tổng quan của trang cấu hình
+  # (${NPX_COMMAND} web) hoặc bằng lệnh ${NPX_COMMAND} config send on|off; có hiệu lực ngay với mọi
+  # agent đang chạy. Khi false, các công cụ gửi (send_message, send_image, send_file, react_to_message,
+  # undo_message, mark_conversation_read) từ chối mọi lần gọi. Agent không tự bật được.
   enabled: false
   # Khi true: kiểm tra mọi thứ, ghi nhật ký send_attempts nhưng KHÔNG gửi thật.
   dry_run: true
@@ -461,4 +512,4 @@ function configKeys(): string[] {
 }
 
 /** config.yaml: location, schema, precedence (CLI flag > env > file > default) and `init-config`. */
-export const AppConfig = { resolveInstance, configPath, loadAppConfig, exampleConfigYaml, writeExampleConfig, configKeys } as const;
+export const AppConfig = { resolveInstance, configPath, loadAppConfig, readConfigFileNow, setConfigValue, exampleConfigYaml, writeExampleConfig, configKeys } as const;

@@ -328,3 +328,45 @@ test("listener.stable_seconds: read as ms, 5..3600 (listener kicked)", () => {
     assert.throws(() => loadAppConfig({ config: f }, env()), ConfigError, bad);
   }
 });
+
+test("setConfigValue (ADR-0010): edits one key in place, keeps comments and the other keys, writes 0600 through a symlink, never rewrites a broken file", () => {
+  const dir = fs.mkdtempSync(path.join(home, "set-"));
+  const file = writeConfig(path.join(dir, "config.yaml"), "# đầu file\nhttp:\n  token: \"" + "t".repeat(40) + "\" # bí mật\nsend:\n  # công tắc\n  enabled: false\n");
+  assert.equal(AppConfig.setConfigValue(file, ["send", "enabled"], true), true);
+  assert.equal(fs.readFileSync(file, "utf8"), "# đầu file\nhttp:\n  token: \"" + "t".repeat(40) + "\" # bí mật\nsend:\n  # công tắc\n  enabled: true\n");
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.equal(AppConfig.readConfigFileNow(file).send.enabled, true);
+  assert.equal(AppConfig.setConfigValue(file, ["send", "enabled"], true), false, "same value: untouched");
+
+  // no send section at all
+  const none = writeConfig(path.join(dir, "none.yaml"), "pacing:\n  min_delay_ms: 2000\n");
+  AppConfig.setConfigValue(none, ["send", "enabled"], true);
+  assert.deepEqual([AppConfig.readConfigFileNow(none).send.enabled, AppConfig.readConfigFileNow(none).pacing.min_delay_ms], [true, 2000]);
+
+  // a missing file is created 0600 with only that key (and a header); reading a missing file gives the defaults
+  const missing = path.join(dir, "new", "config.yaml");
+  assert.equal(AppConfig.readConfigFileNow(missing).send.enabled, false);
+  AppConfig.setConfigValue(missing, ["send", "enabled"], true);
+  assert.equal(fs.statSync(missing).mode & 0o777, 0o600);
+  assert.match(fs.readFileSync(missing, "utf8"), /^# Zano-relay[\s\S]*send:\n {2}enabled: true\n$/);
+
+  // a symlinked config.yaml stays a symlink; its target is edited
+  const real = writeConfig(path.join(dir, "real.yaml"), "send:\n  enabled: false\n");
+  const link = path.join(dir, "link.yaml");
+  fs.symlinkSync(real, link);
+  AppConfig.setConfigValue(link, ["send", "enabled"], true);
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.match(fs.readFileSync(real, "utf8"), /enabled: true/);
+
+  // broken YAML, a world-readable file or a result the schema refuses: nothing is written
+  const broken = writeConfig(path.join(dir, "broken.yaml"), "send: [\n");
+  assert.throws(() => AppConfig.setConfigValue(broken, ["send", "enabled"], true), ConfigError);
+  assert.equal(fs.readFileSync(broken, "utf8"), "send: [\n");
+  const loose = writeConfig(path.join(dir, "loose.yaml"), "send:\n  enabled: false\n");
+  fs.chmodSync(loose, 0o644);
+  assert.throws(() => AppConfig.setConfigValue(loose, ["send", "enabled"], true), /chmod 600/);
+  assert.match(fs.readFileSync(loose, "utf8"), /enabled: false/);
+  const typed = writeConfig(path.join(dir, "typed.yaml"), "send:\n  enabled: false\n");
+  assert.throws(() => AppConfig.setConfigValue(typed, ["send", "per_minute"], 999), /không hợp lệ/);
+  assert.equal(fs.readFileSync(typed, "utf8"), "send:\n  enabled: false\n");
+});

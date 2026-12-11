@@ -749,7 +749,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** MCP send switch and defaults (editable), ceiling and limits from config.yaml (read-only) */
+        /** The send switch (editable) and the other send values of config.yaml (read-only), as the file says now */
         get: {
             parameters: {
                 query?: never;
@@ -773,6 +773,7 @@ export interface paths {
                 403: components["responses"]["Error"];
             };
         };
+        /** @description Phase A (ADR-0010): turns the send switch on or off by writing `send.enabled` into the instance's config.yaml (a YAML document edit: comments and other keys kept; atomic, 0600). 409 `refused` when the file cannot be read or written (broken YAML, readable by others). Guarded by the same Host, Origin, Sec-Fetch-Site and JSON checks as every write. */
         put: {
             parameters: {
                 query?: never;
@@ -1960,23 +1961,26 @@ export interface components {
         };
         SendSettings: {
             /**
-             * @description phase A addition. `config` until the send policy moves into the database (§4): version 0,
-             *     is_mcp_send_enabled = send.enabled, defaults blocked / mention_only (a conversation outside send.allowlist
-             *     cannot be sent to), updated_at and updated_by null, read-only.
+             * @description phase A addition. `config` until per-conversation modes move into the database (ADR-0007 §4): version 0,
+             *     defaults blocked / mention_only (a conversation outside send.allowlist cannot be sent to), updated_at and
+             *     updated_by null; only `is_send_enabled` can be changed.
              * @enum {string}
              */
             source?: "config" | "database";
             /** @description phase A addition, source config only: entries in send.allowlist */
             allowlist_count?: number;
             version: number;
-            is_mcp_send_enabled: boolean;
+            /** @description The send switch "Cho phép gửi tin qua Zalo": `send.enabled` in config.yaml as the file says now (ADR-0010). Off: every MCP write tool refuses. The master switch above the per-conversation modes. */
+            is_send_enabled: boolean;
+            /** @description phase A addition: the CLI command that flips the switch for this instance */
+            cli_command?: string;
+            /** @description phase A addition: why config.yaml cannot be read now (then the values are those read when `web` opened the instance, is_send_enabled is false as every write sees it, and PUT answers 409); null when it reads fine. */
+            config_problem?: string | null;
             default_user_mode: components["schemas"]["SendMode"];
             default_group_mode: components["schemas"]["SendMode"];
             default_group_trigger: components["schemas"]["GroupTrigger"];
-            /** @description Read-only values from config.yaml */
+            /** @description Read-only values from config.yaml (changed by hand; a running MCP server reads them when it starts) */
             config: {
-                /** @description send.enabled, the send ceiling */
-                is_send_enabled: boolean;
                 is_dry_run: boolean;
                 per_minute: number;
                 per_hour: number;
@@ -1989,9 +1993,10 @@ export interface components {
             /** @enum {string|null} */
             updated_by?: "import" | "owner_ui" | "cli" | null;
         };
+        /** @description Phase A accepts `is_send_enabled` (required) and an optional `version` 0; the mode fields are phase B (422 until then). With source config the switch is a plain on/off: the last write wins. */
         SendSettingsUpdate: {
-            version: number;
-            is_mcp_send_enabled?: boolean;
+            version?: number;
+            is_send_enabled?: boolean;
             default_user_mode?: components["schemas"]["SendMode"];
             default_group_mode?: components["schemas"]["SendMode"];
             default_group_trigger?: components["schemas"]["GroupTrigger"];

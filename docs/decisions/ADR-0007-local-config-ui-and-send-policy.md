@@ -6,6 +6,10 @@
   `ui` is renamed `web`, with no alias (`ui` is an unknown command); the page is never a launchd job and never started
   by default; and a launchd job counts as an instance's only when it runs that instance's config and data dir (§17, QA F1). Send policy, drafts,
   agent-app writes and ping-target writes wait for the owner's choices in "Open questions".
+- **Amended 2026-12-11 by [ADR-0010](ADR-0010-send-switch-on-page-and-cli.md)**: the send switch is `send.enabled` in
+  config.yaml, re-read on every write and flipped from the page (Tổng quan) and `config send on|off`; the separate
+  database "MCP send switch" (`send_settings.is_mcp_send_enabled`) of §4 is dropped, and no MCP tool reads or changes the
+  switch. Per-conversation modes (§4 to §7) are unchanged.
 - Date: 2026-12-10
 - Deciders: Vinh (owner). Requirements and decisions relayed by Claude Project Manager (its item 158) on 2026-12-10
   in six messages: the original brief; the UI runs only when called; the UI is for login and config; drafts are

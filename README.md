@@ -35,7 +35,7 @@ Thêm Zano-relay vào tệp cấu hình MCP của ứng dụng agent. Mục **K�
 từng ứng dụng.
 
 **Đầy đủ**: agent đọc, tìm tin, đồng bộ, tải tệp đính kèm. Agent gửi được tin chỉ khi chủ tài khoản đã
-[bật gửi tin](docs/send-messages.md).
+[bật gửi tin](docs/send-messages.md) bằng công tắc **Cho phép gửi tin qua Zalo** ở mục **Tổng quan** của trang cấu hình.
 
 ```json
 {

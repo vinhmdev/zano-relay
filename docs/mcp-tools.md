@@ -9,7 +9,7 @@ Tra cứu các công cụ Zano-relay đưa cho agent qua MCP. Cách thêm Zano-r
 | Đọc | `list_conversations`, `get_messages`, `get_message`, `search_messages`, `list_messages_in_range`, `list_active_conversations`, `list_contacts`, `get_contact`, `list_groups`, `get_group_members`, `list_attachments`, `get_stats`, `get_sync_status`, `get_archive_coverage` | Chỉ đọc cơ sở dữ liệu trên máy |
 | Đồng bộ | `sync_now`, `catch_up_messages`, `sync_from_phone` | Gọi Zalo. Xem mục Đồng bộ |
 | Tệp đính kèm | `list_attachments`, `get_attachment`, `download_media` | Tải tệp về máy. Xem mục Tệp đính kèm |
-| Gửi | `send_message`, `send_image`, `send_file`, `react_to_message`, `undo_message`, `mark_conversation_read` | Chỉ có khi `send.enabled: true`. Xem mục Gửi |
+| Gửi | `send_message`, `send_image`, `send_file`, `react_to_message`, `undo_message`, `mark_conversation_read` | Có trong mọi server trừ `--read-only`. Xem mục Gửi |
 
 Quy tắc chung của các công cụ đọc:
 
@@ -54,6 +54,8 @@ media:
 
 Cách bật và giới hạn: [Bật gửi tin](send-messages.md).
 
+- Công tắc **Cho phép gửi tin qua Zalo** (`send.enabled`) được đọc lại ở mỗi lần gọi. Khi công tắc tắt, mọi lần gọi bị từ
+  chối kèm cách chủ tài khoản bật, và được ghi vào `send_attempts`. Không công cụ nào đọc hay đổi công tắc.
 - `undo_message` thu hồi tin của chính tài khoản với mọi người.
 - `send_image` nhận JPEG, PNG, WebP, GIF.
 - `send_file` chỉ chạy trong daemon khi listener đang kết nối. Zalo không xác nhận trong 2 phút thì công cụ báo `failed`

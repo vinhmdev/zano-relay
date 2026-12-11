@@ -207,6 +207,94 @@ test("every state-changing POST (login, restart, shutdown, sync, phone sync) ref
   }
 });
 
+test("send switch (ADR-0010): GET shows send.enabled as the file says now; PUT writes it in place (comments, token, 0600 kept); bad bodies are 422; a broken file is 409", async () => {
+  const original = fs.readFileSync(CONFIG, "utf8");
+  // a comment the owner wrote must survive the edit
+  fs.writeFileSync(CONFIG, `# cấu hình của tôi\n${original}\nsend:\n  # tắt cho chắc\n  enabled: false\n  dry_run: false\n  allowlist: ["7001000000000000101"]\n`);
+  const s = await start();
+  try {
+    const before = await s.api("GET", "/instances/default/send-settings");
+    assert.equal(before.status, 200, before.body);
+    assert.equal(before.json?.is_send_enabled, false);
+    assert.equal(before.json?.allowlist_count, 1);
+    assert.equal(before.json?.config?.config_file, CONFIG);
+    assert.equal(before.json?.config_problem, null);
+    assert.equal(before.json?.cli_command, "npx github:vinhmdev/zano-relay config send on|off");
+    assert.equal((await s.api("GET", "/instances/default/status")).json?.send?.is_send_enabled, false);
+
+    const on = await s.api("PUT", "/instances/default/send-settings", { is_send_enabled: true });
+    assert.equal(on.status, 200, on.body);
+    assert.equal(on.json?.is_send_enabled, true);
+    const text = fs.readFileSync(CONFIG, "utf8");
+    assert.match(text, /^# cấu hình của tôi$/m);
+    assert.match(text, /# tắt cho chắc\n {2}enabled: true\n/);
+    assert.ok(text.includes(HTTP_TOKEN) && text.includes(WEBHOOK), "every other value is kept");
+    assert.equal(fs.statSync(CONFIG).mode & 0o777, 0o600);
+    // the status (Tổng quan) reads the file again, not what `web` loaded at its start
+    assert.equal((await s.api("GET", "/instances/default/status")).json?.send?.is_send_enabled, true);
+    // the same value again leaves the file alone
+    const mtime = fs.statSync(CONFIG).mtimeMs;
+    assert.equal((await s.api("PUT", "/instances/default/send-settings", { is_send_enabled: true, version: 0 })).status, 200);
+    assert.equal(fs.statSync(CONFIG).mtimeMs, mtime);
+
+    for (const body of [{}, { is_send_enabled: "yes" }, { is_send_enabled: true, default_user_mode: "draft_only" }, { is_send_enabled: true, version: 3 }, { is_mcp_send_enabled: true }]) {
+      const r = await s.api("PUT", "/instances/default/send-settings", body);
+      assert.equal(r.status, 422, JSON.stringify(body));
+      assert.equal(r.json?.error?.code, "invalid_request");
+    }
+    assert.match(fs.readFileSync(CONFIG, "utf8"), /enabled: true/, "a refused body changes nothing");
+
+    const off = await s.api("PUT", "/instances/default/send-settings", { is_send_enabled: false });
+    assert.equal(off.json?.is_send_enabled, false);
+    assert.match(fs.readFileSync(CONFIG, "utf8"), /# tắt cho chắc\n {2}enabled: false\n/);
+
+    // readable by others: never rewritten; GET says why and reads as off
+    fs.chmodSync(CONFIG, 0o644);
+    const refused = await s.api("PUT", "/instances/default/send-settings", { is_send_enabled: true });
+    assert.equal(refused.status, 409, refused.body);
+    assert.equal(refused.json?.error?.code, "refused");
+    assert.match(str(refused.json?.error?.message), /chmod 600/);
+    const broken = await s.api("GET", "/instances/default/send-settings");
+    assert.equal(broken.json?.is_send_enabled, false);
+    assert.match(str(broken.json?.config_problem), /chmod 600/);
+    assert.match(fs.readFileSync(CONFIG, "utf8"), /enabled: false/);
+  } finally {
+    await s.server.close();
+    fs.writeFileSync(CONFIG, original);
+    fs.chmodSync(CONFIG, 0o600);
+  }
+});
+
+test("send switch: PUT /send-settings refuses a cross-site, foreign-Host or non-JSON request, and the file is not touched", async () => {
+  const original = fs.readFileSync(CONFIG, "utf8");
+  const s = await start();
+  try {
+    const port = s.server.port;
+    const body = JSON.stringify({ is_send_enabled: true });
+    const bad: Array<[string, Record<string, string | undefined>, number, string]> = [
+      ["another site", { origin: "https://evil.example" }, 403, "forbidden_origin"],
+      ["another local port", { origin: `http://127.0.0.1:${port + 1}` }, 403, "forbidden_origin"],
+      ["no Origin", { origin: "" }, 403, "forbidden_origin"],
+      ["Origin null", { origin: "null" }, 403, "forbidden_origin"],
+      ["Sec-Fetch-Site cross-site", { "sec-fetch-site": "cross-site" }, 403, "forbidden_origin"],
+      ["Sec-Fetch-Site same-site", { "sec-fetch-site": "same-site" }, 403, "forbidden_origin"],
+      ["missing Sec-Fetch-Site (right Origin)", { "sec-fetch-site": undefined }, 403, "forbidden_origin"],
+      ["foreign Host (DNS rebinding)", { host: `evil.example:${port}`, origin: `http://evil.example:${port}` }, 403, "forbidden_host"],
+      ["a form post (text/plain)", { "content-type": "text/plain" }, 415, "unsupported_media_type"],
+      ["a form post (urlencoded)", { "content-type": "application/x-www-form-urlencoded" }, 415, "unsupported_media_type"],
+    ];
+    for (const [why, headers, status, code] of bad) {
+      const r = await call(port, "PUT", "/api/v1/instances/default/send-settings", { raw: body, headers: { "content-type": "application/json", ...headers } });
+      assert.equal(r.status, status, `${why}: ${r.body}`);
+      assert.equal(r.json?.error?.code, code, why);
+    }
+    assert.equal(fs.readFileSync(CONFIG, "utf8"), original, "the file is byte for byte the same");
+    assert.equal((await s.api("GET", "/instances/default/send-settings")).json?.is_send_enabled, false);
+  } finally {
+    await s.server.close();
+  }
+});
+
 test("static files: the built page with CSP and security headers; traversal and unknown paths are 404", async () => {
   const s = await start();
   try {

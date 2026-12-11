@@ -15,7 +15,7 @@ import { CliContextAdapter, type CliDeps } from "../shared/cli/cli_context_adapt
 import { ConnectSessionUseCase, LoginUnavailableError, LoginWithQrUseCase, PersistSessionUseCase, SessionExpiredError, SessionHandler } from "../domains/identity/session/index.ts";
 import { ExportHandler } from "../domains/messaging/export/index.ts";
 import { MessageSearchHandler } from "../domains/messaging/messages/index.ts";
-import { AllowlistHandler } from "../domains/messaging/outbound/index.ts";
+import { AllowlistHandler, SendSettingsHandler } from "../domains/messaging/outbound/index.ts";
 import { RunWebhookUseCase, WebhookHandler } from "../domains/notification/webhook/index.ts";
 import { StatsHandler } from "../domains/reporting/stats/index.ts";
 import { AccountSyncHandler, type PhoneSyncByDaemon } from "../domains/sync/account_sync/index.ts";
@@ -292,6 +292,7 @@ function buildProgram(deps: CliDeps = defaultDeps): Command {
   ExportHandler.register(program, deps);
   MessageSearchHandler.register(program, deps);
   AllowlistHandler.register(program, deps);
+  SendSettingsHandler.register(program, deps);
   WebhookHandler.register(program, deps);
   InstanceModule.register(program, deps);
   UiModule.register(program, deps);
