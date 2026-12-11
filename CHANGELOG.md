@@ -21,6 +21,7 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 ### Thêm
 
 - `SECURITY.md` và `CHANGELOG.md`.
+- Báo lỗ hổng bảo mật riêng tư qua nút **Report a vulnerability** ở tab Security của repo.
 
 ## [0.1.0] - 2026-12-11
 

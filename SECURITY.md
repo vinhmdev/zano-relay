@@ -12,12 +12,13 @@ nhất đó.
 
 ## Báo lỗ hổng
 
-Không mô tả lỗ hổng trong issue công khai.
+Không mô tả lỗ hổng trong issue công khai. Báo riêng qua tính năng báo lỗ hổng riêng tư của GitHub:
 
-1. Mở một issue tại [GitHub Issues](https://github.com/vinhmdev/zano-relay/issues) với tiêu đề
-   "Cần báo lỗ hổng bảo mật". Không ghi chi tiết lỗ hổng trong issue.
-2. Người bảo trì trả lời trong issue đó để hẹn kênh trao đổi riêng.
-3. Gửi chi tiết qua kênh riêng: phiên bản hoặc commit, các bước tái hiện, ảnh hưởng.
+1. Mở tab [Security](https://github.com/vinhmdev/zano-relay/security) của repo.
+2. Bấm **Report a vulnerability**.
+3. Ghi phiên bản hoặc commit, các bước tái hiện và ảnh hưởng, rồi gửi.
+
+Chỉ người báo và người bảo trì đọc được báo cáo này. Người bảo trì trả lời ngay trong báo cáo đó.
 
 ## Dữ liệu nhạy cảm trên máy
 
