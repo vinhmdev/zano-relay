@@ -4,8 +4,9 @@
   sync, read-only connections and ping targets: see "Phase A, as built"). **Amended 2026-12-10 by the owner**: no launch
   ticket, no session token, no `ui link`; a plain URL on a stable port and a "Tắt trang" button (§1, §3); the command
   `ui` is renamed `web`, with no alias (`ui` is an unknown command); the page is never a launchd job and never started
-  by default; and a launchd job counts as an instance's only when it runs that instance's config and data dir (§17, QA F1). Send policy, drafts,
-  agent-app writes and ping-target writes wait for the owner's choices in "Open questions".
+  by default; and a launchd job counts as an instance's only when it runs that instance's config and data dir (§17, QA F1). Send policy,
+  agent-app writes and ping-target writes wait for the owner's choices in "Open questions". **Drafts built
+  2026-12-11** (text only, approved on the config page; see "Drafts, as built").
 - **Amended 2026-12-11 by [ADR-0010](ADR-0010-send-switch-on-page-and-cli.md)**: the send switch is `send.enabled` in
   config.yaml, re-read on every write and flipped from the page (Tổng quan) and `config send on|off`; the separate
   database "MCP send switch" (`send_settings.is_mcp_send_enabled`) of §4 is dropped, and no MCP tool reads or changes the
@@ -764,7 +765,8 @@ Server side only; the page (`apps/config_ui/`) is built separately and merged fr
   `GET /instances/{i}/ping-targets` (read-only). Not built yet: send settings, conversation policies, policy changes, send attempts, drafts,
   agent-app plans/apply/backups, ping-target writes and tests.
 - Until §4 is built, the status's `send` block is derived from `config.yaml` (`source: "config"`, `version: 0`,
-  `is_mcp_send_enabled` = `send.enabled`), `pending_draft_count` is always 0 and `is_draft_feature_ready` is false.
+  `is_mcp_send_enabled` = `send.enabled`). `pending_draft_count` was 0 and `is_draft_feature_ready` false until the
+  drafts were built (see "Drafts, as built").
 - Ping targets are the single `notify.webhook_url` of the config, shown as target `config`, read-only.
 - Agent-app detection (`src/bootstrap/agent_app_module.ts`) reads each app's config file and compares entries with the
   template; it never writes. It sits in bootstrap because it is machine-level and reads every instance's config, like
@@ -783,6 +785,41 @@ Server side only; the page (`apps/config_ui/`) is built separately and merged fr
   - A QR login replaces `session.json` before the new client is built (as the CLI `login` does); if that build fails,
     the previous session survives only in its `session-backup-*.json`. Fixed 2026-12-11: `session.json` is now
     written only after the login succeeded, and no backup is made (ADR-0008 §10).
+
+## Drafts, as built (2026-12-11)
+
+Built for release 0.1.1 on the owner's request of 2026-12-11 ("Build Zano-relay drafts"): the parts of §6, §7.1, §7.5,
+§12 and §14 that need no answer from "Open questions".
+
+- **Deviation from §6 step 1, by the owner's brief**: "an owner-approved draft is sent by the owner action even if the
+  agent send switch is off, but still obeys rate limits". The send switch is `send.enabled`, re-read on every write
+  ([ADR-0010](ADR-0010-send-switch-on-page-and-cli.md)). It no longer refuses every origin: an owner origin (`owner_ui`,
+  later `owner_zalo`) skips both of its checks (before the target and after the pacer) and the allowlist; rate limits,
+  dry run, the account check and pacing apply to every origin. Draft tools are registered whatever the switch says. A
+  future check of the switch must skip owner origins too; `send_draft_usecase_test.ts` ("the owner's send goes out with
+  sending OFF") fails otherwise.
+- Feature `messaging/drafts`, table `drafts` (migration `0011_drafts.sql`, columns of §14 including the ones the
+  "Cloud của tôi" flow will use). Deferred: `newest_message_id_at_create` (the newer-message count is measured from
+  `created_at`), and the `drafted` status of `send_attempts` (a draft is not an attempt; `send_attempts` gains plain
+  columns `origin` (`mcp` default, `owner_ui`, `owner_zalo`, `system`) and `draft_id`, without a rebuild).
+- MCP tools `create_draft`, `list_drafts`, `edit_draft`, `discard_draft`; `mcp --read-only` keeps `list_drafts` only. No
+  tool sends or approves a draft. `create_draft` and `edit_draft` run the send's own mention and quote checks
+  (`CheckTextMessageUseCase` in `messaging/outbound`), so the owner is never handed a draft Zalo would refuse.
+  `client_label` is the MCP client's name, known over stdio only (the HTTP server is stateless and sees no
+  `initialize` on a tool call).
+- `get_policy` is not built: no MCP tool reads the send switch (ADR-0010), and until per-conversation modes exist the
+  rest of the policy is the allowlist, which `get_sync_status` already reports.
+- Config page: `GET /instances/{i}/drafts` (`view` `open` / `closed`), `GET …/drafts/{id}` (up to 15 messages before the
+  anchor and the 5 right after it), `POST …/drafts/{id}/send` (`version`, `text`, `confirm_stale`),
+  `POST …/drafts/{id}/discard`; the **Nháp** tab and the overview card (`is_draft_feature_ready: true`,
+  `pending_draft_count` counts waiting drafts).
+- A send claims the draft (`pending` → `sending` in `BEGIN IMMEDIATE`), so two clicks send once; `refused` and `dry_run`
+  return it to `pending`, `failed` is final (the message may have arrived). A draft still `sending` 10 minutes after the
+  claim was left by a process that died mid-send: it reads as `failed`, and the next `create_draft` records it.
+- Not built yet, with their extension points: per-conversation Allow / Draft / Block modes (`CreateDraftUseCase`'s
+  target check is where `blocked` refuses; `trigger_kind` and `discard_reason` `blocked` / `owner_replied` /
+  `replaced` are stored but unused), and review in "Cloud của tôi" (`short_code`, `cloud_*`, `send_after`,
+  `decided_via` `owner_zalo`). Media drafts are out of scope.
 
 ## Consequences
 

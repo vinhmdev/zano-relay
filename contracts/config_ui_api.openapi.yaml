@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Zano-relay config UI API
-  version: 0.6.0-phase-a
+  version: 0.7.0
   description: |
     Local HTTP API served by `zano-relay web` on 127.0.0.1 for the on-demand config page. ADR-0007. Phase A is built
     (x-phase: a): instances, status, login, daemon restart, sync, phone sync, agent-app detection and snippets, ping
@@ -55,6 +55,14 @@ info:
 
     Routes tagged `drafts-ui` are the batch view of drafts (ADR-0007 §7.5); the instant channel is Zalo "Cloud của tôi",
     handled by the daemon and not part of this API.
+
+    0.7.0 (drafts, 2026-12-11): the drafts-ui routes are built (x-phase: a). GET /drafts gains `view` (open, the default,
+    oldest first; closed, newest first). Draft gains `discard_note`. POST …/send answers 409 `draft_stale` when messages
+    from other people arrived after the draft and `confirm_stale` is not true, 409 `version_conflict` when the draft
+    changed or is no longer pending, 409 `refused` when Zalo cannot be logged in to (the draft stays pending). A draft the
+    owner sends is origin owner_ui: it is sent while the send switch (`send.enabled`) is off and to conversations outside
+    `send.allowlist`, and still counts against the rate limits and obeys `send.dry_run`. InstanceStatus
+    `pending_draft_count` is real and `is_draft_feature_ready` is true; InstanceSummary `pending_draft_count` too.
 servers:
   - url: http://127.0.0.1:{port}/api/v1
     variables:
@@ -573,17 +581,21 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
 
   /instances/{instance}/drafts:
-    x-phase: b
+    x-phase: a
     parameters: [{ $ref: "#/components/parameters/Instance" }]
     get:
       tags: [drafts-ui]
       parameters:
-        - { name: status, in: query, schema: { $ref: "#/components/schemas/DraftStatus" } }
+        - name: view
+          in: query
+          description: "0.7.0: open (pending, approved, sending; oldest first) or closed (sent, failed, discarded, expired; newest first)"
+          schema: { type: string, enum: [open, closed], default: open }
+        - { name: status, in: query, description: "only this status; overrides view (a pending draft past its expiry is expired)", schema: { $ref: "#/components/schemas/DraftStatus" } }
         - { $ref: "#/components/parameters/Cursor" }
         - { $ref: "#/components/parameters/Limit" }
       responses:
         "200":
-          description: OK, oldest pending first
+          description: OK, in the order of the view
           content:
             application/json:
               schema:
@@ -597,7 +609,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
 
   /instances/{instance}/drafts/{draft_id}:
-    x-phase: b
+    x-phase: a
     parameters:
       - { $ref: "#/components/parameters/Instance" }
       - { $ref: "#/components/parameters/DraftId" }
@@ -614,7 +626,7 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
 
   /instances/{instance}/drafts/{draft_id}/send:
-    x-phase: b
+    x-phase: a
     parameters:
       - { $ref: "#/components/parameters/Instance" }
       - { $ref: "#/components/parameters/DraftId" }
@@ -640,10 +652,12 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/DraftSendResult" }
         "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
 
   /instances/{instance}/drafts/{draft_id}/discard:
-    x-phase: b
+    x-phase: a
     parameters:
       - { $ref: "#/components/parameters/Instance" }
       - { $ref: "#/components/parameters/DraftId" }
@@ -667,7 +681,9 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Draft" }
         "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
 
   /agent-apps:
     x-phase: a
@@ -944,7 +960,7 @@ components:
               enum: [forbidden_host, forbidden_origin, not_found, instance_unavailable, version_conflict,
                      busy, refused, invalid_request, payload_too_large, unsupported_media_type, login_in_progress,
                      session_valid_use_force, daemon_not_installed, daemon_unknown, session_refused, file_changed, unparseable_file,
-                     managed_elsewhere, entry_conflict, path_outside_home, plan_expired, url_not_allowed]
+                     managed_elsewhere, entry_conflict, path_outside_home, plan_expired, url_not_allowed, draft_stale]
             message: { type: string }
 
     ThreadType: { type: string, enum: [user, group] }
@@ -1068,8 +1084,8 @@ components:
             failed_delivery_count: { type: integer }
             last_delivered_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }], description: "phase A addition" }
         send: { $ref: "#/components/schemas/SendSettings" }
-        pending_draft_count: { type: integer, description: "always 0 until drafts are built" }
-        is_draft_feature_ready: { type: boolean, description: "phase A addition: false until drafts (§7) are built; hide the drafts count" }
+        pending_draft_count: { type: integer, description: "pending drafts not yet expired" }
+        is_draft_feature_ready: { type: boolean, description: "phase A addition: true since 0.7.0 (the Nháp screen is built); false hides the drafts card" }
 
     LoginState:
       type: object
@@ -1341,6 +1357,7 @@ components:
         decided_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }] }
         decided_via: { type: [string, "null"], enum: [owner_ui, owner_zalo, mcp, auto, expiry, null] }
         discard_reason: { type: [string, "null"], enum: [owner, agent, owner_replied, blocked, replaced, null] }
+        discard_note: { type: [string, "null"], description: "0.7.0: free text given with the discard (the owner's, or the agent's discard_draft reason)" }
         short_code: { type: string, description: "3 characters, shown in the Cloud notice" }
         cloud_notice_status: { type: string, enum: [none, sent, digest, failed] }
         send_after: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }], description: "end of the grace period after a Cloud reply" }

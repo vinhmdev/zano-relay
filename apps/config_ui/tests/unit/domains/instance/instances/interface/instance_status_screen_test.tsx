@@ -28,6 +28,17 @@ describe("InstanceStatusScreen (ADR-0007 §12.2)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("the Nháp card shows the drafts waiting and opens the Nháp tab (ADR-0007 §7.5)", async () => {
+    const { apiClient } = createApiClientFixture();
+    const onOpenDrafts = vi.fn();
+    render(<InstanceStatusScreen instance={MOCK_INSTANCE.primary} instanceApi={new InstanceApiAdapter(apiClient)} onOpenDrafts={onOpenDrafts} />);
+    const card = (await screen.findByText("Đang chờ duyệt")).closest(".card");
+    expect(card?.textContent).toContain("Đang chờ duyệt2");
+    expect(card?.textContent).toContain("Agent tạo nháp qua MCP; chủ tài khoản gửi, sửa hoặc bỏ ở mục Nháp.");
+    fireEvent.click(screen.getByRole("button", { name: "Mở Nháp" }));
+    expect(onOpenDrafts).toHaveBeenCalledTimes(1);
+  });
+
   it("a saved session Zalo refused is not 'logged in': red 'Cần đăng nhập lại' with a button to the login screen (QA F4)", async () => {
     const { apiClient } = createApiClientFixture();
     const onOpenLogin = vi.fn();

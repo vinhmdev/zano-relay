@@ -18,15 +18,17 @@ import { ListenerApiAdapter } from "../domains/sync/listener/index.ts";
 import { SendSettingsApiAdapter } from "../domains/messaging/send_settings/index.ts";
 import { AgentAppApiAdapter, AgentAppScreen } from "../domains/integration/agent_apps/index.ts";
 import { PingTargetApiAdapter, PingTargetScreen } from "../domains/notification/ping_targets/index.ts";
+import { DraftApiAdapter, DraftScreen } from "../domains/messaging/drafts/index.ts";
 
 /** `on`: the `web` process answers. `stopped`: Tắt trang was pressed here. `gone`: it stopped answering (Ctrl+C). */
 type UiState = "on" | "stopped" | "gone";
-type ScreenTab = "overview" | "login" | "sync" | "connections";
+type ScreenTab = "overview" | "login" | "sync" | "drafts" | "connections";
 
 const SCREEN_TABS: ReadonlyArray<{ tab: ScreenTab; label: string }> = [
   { tab: "overview", label: "Tổng quan" },
   { tab: "login", label: "Đăng nhập" },
   { tab: "sync", label: "Đồng bộ" },
+  { tab: "drafts", label: "Nháp" },
   { tab: "connections", label: "Kết nối" },
 ];
 
@@ -159,6 +161,7 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
       sendSettingsApi: new SendSettingsApiAdapter(apiClient),
       agentAppApi: new AgentAppApiAdapter(apiClient),
       pingTargetApi: new PingTargetApiAdapter(apiClient),
+      draftApi: new DraftApiAdapter(apiClient),
     };
     // built once per mount: the props are fixed for the page's lifetime
   }, []);
@@ -223,6 +226,7 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
             instance={instance}
             instanceApi={wiring.instanceApi}
             onOpenLogin={() => selectTab("login")}
+            onOpenDrafts={() => selectTab("drafts")}
             onRefresh={wiring.loadInstances}
             listenerApi={wiring.listenerApi}
             sendSettingsApi={wiring.sendSettingsApi}
@@ -232,6 +236,9 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
           <LoginScreen key={instance} instance={instance} loginApi={wiring.loginApi} onSessionChanged={wiring.loadInstances} />
         )}
         {instance !== null && tab === "sync" && <SyncScreen key={instance} instance={instance} syncApi={wiring.syncApi} />}
+        {instance !== null && tab === "drafts" && (
+          <DraftScreen key={instance} instance={instance} draftApi={wiring.draftApi} onChanged={wiring.loadInstances} />
+        )}
         {instance !== null && tab === "connections" && (
           <div key={instance} class="screen">
             <AgentAppScreen instance={instance} agentAppApi={wiring.agentAppApi} />

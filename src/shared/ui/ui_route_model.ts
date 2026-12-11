@@ -54,4 +54,4 @@ export type UiErrorCode =
   | "forbidden_host" | "forbidden_origin" | "not_found" | "instance_unavailable" | "version_conflict"
   | "busy" | "refused" | "invalid_request" | "payload_too_large" | "unsupported_media_type" | "login_in_progress"
   | "session_valid_use_force" | "daemon_not_installed" | "daemon_unknown" | "session_refused" | "file_changed" | "unparseable_file" | "managed_elsewhere"
-  | "entry_conflict" | "path_outside_home" | "plan_expired" | "url_not_allowed";
+  | "entry_conflict" | "path_outside_home" | "plan_expired" | "url_not_allowed" | "draft_stale";

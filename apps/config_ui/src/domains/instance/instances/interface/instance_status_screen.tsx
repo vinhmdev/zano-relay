@@ -13,6 +13,8 @@ export interface InstanceStatusScreenProps {
   instanceApi: InstanceApi;
   /** "Cần đăng nhập lại" opens the Đăng nhập screen */
   onOpenLogin?: () => void;
+  /** "Mở Nháp" opens the Nháp screen */
+  onOpenDrafts?: () => void;
   /** "Làm mới" also reloads what the header shows for every instance (QA F4) */
   onRefresh?: () => void;
   /** the background listener card under the session (ADR-0008) */
@@ -67,7 +69,7 @@ function Fact({ label, children }: { label: string; children: ComponentChildren 
 }
 
 /** Tổng quan: the send switch, daemon, session, last sync, webhook, drafts (ADR-0007 §12.2, ADR-0010). */
-export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onRefresh, listenerApi, sendSettingsApi }: InstanceStatusScreenProps) {
+export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onOpenDrafts, onRefresh, listenerApi, sendSettingsApi }: InstanceStatusScreenProps) {
   const [status, setStatus] = useState<InstanceStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadCount, setReloadCount] = useState(0);
@@ -242,7 +244,14 @@ export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onRef
               <span class={`pill pill--${pendingDraftCount > 0 ? "warn" : "neutral"}`}>{pendingDraftCount}</span>
             </Fact>
           </dl>
-          <p class="muted small">Duyệt nháp trong Zalo “Cloud của tôi”.</p>
+          <p class="muted small">Agent tạo nháp qua MCP; chủ tài khoản gửi, sửa hoặc bỏ ở mục Nháp.</p>
+          {onOpenDrafts !== undefined && (
+            <div class="actions">
+              <button type="button" class="button button--small" onClick={onOpenDrafts}>
+                Mở Nháp
+              </button>
+            </div>
+          )}
         </div>}
       </div>
     </section>

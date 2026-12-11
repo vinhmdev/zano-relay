@@ -3,6 +3,12 @@ import type { ThreadType } from "../../../../shared/zalo/thread_type_model.ts";
 /** Every write an agent can ask for. Stored in `send_attempts.action`. */
 export type OutboundAction = "send_message" | "send_image" | "send_file" | "react_to_message" | "undo_message" | "mark_conversation_read";
 
+/**
+ * Who asked for a write (ADR-0007 §6). `mcp`: an agent's tool call. `owner_ui`: the owner sent a draft on the config
+ * page (that click is the approval). `owner_zalo` and `system` are kept for the Cloud channel (not built yet).
+ */
+export type SendOrigin = "mcp" | "owner_ui" | "owner_zalo" | "system";
+
 /** pending → sent | failed; dry_run and refused are final at insert. */
 export type SendAttemptStatus = "pending" | "sent" | "dry_run" | "refused" | "failed";
 
@@ -16,6 +22,10 @@ export interface SendAttemptInput {
   targetLabel: string | null;
   messageId: number | null;
   request: Record<string, unknown>;
+  /** default `mcp` */
+  origin?: SendOrigin;
+  /** the draft this attempt sends (origin owner_ui) */
+  draftId?: number | null;
 }
 
 /** One audited write attempt. Stored in `send_attempts`. */

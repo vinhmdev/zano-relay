@@ -34,6 +34,7 @@ import { ListAccountsUseCase } from "../domains/identity/account/index.ts";
 import { CheckSessionUseCase, LoginHttpHandler, TrackLoginStreakUseCase, type LoginStateView, type QrLoginDriver, type SessionCheck } from "../domains/identity/session/index.ts";
 import { SendSettingsHttpHandler } from "../domains/messaging/outbound/index.ts";
 import { GetWebhookStatusUseCase, PingTargetHttpHandler } from "../domains/notification/webhook/index.ts";
+import { DraftHttpHandler, ListDraftsUseCase } from "../domains/messaging/drafts/index.ts";
 import { GetSyncStatusUseCase, SyncHttpHandler } from "../domains/sync/account_sync/index.ts";
 import { ListenerLeaseRepository } from "../domains/sync/listener_leases/index.ts";
 import { PhoneSyncRequestHttpHandler } from "../domains/sync/phone_sync_requests/index.ts";
@@ -117,13 +118,23 @@ function daemonState(job: LaunchdJobState | null, leaseKind: string | null): "ru
 
 /** The live listener lease in a database file, read-only (null when there is none or the file cannot be read). */
 function leaseIn(dbFile: string): { holderKind: string; pid: number; heartbeatAt: number } | null {
-  if (!fs.existsSync(dbFile)) return null;
+  return readOnlyIn(dbFile, (db) => new ListenerLeaseRepository(db).liveLeases()[0] ?? null, null);
+}
+
+/** Pending drafts in an instance's database, read-only; 0 for a database not migrated to drafts yet (or unreadable). */
+function pendingDraftsIn(dbFile: string): number {
+  return readOnlyIn(dbFile, (db) => new ListDraftsUseCase(db).countPending(), 0);
+}
+
+/** A read of another instance's database without claiming or migrating it; `fallback` when it cannot be read. */
+function readOnlyIn<T>(dbFile: string, read: (db: Db) => T, fallback: T): T {
+  if (!fs.existsSync(dbFile)) return fallback;
   let db: Db | null = null;
   try {
     db = DatabaseAdapter.openReadOnlyDatabase(dbFile);
-    return new ListenerLeaseRepository(db).liveLeases()[0] ?? null;
+    return read(db);
   } catch {
-    return null;
+    return fallback;
   } finally {
     db?.close();
   }
@@ -186,9 +197,9 @@ async function instanceStatus(ctx: UiInstanceContext, o: UiServerOptions): Promi
     },
     // config.yaml as it is now: the send switch can change while this page runs (ADR-0010)
     send: SendSettingsHttpHandler.describe(ctx),
-    pending_draft_count: 0,
-    // drafts (ADR-0007 §7) are not built yet: the count is always 0 until they are
-    is_draft_feature_ready: false,
+    pending_draft_count: new ListDraftsUseCase(ctx.db, ctx.now).countPending(),
+    // the Nháp screen (ADR-0007 §7.5) is built; the Cloud channel (§7.2 to §7.4) is not
+    is_draft_feature_ready: true,
   };
 }
 
@@ -362,6 +373,7 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
     ...PhoneSyncRequestHttpHandler.routes(),
     ...PingTargetHttpHandler.routes(),
     ...SendSettingsHttpHandler.routes(),
+    ...DraftHttpHandler.routes(),
     ...(o.daemonLaunchd ? DaemonLaunchdModule.routes(o.daemonLaunchd) : []),
   ];
   const agentApps = (): AgentAppDeps => o.agentApps ?? AgentAppModule.defaultDeps();
@@ -376,12 +388,14 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
         const loaded = InstanceRegistryAdapter.loadInstance(s.name, home).config;
         const clash = loaded && !s.isDefault ? InstanceRegistryAdapter.findClashes(loaded, { servesHttp: false, home }).find((c) => c.refuse) : undefined;
         const error = s.configProblem ?? (clash ? `Trùng thư mục với instance "${clash.other}" (${clash.value})` : null);
-        const lease = leaseIn(loaded?.paths.dbFile ?? path.join(s.dataDir, "missing.db"));
+        const dbFile = loaded?.paths.dbFile ?? path.join(s.dataDir, "missing.db");
+        const lease = leaseIn(dbFile);
         return {
           name: s.name, is_default: s.isDefault, is_openable: error === null, error,
           account: s.account ? { zalo_uid: s.account.zaloUid, display_name: s.account.name } : null,
           session_state: s.session, session_check_state: s.sessionCheck.state, session_refused_at: s.sessionCheck.refusedAt,
-          login_state: loginStateJson(s.loginState), daemon_state: daemonState(s.launchd, lease?.holderKind ?? null), pending_draft_count: 0,
+          login_state: loginStateJson(s.loginState), daemon_state: daemonState(s.launchd, lease?.holderKind ?? null),
+          pending_draft_count: pendingDraftsIn(dbFile),
         };
       }),
       start_instance: o.startInstance ?? null,

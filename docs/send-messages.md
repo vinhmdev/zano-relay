@@ -64,6 +64,10 @@ terminal thì vẫn chạy được lệnh bật, xem [Giới hạn và rủi ro
 
 `dry_run` trong `config.yaml` thắng tham số `dry_run` của agent: khi cấu hình đang `true`, không tin nào được gửi thật.
 
+Không bật gửi tin mà vẫn muốn agent soạn câu trả lời thì dùng nháp: agent tạo nháp, chủ tài khoản đọc rồi gửi hoặc bỏ ở
+mục [Nháp](config-page.md#nháp) của trang cấu hình. Nháp chủ tài khoản gửi đi được cả khi công tắc tắt và không cần
+allowlist, nhưng vẫn theo `dry_run` và giới hạn gửi.
+
 ## Danh sách hội thoại được gửi (allowlist)
 
 - Allowlist so theo `zalo_thread_id`, không so tên lúc gửi. Mục chỉ có chữ số là `zalo_thread_id`. Không dùng
@@ -96,8 +100,9 @@ Sau `--reset`, lần gửi kế tiếp tìm lại hội thoại theo tên. Agent
 
 ## Xem nhật ký gửi
 
-Mọi lần gửi, kể cả bị từ chối hay chạy thử, đều được ghi vào bảng `send_attempts`. Xem 20 lần gần nhất của instance mặc
-định:
+Mọi lần gửi, kể cả bị từ chối hay chạy thử, đều được ghi vào bảng `send_attempts`. Cột `origin` cho biết ai gửi:
+`mcp` (agent) hay `owner_ui` (chủ tài khoản gửi nháp trên trang cấu hình); `draft_id` trỏ tới nháp đã gửi. Xem 20
+lần gần nhất của instance mặc định:
 
 ```bash
 sqlite3 ~/.local/share/zano-relay/zano-relay.db "SELECT datetime(created_at/1000,'unixepoch','+7 hours'), action, status, target_label, reason FROM send_attempts ORDER BY id DESC LIMIT 20"

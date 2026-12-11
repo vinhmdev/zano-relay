@@ -41,7 +41,7 @@ export interface InstanceStatus {
     failed_delivery_count?: number;
   };
   pending_draft_count?: number;
-  /** false until drafts are built: the drafts card is hidden */
+  /** false hides the drafts card (servers from before the Nháp screen) */
   is_draft_feature_ready?: boolean;
 }
 

@@ -8,6 +8,7 @@ import { SESSION_OWNED_TABLES } from "../../../identity/session/index.ts";
 import { ATTACHMENTS_OWNED_TABLES } from "../../../media/attachments/index.ts";
 import { MEDIA_FILES_OWNED_TABLES } from "../../../media/media_files/index.ts";
 import { OUTBOUND_OWNED_TABLES } from "../../../messaging/outbound/index.ts";
+import { DRAFTS_OWNED_TABLES } from "../../../messaging/drafts/index.ts";
 import { WEBHOOK_OWNED_TABLES } from "../../../notification/webhook/index.ts";
 import { ConversationRepository, CONVERSATIONS_OWNED_TABLES } from "../../../messaging/conversations/index.ts";
 import { MESSAGES_OWNED_TABLES, MessageRepository } from "../../../messaging/messages/index.ts";
@@ -26,7 +27,7 @@ function countedTables(): string[] {
     messagesTable, ...ATTACHMENTS_OWNED_TABLES, ...messageChildren,
     ...ZALO_EVENTS_OWNED_TABLES, ...SYNC_STATE_OWNED_TABLES, ...SYNC_RUNS_OWNED_TABLES,
     ...MEDIA_FILES_OWNED_TABLES, ...OUTBOUND_OWNED_TABLES, ...LISTENER_LEASES_OWNED_TABLES, ...WEBHOOK_OWNED_TABLES,
-    ...SESSION_OWNED_TABLES, ...PHONE_SYNC_REQUESTS_OWNED_TABLES,
+    ...SESSION_OWNED_TABLES, ...PHONE_SYNC_REQUESTS_OWNED_TABLES, ...DRAFTS_OWNED_TABLES,
   ];
 }
 

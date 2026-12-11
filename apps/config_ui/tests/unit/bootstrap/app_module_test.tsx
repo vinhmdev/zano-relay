@@ -55,6 +55,18 @@ describe("AppModule: a plain URL, no ticket and no token (ADR-0007 §3 as amende
     await waitFor(() => expect(requests.at(-1)?.url).toBe("/api/v1/instances/cong-viec/status"));
   });
 
+  it("Mở Nháp on Tổng quan opens the Nháp tab; sending a draft there lowers the count the status card shows", async () => {
+    const { requests } = setUp();
+    await screen.findByText("Nguyễn Văn An", { selector: "dd" });
+    fireEvent.click(screen.getByRole("button", { name: "Mở Nháp" }));
+    const card = await screen.findByTestId("draft-31");
+    fireEvent.click(within(card).getByRole("button", { name: "Gửi" }));
+    await screen.findByText("Đã gửi tới Trần Thị Bích.");
+    await waitFor(() => expect(requests.filter((request) => request.url === "/api/v1/instances").length).toBeGreaterThan(1));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Màn hình" })).getByRole("button", { name: "Tổng quan" }));
+    expect((await screen.findByText("Đang chờ duyệt")).closest(".card")?.textContent).toContain("Đang chờ duyệt1");
+  });
+
   it("Tắt trang asks once, posts JSON to /shutdown, then shows 'Đã tắt trang cấu hình'", async () => {
     const { requests } = setUp();
     await screen.findByText("Nguyễn Văn An", { selector: "dd" });

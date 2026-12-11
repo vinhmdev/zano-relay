@@ -305,6 +305,12 @@ export class MessageRepository {
     }));
   }
 
+  /** Messages from other people in a conversation sent at or after `sinceMs` (a draft's "N new messages since"). */
+  countIncomingSince(conversationId: number, sinceMs: number): number {
+    return Number((this.db.prepare(`SELECT COUNT(*) AS n FROM messages
+      WHERE conversation_id = ? AND sent_at >= ? AND is_self = 0 AND is_deleted = 0`).get(conversationId, sinceMs) as Row).n);
+  }
+
   getStoredMessage(id: number): StoredMessage | null {
     const r = this.db.prepare(`${SELECT_STORED} WHERE m.id = ?`).get(id) as Row | undefined;
     return r ? toStoredMessage(r) : null;

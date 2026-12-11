@@ -1048,6 +1048,9 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    /** @description 0.7.0: open (pending, approved, sending; oldest first) or closed (sent, failed, discarded, expired; newest first) */
+                    view?: "open" | "closed";
+                    /** @description only this status; overrides view (a pending draft past its expiry is expired) */
                     status?: components["schemas"]["DraftStatus"];
                     cursor?: components["parameters"]["Cursor"];
                     limit?: components["parameters"]["Limit"];
@@ -1060,7 +1063,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK, oldest pending first */
+                /** @description OK, in the order of the view */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -1172,7 +1175,9 @@ export interface paths {
                     };
                 };
                 403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
                 409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
             };
         };
         delete?: never;
@@ -1222,7 +1227,9 @@ export interface paths {
                     };
                 };
                 403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
                 409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
             };
         };
         delete?: never;
@@ -1710,7 +1717,7 @@ export interface components {
         Error: {
             error: {
                 /** @enum {string} */
-                code: "forbidden_host" | "forbidden_origin" | "not_found" | "instance_unavailable" | "version_conflict" | "busy" | "refused" | "invalid_request" | "payload_too_large" | "unsupported_media_type" | "login_in_progress" | "session_valid_use_force" | "daemon_not_installed" | "daemon_unknown" | "session_refused" | "file_changed" | "unparseable_file" | "managed_elsewhere" | "entry_conflict" | "path_outside_home" | "plan_expired" | "url_not_allowed";
+                code: "forbidden_host" | "forbidden_origin" | "not_found" | "instance_unavailable" | "version_conflict" | "busy" | "refused" | "invalid_request" | "payload_too_large" | "unsupported_media_type" | "login_in_progress" | "session_valid_use_force" | "daemon_not_installed" | "daemon_unknown" | "session_refused" | "file_changed" | "unparseable_file" | "managed_elsewhere" | "entry_conflict" | "path_outside_home" | "plan_expired" | "url_not_allowed" | "draft_stale";
                 message: string;
             };
         };
@@ -1829,9 +1836,9 @@ export interface components {
                 last_delivered_at?: components["schemas"]["EpochMs"] | null;
             };
             send: components["schemas"]["SendSettings"];
-            /** @description always 0 until drafts are built */
+            /** @description pending drafts not yet expired */
             pending_draft_count?: number;
-            /** @description phase A addition: false until drafts (§7) are built; hide the drafts count */
+            /** @description phase A addition: true since 0.7.0 (the Nháp screen is built); false hides the drafts card */
             is_draft_feature_ready?: boolean;
         };
         LoginState: {
@@ -2082,6 +2089,8 @@ export interface components {
             decided_via?: "owner_ui" | "owner_zalo" | "mcp" | "auto" | "expiry" | null;
             /** @enum {string|null} */
             discard_reason?: "owner" | "agent" | "owner_replied" | "blocked" | "replaced" | null;
+            /** @description 0.7.0: free text given with the discard (the owner's, or the agent's discard_draft reason) */
+            discard_note?: string | null;
             /** @description 3 characters, shown in the Cloud notice */
             short_code?: string;
             /** @enum {string} */

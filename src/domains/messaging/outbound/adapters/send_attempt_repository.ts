@@ -1,7 +1,7 @@
 import { DatabaseAdapter, type Db } from "../../../../core/database/database_adapter.ts";
 import { SqlValueService } from "../../../../core/database/sql_value_service.ts";
 import type { ThreadType } from "../../../../shared/zalo/thread_type_model.ts";
-import type { OutboundAction, ReserveResult, SendAttempt, SendAttemptInput, SendAttemptStatus, SendLimits } from "../models/send_attempt_model.ts";
+import type { OutboundAction, ReserveResult, SendAttempt, SendAttemptInput, SendAttemptStatus, SendLimits, SendOrigin } from "../models/send_attempt_model.ts";
 
 type Row = Record<string, unknown>;
 const { textOrNull, intOrNull } = SqlValueService;
@@ -14,6 +14,7 @@ const toAttempt = (r: Row): SendAttempt => ({
   conversationId: intOrNull(r.conversation_id), threadType: textOrNull(r.thread_type) as ThreadType | null, zaloThreadId: textOrNull(r.zalo_thread_id),
   targetLabel: textOrNull(r.target_label), messageId: intOrNull(r.message_id), resultMsgId: textOrNull(r.result_msg_id), reason: textOrNull(r.reason),
   requestJson: String(r.request_json), pid: Number(r.pid), createdAt: Number(r.created_at), finishedAt: intOrNull(r.finished_at),
+  origin: String(r.origin) as SendOrigin, draftId: intOrNull(r.draft_id),
 });
 
 /** Owns `send_attempts`: the audit trail of every write, and the rate-limit counter shared by all processes. */
@@ -29,10 +30,10 @@ export class SendAttemptRepository {
   private insert(input: SendAttemptInput, status: SendAttemptStatus, reason: string | null, t: number): number {
     const r = this.db.prepare(`
       INSERT INTO send_attempts (account_id, action, status, conversation_id, thread_type, zalo_thread_id, target_label, message_id,
-                                 reason, request_json, pid, created_at, finished_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).get(
+                                 reason, request_json, pid, created_at, finished_at, origin, draft_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).get(
       input.accountId, input.action, status, input.conversationId, input.threadType, input.zaloThreadId, input.targetLabel, input.messageId,
-      reason, JSON.stringify(input.request), process.pid, t, status === "pending" ? null : t) as Row;
+      reason, JSON.stringify(input.request), process.pid, t, status === "pending" ? null : t, input.origin ?? "mcp", input.draftId ?? null) as Row;
     return Number(r.id);
   }
 

@@ -33,7 +33,8 @@ src/
 | **messaging**: what was said | `conversations` | 1-1 and group conversations, and their latest activity | `conversations` | MCP `list_conversations` |
 | | `messages` | Messages and their children; full-text search; per-source coverage | `messages`, `message_mentions`, `reactions`, `message_events`; reads `messages_fts`, which SQLite triggers in the migrations keep in sync (no code writes it) | `search`; MCP `get_messages`, `get_message`, `search_messages`, `list_messages_in_range`, `list_active_conversations` |
 | | `export` | Rendering one conversation as md, json or csv | — | `export` |
-| | `outbound` | Every write to Zalo (send, react, recall, mark read) behind the send switch, allowlist, rate limits, dry run, pacing and the audit | `send_attempts`, `allowlist_bindings`; the `send.enabled` key of config.yaml (the send switch, [ADR-0010](decisions/ADR-0010-send-switch-on-page-and-cli.md)) | `allowlist`, `config send [on\|off]`; config UI `GET, PUT /instances/{i}/send-settings`; MCP `send_message`, `send_image`, `send_file`, `react_to_message`, `undo_message`, `mark_conversation_read` (every server but `--read-only`; refused while `send.enabled` is false) |
+| | `outbound` | Every write to Zalo (send, react, recall, mark read) behind the send switch, allowlist, rate limits, dry run, pacing and the audit; an owner-approved write (`origin` `owner_ui`) skips the send switch and the allowlist, never the limits or the dry run | `send_attempts`, `allowlist_bindings`; the `send.enabled` key of config.yaml (the send switch, [ADR-0010](decisions/ADR-0010-send-switch-on-page-and-cli.md)) | `allowlist`, `config send [on\|off]`; config UI `GET, PUT /instances/{i}/send-settings`; MCP `send_message`, `send_image`, `send_file`, `react_to_message`, `undo_message`, `mark_conversation_read` (every server but `--read-only`; refused while `send.enabled` is false) |
+| | `drafts` | Replies an agent proposes and only the owner sends or discards ([ADR-0007](decisions/ADR-0007-local-config-ui-and-send-policy.md) §7.1, §7.5): 24 h expiry, 3 waiting per conversation, 60 created per hour, optimistic `version`, a claim so a double click sends once; the owner's send goes through `outbound` with `origin` `owner_ui` | `drafts` | MCP `create_draft`, `list_drafts`, `edit_draft`, `discard_draft` (no tool sends or approves); config page `GET /instances/{i}/drafts`, `…/drafts/{id}`, `POST …/send`, `…/discard` |
 | **media**: files carried by messages | `attachments` | Attachment URLs and metadata per message | `attachments` | — |
 | | `media_files` | Downloaded bytes: https only, size cap while streaming, sha256-named and deduplicated in the media dir | `media_files` | MCP `list_attachments`, `get_attachment`, `download_media` |
 | **sync**: getting data in | `sync_state` | Resume checkpoints | `sync_state` | — |
@@ -97,7 +98,7 @@ flowchart LR
     contacts; groups; zalo_events
   end
   subgraph messaging
-    conversations; messages; export; outbound
+    conversations; messages; export; outbound; drafts
   end
   subgraph media
     attachments; media_files
@@ -119,9 +120,10 @@ flowchart LR
   messages -. types .-> attachments
   export --> messages & conversations
   outbound --> ingest & account & groups & conversations & messages
+  drafts --> account & conversations & messages & outbound
   media_files --> attachments & conversations & messages
   phone_sync_requests --> account & account_sync & listener_leases
-  stats --> account & contacts & groups & conversations & messages & attachments & media_files & outbound & zalo_events & sync_state & sync_runs & listener_leases & webhook & phone_sync_requests
+  stats --> account & contacts & groups & conversations & messages & attachments & media_files & outbound & drafts & zalo_events & sync_state & sync_runs & listener_leases & webhook & phone_sync_requests
   webhook --> account & conversations
   webhook -. types .-> ingest & session
 ```

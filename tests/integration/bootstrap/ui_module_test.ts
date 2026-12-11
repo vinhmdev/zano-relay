@@ -788,7 +788,8 @@ test("status, sync runs, phone sync queued for the daemon, ping targets and agen
     const status = await s.api("GET", "/instances/default/status", undefined);
     assert.equal(status.status, 200);
     assert.equal(status.json?.daemon?.state, "waiting", "launchd runs it but it holds no lease");
-    assert.equal(status.json?.is_draft_feature_ready, false);
+    assert.equal(status.json?.is_draft_feature_ready, true);
+    assert.equal(status.json?.pending_draft_count, 0);
     assert.equal(status.json?.send?.source, "config");
     assert.equal(status.json?.webhook?.url_masked, "https://hooks.example.com/…abcd");
 

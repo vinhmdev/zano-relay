@@ -601,7 +601,8 @@ src/
   domains/
     identity/   session (QR, session.json, zca-js chỉ ở đây), account
     directory/  contacts (bảng users), groups (chat_groups, group_members), zalo_events
-    messaging/  conversations, messages (+ FTS, lệnh search), export, outbound (gửi, cảm xúc, thu hồi, đã xem)
+    messaging/  conversations, messages (+ FTS, lệnh search), export, outbound (gửi, cảm xúc, thu hồi, đã xem),
+                drafts (nháp agent đề xuất, chủ tài khoản gửi trên trang cấu hình)
     media/      attachments, media_files (tải tệp)
     sync/       sync_state, sync_runs, ingest, account_sync (lệnh sync, sync_now, đồng bộ định kỳ),
                 listener (lệnh listen), listener_leases (ai giữ listener)
@@ -610,7 +611,7 @@ src/
     (mỗi feature: index.ts + models/ services/ usecases/ adapters/ interface/ khi cần)
 migrations/                  0001_init.sql, 0002_mcp_server.sql, 0003_allowlist_bindings.sql, 0004_webhook_notifications.sql,
                              0005_login_unavailable_streak.sql, 0006_listener_kicked_incident.sql,
-                             0007_phone_sync_requests.sql đến 0010_backfill_phone_sync_run_range.sql
+                             0007_phone_sync_requests.sql đến 0010_backfill_phone_sync_run_range.sql, 0011_drafts.sql
 docs/                        README.md (mục lục), hướng dẫn người dùng, development.md, database.md, glossary.md, domain-map.md,
                              decisions/, known-violations.md, documentation-standard.md, launchd/
 tests/                       unit/ và integration/ soi gương src/ (<tên>_test.ts), fixtures/, support/

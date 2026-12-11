@@ -9,6 +9,7 @@ Tra cứu các công cụ Zano-relay đưa cho agent qua MCP. Cách thêm Zano-r
 | Đọc | `list_conversations`, `get_messages`, `get_message`, `search_messages`, `list_messages_in_range`, `list_active_conversations`, `list_contacts`, `get_contact`, `list_groups`, `get_group_members`, `list_attachments`, `get_stats`, `get_sync_status`, `get_archive_coverage` | Chỉ đọc cơ sở dữ liệu trên máy |
 | Đồng bộ | `sync_now`, `catch_up_messages`, `sync_from_phone` | Gọi Zalo. Xem mục Đồng bộ |
 | Tệp đính kèm | `list_attachments`, `get_attachment`, `download_media` | Tải tệp về máy. Xem mục Tệp đính kèm |
+| Nháp | `create_draft`, `list_drafts`, `edit_draft`, `discard_draft` | Chủ tài khoản gửi nháp trên trang cấu hình; không công cụ nào gửi hay duyệt nháp. Xem mục Nháp |
 | Gửi | `send_message`, `send_image`, `send_file`, `react_to_message`, `undo_message`, `mark_conversation_read` | Có trong mọi server trừ `--read-only`. Xem mục Gửi |
 
 Quy tắc chung của các công cụ đọc:
@@ -137,6 +138,24 @@ Quy tắc chung của ba công cụ:
   Chỉ nháp / Chặn từng hội thoại mới là đề xuất ([ADR-0007](decisions/ADR-0007-local-config-ui-and-send-policy.md) §6),
   chưa có trong mã; theo đề xuất đó, Chặn chặn gửi và báo tin, không ẩn tin khỏi công cụ đọc.
 
+## Nháp
+
+Công cụ nháp dùng được cả khi công tắc gửi tin tắt, vì nháp không gửi gì. Chỉ chủ tài khoản gửi nháp, trên trang cấu hình.
+
+| Công cụ | Tham số | Kết quả |
+|---|---|---|
+| `create_draft` | `conversation` (id, `zalo_thread_id` hay tên), `text`, `reason` (lý do, chủ tài khoản đọc), tuỳ chọn `mentions`, `quote` (id tin trích dẫn), `in_response_to` (id tin đang trả lời) | Nháp mới ở trạng thái `pending`: `draft_id`, `version`, `expires_at` |
+| `list_drafts` | `view` `open` (mặc định, nháp đang chờ) hay `closed` (đã xử lý), tuỳ chọn `status`, `conversation`, `limit` 1 đến 100 (mặc định 20), `cursor` | Nháp kèm trạng thái, `newer_message_count` (số tin tới sau nháp), cách kết thúc (`decided_via`, `discard_reason`, `discard_note`) |
+| `edit_draft` | `draft_id`, `version`, `text` | Nháp với `version` mới. Chỉ sửa được nháp `pending` |
+| `discard_draft` | `draft_id`, tuỳ chọn `reason` | Nháp `discarded`, `discard_reason: "agent"` |
+
+- `mentions` chỉ dùng trong nhóm. Mỗi mục là tên hoặc Zalo uid của một thành viên, và `text` phải chứa `@` liền trước mục đó.
+- Nháp `pending` hết hạn sau 24 giờ.
+- Mỗi hội thoại tối đa 3 nháp đang chờ; mỗi tài khoản tối đa 60 nháp mới mỗi giờ. Nội dung tối đa 4.000 ký tự, chỉ chữ.
+- Không tạo nháp cho "Cloud của tôi" (hội thoại của chính tài khoản).
+- `version` tăng mỗi lần nháp đổi. `edit_draft` với `version` cũ bị từ chối (`conflict`): đọc lại bằng `list_drafts`.
+- `list_drafts` có cả trong chế độ chỉ đọc.
+
 ## Chế độ chỉ đọc
 
 Lệnh `mcp --read-only` ([Kết nối agent](connect-agent.md#chọn-chế-độ)) chạy như sau:
@@ -154,8 +173,9 @@ Lệnh `mcp --read-only` ([Kết nối agent](connect-agent.md#chọn-chế-đ�
   cả sau lúc khởi động), `get_archive_coverage` và `get_sync_status` trả `archive_mode: "snapshot"`, và ghi chú của
   `get_archive_coverage` mở đầu bằng `WARNING: … recent messages may be missing` thay cho "current up to now"
   (`get_sync_status` có `archive_warning`). Bình thường `archive_mode` là `"shared"`.
-- Chỉ có các công cụ đọc ở bảng trên (14 công cụ, nhóm "Đọc"). Không có `sync_now`, `catch_up_messages`,
-  `sync_from_phone`, `get_attachment`, `download_media`, và không có công cụ gửi nào kể cả khi `send.enabled: true`.
+- Chỉ có các công cụ đọc ở bảng trên (14 công cụ, nhóm "Đọc") và `list_drafts`. Không có `create_draft`, `edit_draft`,
+  `discard_draft`, `sync_now`, `catch_up_messages`, `sync_from_phone`, `get_attachment`, `download_media`, và không có
+  công cụ gửi nào kể cả khi `send.enabled: true`.
   Không bao giờ đăng nhập Zalo, không đụng `session.json`.
 - Chưa có DB (chưa đăng nhập và đồng bộ) hoặc DB còn migration chưa áp dụng thì thoát mã 78 kèm lệnh cần chạy
   (`npx github:vinhmdev/zano-relay db:migrate`, hoặc chạy daemon một lần); với instance có tên, lệnh kèm

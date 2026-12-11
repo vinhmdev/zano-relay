@@ -28,7 +28,7 @@ npx github:vinhmdev/zano-relay --instance cong-viec web --port 8790 --no-open
 
 ## Tổng quan
 
-Mục **Tổng quan** cho biết trạng thái nghe tin nền, phiên đăng nhập, sự cố đang mở, lần đồng bộ cuối và webhook.
+Mục **Tổng quan** cho biết trạng thái nghe tin nền, phiên đăng nhập, sự cố đang mở, lần đồng bộ cuối, webhook và số nháp đang chờ.
 
 Thẻ đầu tiên là công tắc **Cho phép gửi tin qua Zalo**. Bấm để bật hoặc tắt việc agent gửi tin; khi bật, trang hỏi lại
 một lần và chỉ bật khi bấm **Bật gửi tin**. Công tắc có hiệu lực ngay với mọi agent đang chạy. Thẻ cũng báo khi còn điều
@@ -62,6 +62,30 @@ Mã QR hết hạn sau khoảng 100 giây và trang tự thay mã mới, tối �
 Mỗi lúc chỉ một lượt đồng bộ chạy. Bấm khi đang có lượt khác thì trang báo lượt nào đang chạy; chờ lượt đó xong rồi bấm
 lại. Đăng xuất giữa lúc kéo từ điện thoại thì lần kéo dừng ngay. Giới hạn của việc kéo từ điện thoại:
 [Giới hạn và rủi ro](limits-and-risks.md).
+
+## Nháp
+
+Mục **Nháp** liệt kê các câu trả lời agent đề xuất qua MCP ([Công cụ MCP](mcp-tools.md#nháp)). Agent không tự gửi được
+nháp; chỉ chủ tài khoản gửi hoặc bỏ ở đây. Thẻ **Nháp** ở **Tổng quan** cho biết số nháp đang chờ, bấm **Mở Nháp** để
+tới mục này.
+
+1. Ở thẻ **Đang chờ**, nháp xếp theo hội thoại. Mỗi nháp có câu trả lời, lý do agent viết, giờ hết hạn. Bấm
+   **Xem tin nhắn quanh nháp** để đọc các tin trước và sau tin agent trả lời.
+2. Chọn một việc:
+   - **Gửi**: gửi nguyên văn.
+   - **Sửa rồi gửi**: sửa câu trả lời, rồi bấm **Gửi bản đã sửa**.
+   - **Bỏ**: ghi lý do nếu muốn (agent đọc được), rồi bấm **Bỏ nháp**.
+3. Hội thoại có tin mới sau khi agent viết nháp thì thẻ nháp báo số tin mới. Bấm **Gửi** khi đó, trang hỏi lại: bấm
+   **Vẫn gửi** để gửi, **Thôi** để đọc lại trước.
+4. Kiểm kết quả ở dòng báo phía trên danh sách. Thẻ **Đã xử lý** ghi cách mỗi nháp kết thúc; nháp đã sửa hiện cả câu
+   agent viết lẫn câu đã gửi.
+
+Gửi nháp ở đây không cần `send.enabled: true` và không cần hội thoại có trong allowlist, vì chủ tài khoản đã duyệt. Lần
+gửi vẫn tính vào `send.per_minute`, `send.per_hour` và theo `send.dry_run`: khi `dry_run: true`, trang báo chạy thử và
+nháp vẫn chờ. Lần gửi bị từ chối (vượt giới hạn, mất phiên) cũng để nháp chờ, gửi lại sau được. Lần gửi lỗi thì nháp
+đóng ở trạng thái **Gửi lỗi**: xem hội thoại trong Zalo trước khi tự gửi lại, vì tin có thể đã tới.
+
+Trang bị tắt giữa lúc đang gửi thì sau 10 phút nháp hiện **Gửi lỗi**. Nháp đang chờ quá 24 giờ thì hết hạn. Hai tab cùng gửi một nháp thì nháp chỉ được gửi một lần; tab sau báo nháp đã đổi.
 
 ## Kết nối
 

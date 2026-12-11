@@ -25,6 +25,38 @@ export interface MockInstanceFixture {
   /** phone sync requests that ended in error or cancelled, newest first (GET …/phone-sync-requests `recent_requests`) */
   failedPhoneRequests?: Schemas["PhoneSyncRequest"][];
   pingTargets: { items: Schemas["PingTarget"][]; upcoming_kinds: Array<"claude_code_channel" | "api_key_runner"> };
+  /** the Nháp screen's drafts (ADR-0007 §7.5), open and closed */
+  drafts?: Schemas["Draft"][];
+}
+
+/** A draft as the server returns it; the fields a test changes are given. */
+function draft(nowMs: number, d: Pick<Schemas["Draft"], "id" | "text"> & Partial<Schemas["Draft"]>): Schemas["Draft"] {
+  return {
+    version: 1, status: "pending", conversation_id: 11, thread_type: "user", target_label: "Trần Thị Bích", original_text: d.text, mentions: [],
+    quote_message_id: null, in_response_to_message_id: null, trigger_kind: "direct", reason: "Chị Bích hỏi giờ về; trả lời theo lịch hôm nay.",
+    client_label: "claude-code", newer_message_count: 0, created_at: nowMs - 20 * 60_000, expires_at: nowMs + 23 * HOUR_MS, decided_at: null,
+    decided_via: null, discard_reason: null, discard_note: null, short_code: "K7Q", cloud_notice_status: "none", send_after: null, send_attempt_id: null,
+    ...d,
+  };
+}
+
+/** Two drafts waiting (one with a newer message in its group) and two closed ones, for the primary instance. */
+export function createDraftFixtures(nowMs: number): Schemas["Draft"][] {
+  return [
+    draft(nowMs, { id: 31, text: "Khoảng 7h anh về nhé.", created_at: nowMs - 30 * 60_000 }),
+    draft(nowMs, {
+      id: 32, text: "Dạ con về trước 8h ạ.", conversation_id: 12, thread_type: "group", target_label: "Gia đình", newer_message_count: 2,
+      reason: "Mẹ hỏi trong nhóm ai về ăn tối.", short_code: "M3X", created_at: nowMs - 25 * 60_000,
+    }),
+    draft(nowMs, {
+      id: 30, text: "Ok, em gửi báo giá chiều nay.", original_text: "Dạ, em gửi báo giá trong hôm nay ạ.", status: "sent", version: 3,
+      target_label: "Anh Hùng", conversation_id: 13, decided_at: nowMs - 2 * HOUR_MS, decided_via: "owner_ui", send_attempt_id: 88,
+    }),
+    draft(nowMs, {
+      id: 29, text: "Mai mình gặp nhé.", status: "discarded", version: 2, target_label: "Lan", conversation_id: 14, decided_at: nowMs - 3 * HOUR_MS,
+      decided_via: "mcp", discard_reason: "agent", discard_note: "Lan đã đổi lịch.",
+    }),
+  ];
 }
 
 const HOUR_MS = 3_600_000;
@@ -94,6 +126,7 @@ export function createInstanceFixtures(nowMs: number): Record<string, MockInstan
         webhook: { is_configured: true, pending_delivery_count: 1, failed_delivery_count: 0 },
         send: sendSettings(),
         pending_draft_count: 2,
+        is_draft_feature_ready: true,
       },
       sync: {
         periodic_sync: { is_enabled: true, interval_minutes: 60, scopes: ["contacts", "groups", "group_history"] },
@@ -170,6 +203,7 @@ export function createInstanceFixtures(nowMs: number): Record<string, MockInstan
           reason: "tiến trình nền không nhận yêu cầu trong 60 giây", run_id: null,
         },
       ],
+      drafts: createDraftFixtures(nowMs),
       pingTargets: {
         items: [
           {

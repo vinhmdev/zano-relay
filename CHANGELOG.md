@@ -10,6 +10,13 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 - Công tắc **Cho phép gửi tin qua Zalo** ở mục **Tổng quan** của trang cấu hình, và lệnh
   `npx github:vinhmdev/zano-relay config send on|off`. Bật hay tắt đều có hiệu lực ngay với mọi agent đang chạy, không
   cần khởi động lại. Xem [Bật gửi tin](docs/send-messages.md).
+- Nháp: agent đề xuất câu trả lời qua bốn công cụ MCP mới (`create_draft`, `list_drafts`, `edit_draft`,
+  `discard_draft`). Agent không tự gửi được nháp.
+- Mục **Nháp** trên trang cấu hình: chủ tài khoản đọc lý do của agent và các tin quanh nháp, rồi gửi nguyên văn, sửa
+  rồi gửi, hoặc bỏ nháp. Thẻ **Nháp** ở **Tổng quan** hiện số nháp đang chờ.
+- Nháp chủ tài khoản gửi đi được cả khi công tắc **Cho phép gửi tin qua Zalo** đang tắt và với hội thoại ngoài
+  allowlist, nhưng vẫn tính vào giới hạn số tin và theo chế độ chạy thử.
+- Nhật ký gửi ghi ai gửi (agent hay chủ tài khoản) và nháp nào.
 - `SECURITY.md` và `CHANGELOG.md`.
 - Báo lỗ hổng bảo mật riêng tư qua nút **Report a vulnerability** ở tab Security của repo.
 - Công cụ MCP `search_messages` lọc được theo người gửi, loại hội thoại (người hay nhóm), khoảng ngày, và xếp tin mới

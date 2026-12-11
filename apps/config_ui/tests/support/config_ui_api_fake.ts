@@ -69,6 +69,24 @@ interface InstanceState {
   phoneRequests: Map<number, { request: Schemas["PhoneSyncRequest"]; requestedAt: number }>;
   /** the send switch as the mock config.yaml says (ADR-0010) */
   isSendEnabled: boolean;
+  /** the Nháp screen's drafts; the fake changes them as the owner sends or discards */
+  drafts: Schemas["Draft"][];
+}
+
+const OPEN_DRAFT_STATUSES: ReadonlyArray<Schemas["DraftStatus"]> = ["pending", "approved", "sending"];
+const DRAFT_PAGE_SIZE = 50;
+
+/** The `{version, …}` body of a draft write, or null when it is not one. */
+function draftWrite(body: unknown): { version: number; text?: string; confirm_stale?: boolean; reason?: string } | null {
+  if (typeof body !== "object" || body === null) return null;
+  const write = body as { version?: unknown; text?: unknown; confirm_stale?: unknown; reason?: unknown };
+  if (typeof write.version !== "number") return null;
+  return {
+    version: write.version,
+    ...(typeof write.text === "string" ? { text: write.text } : {}),
+    ...(typeof write.confirm_stale === "boolean" ? { confirm_stale: write.confirm_stale } : {}),
+    ...(typeof write.reason === "string" ? { reason: write.reason } : {}),
+  };
 }
 
 function json(status: number, body: unknown): FakeResponse {
@@ -115,6 +133,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       syncRuns: new Map(),
       phoneRequests: new Map(),
       isSendEnabled: fixture.status?.send.is_send_enabled ?? false,
+      drafts: (fixture.drafts ?? []).map((draft) => ({ ...draft })),
     });
   }
 
@@ -247,7 +266,56 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
     return send === undefined ? null : { ...send, is_send_enabled: state.isSendEnabled };
   }
 
-  function handleInstance(method: string, state: InstanceState, rest: string[], body: unknown): FakeResponse {
+  /** pending_draft_count as the server counts it: the drafts still waiting (the fixture's number when it has none). */
+  function pendingDraftCount(state: InstanceState): number | undefined {
+    if (state.fixture.drafts === undefined) return state.fixture.summary.pending_draft_count;
+    return state.drafts.filter((draft) => draft.status === "pending").length;
+  }
+
+  /** GET/POST …/drafts in the fake (ADR-0007 §7.5): list, detail, send (nothing leaves the fake) and discard. */
+  function handleDrafts(method: string, state: InstanceState, rest: string[], body: unknown, url: URL): FakeResponse {
+    if (method === "GET" && rest.length === 1) {
+      const view = url.searchParams.get("view") ?? "open";
+      const isOpen = (draft: Schemas["Draft"]): boolean => OPEN_DRAFT_STATUSES.includes(draft.status);
+      const matching = state.drafts.filter((draft) => (view === "closed" ? !isOpen(draft) : isOpen(draft)));
+      matching.sort((a, b) => (view === "closed" ? b.id - a.id : a.id - b.id));
+      const cursor = Number(url.searchParams.get("cursor") ?? "0");
+      const after = cursor > 0 ? matching.filter((draft) => (view === "closed" ? draft.id < cursor : draft.id > cursor)) : matching;
+      const items = after.slice(0, DRAFT_PAGE_SIZE);
+      const next = after.length > DRAFT_PAGE_SIZE ? String(items.at(-1)?.id) : null;
+      return json(200, { items, next_cursor: next });
+    }
+    const draft = state.drafts.find((candidate) => candidate.id === Number(rest[1]));
+    if (draft === undefined) return error(404, "not_found", "Không thấy nháp này.");
+    if (method === "GET" && rest.length === 2) {
+      const context: NonNullable<Schemas["DraftDetail"]["context_messages"]> = [
+        { message_id: 9001, sender_name: draft.target_label ?? null, is_self: false, text: "Tối nay mấy giờ về?", sent_at: draft.created_at - 60_000 },
+      ];
+      return json(200, { ...draft, context_messages: context });
+    }
+    const write = draftWrite(body);
+    if (method !== "POST" || rest.length !== 3 || write === null) return error(422, "invalid_request", "version: bắt buộc");
+    if (draft.version !== write.version || draft.status !== "pending") {
+      return error(409, "version_conflict", "Nháp đã đổi hoặc đã xử lý ở nơi khác; tải lại để xem bản mới.");
+    }
+    const decided = { decided_at: now(), decided_via: "owner_ui" as const, version: draft.version + 1 };
+    if (rest[2] === "send") {
+      const text = (write.text ?? draft.text).trim();
+      if (text === "") return error(422, "invalid_request", "text: Nội dung trống");
+      if ((draft.newer_message_count ?? 0) > 0 && write.confirm_stale !== true) {
+        return error(409, "draft_stale", `Có ${draft.newer_message_count} tin mới sau khi agent viết nháp này.`);
+      }
+      Object.assign(draft, decided, { status: "sent", text, send_attempt_id: 700 + draft.id });
+      return json(200, { draft, status: "sent", reason: null, send_attempt_id: draft.send_attempt_id });
+    }
+    if (rest[2] === "discard") {
+      Object.assign(draft, decided, { status: "discarded", discard_reason: "owner", discard_note: write.reason ?? null });
+      return json(200, draft);
+    }
+    return error(404, "not_found", "Không có đường dẫn này trong bản giả lập.");
+  }
+
+  function handleInstance(method: string, state: InstanceState, rest: string[], body: unknown, url: URL): FakeResponse {
     const { fixture } = state;
     const name = fixture.summary.name;
     const route = `${method} ${rest.join("/")}`;
@@ -256,7 +324,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       if (status === null) return error(422, "instance_unavailable", "Instance này không mở được.");
       const session = { ...status.session, file_state: state.sessionState, state: state.sessionCheck, refused_at: state.refusedAt, login_state: loginStateView(state) };
       if (state.sessionCheck === "valid") session.open_incident_since = null;
-      return json(200, { ...status, session, send: sendSettingsView(state) });
+      return json(200, { ...status, session, send: sendSettingsView(state), pending_draft_count: pendingDraftCount(state) ?? status.pending_draft_count });
     }
     // ADR-0010: the send switch, as the real server writes send.enabled
     if (route === "GET send-settings") return json(200, sendSettingsView(state));
@@ -361,6 +429,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       return json(200, { ...loginState(state), had_session: hadSession, is_daemon_removed: hadSession, daemon_message: "Đã dừng và gỡ tiến trình nghe tin nền." });
     }
     if (route === "GET ping-targets") return json(200, fixture.pingTargets);
+    if (rest[0] === "drafts") return handleDrafts(method, state, rest, body, url);
     return error(404, "not_found", "Không có đường dẫn này trong bản giả lập.");
   }
 
@@ -432,7 +501,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
           start_instance: options.startInstance ?? null,
           instances: [...instances.values()].map((state) => ({
             ...state.fixture.summary, session_state: state.sessionState, session_check_state: state.sessionCheck, session_refused_at: state.refusedAt,
-            login_state: loginStateView(state),
+            login_state: loginStateView(state), pending_draft_count: pendingDraftCount(state),
           })),
         });
       }
@@ -440,7 +509,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
         const state = instances.get(segments[1] ?? "");
         if (state === undefined) return error(404, "not_found", "Không có instance này.");
         if (!state.fixture.summary.is_openable) return error(422, "instance_unavailable", state.fixture.summary.error ?? "Không mở được.");
-        return handleInstance(method, state, segments.slice(2), request.body);
+        return handleInstance(method, state, segments.slice(2), request.body, url);
       }
       if (segments[0] === "agent-apps") return handleAgentApps(method, segments.slice(1), url);
       return error(404, "not_found", "Không có đường dẫn này.");

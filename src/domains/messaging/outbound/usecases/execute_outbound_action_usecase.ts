@@ -3,29 +3,28 @@ import path from "node:path";
 import type { Db } from "../../../../core/database/database_adapter.ts";
 import type { Logger } from "../../../../core/logging/logger_adapter.ts";
 import { ImageProbeService } from "../../../../core/media/image_probe_service.ts";
-import { TextMatchService } from "../../../../core/text/text_match_service.ts";
 import type { ResolvedConfig } from "../../../../shared/config/app_config.ts";
 import type { Pacer } from "../../../../shared/mcp/mcp_tool_context_model.ts";
 import {
   THREAD_GROUP,
   THREAD_USER,
-  type SendMessageQuote,
   type SendSeenEventMessageParams,
   type ZaloClient,
   type ZaloMessageContent,
 } from "../../../../shared/zalo/zalo_client_model.ts";
 import { ListAccountsUseCase } from "../../../identity/account/index.ts";
-import { ResolveGroupUseCase } from "../../../directory/groups/index.ts";
 import { IngestPayloadUseCase } from "../../../sync/ingest/index.ts";
 import type { Conversation } from "../../conversations/index.ts";
 import { ConversationRepository } from "../../conversations/index.ts";
-import { MessageRepository, type Mention, type Message, type StoredMessage } from "../../messages/index.ts";
+import { MessageRepository, type Message, type StoredMessage } from "../../messages/index.ts";
 import { SendAttemptRepository } from "../adapters/send_attempt_repository.ts";
 import { SendSettingsRepository } from "../adapters/send_settings_repository.ts";
 import { UploadFileAdapter } from "../adapters/upload_file_adapter.ts";
-import { OutboundRefusedError, type OutboundAction, type SendAttemptInput } from "../models/send_attempt_model.ts";
+import { OutboundRefusedError, type OutboundAction, type SendAttemptInput, type SendOrigin } from "../models/send_attempt_model.ts";
 import type { ReactionName } from "../models/reaction_name_model.ts";
+import { RawMessageService } from "../services/raw_message_service.ts";
 import { SendPolicyService, type AllowedTargets } from "../services/send_policy_service.ts";
+import { CheckTextMessageUseCase } from "./check_text_message_usecase.ts";
 
 /** How long send_file waits for Zalo to confirm the upload over the websocket. */
 const UPLOAD_CONFIRM_TIMEOUT_MS = 120_000;
@@ -61,6 +60,17 @@ export type OutboundRequest =
   | { action: "undo_message"; message: StoredMessage; dryRun: boolean }
   | { action: "mark_conversation_read"; conversation: Conversation; dryRun: boolean };
 
+/**
+ * Who asks, and for what (ADR-0007 §6). Default: an agent over MCP. `owner_ui` (a draft the owner sends on the config
+ * page) passes the agents' gates (the send switch and the allowlist: the owner's click is the approval), never the others: dry
+ * run, rate limits, account check and pacing apply to every origin. Per-conversation modes (Cho phép / Chỉ nháp / Chặn,
+ * not built yet) will be read here for both origins.
+ */
+export interface OutboundOrigin {
+  origin: SendOrigin;
+  draftId?: number | null;
+}
+
 export interface OutboundResult {
   status: "sent" | "dry_run" | "refused" | "failed";
   attemptId: number;
@@ -73,22 +83,7 @@ export interface OutboundResult {
   resultMsgId?: string | null;
 }
 
-/** A zca-js TMessage-shaped raw payload (listener / cloud history); other sources lack these fields. */
-type RawTMessage = {
-  msgId: string; cliMsgId: string; uidFrom: string; idTo: string; msgType: string; content: unknown; propertyExt?: unknown;
-  ts: string | number; ttl?: number; st?: number; at?: number; cmd?: number;
-};
-
-const isRawTMessage = (v: unknown): v is RawTMessage => {
-  if (!v || typeof v !== "object") return false;
-  const r = v as Record<string, unknown>;
-  return typeof r.msgId === "string" && typeof r.cliMsgId === "string" && typeof r.uidFrom === "string" && typeof r.msgType === "string" && r.ts !== undefined;
-};
-
 const IMAGE_EXT = { jpeg: "jpg", png: "png", webp: "webp", gif: "gif" } as const;
-
-/** A letter or digit right after `@name` means the token is a longer name ("@An" inside "@Anh"). */
-const NAME_CHAR = /[\p{L}\p{N}]/u;
 
 /** Rejects after `ms` with a reason that says the outcome is unknown. */
 function withTimeout<T>(work: Promise<T>, ms: number, reason: string): Promise<T> {
@@ -98,7 +93,8 @@ function withTimeout<T>(work: Promise<T>, ms: number, reason: string): Promise<T
 }
 
 /**
- * The single path every write goes through: send switch (config.yaml, re-read) → target and allowlist → action checks → dry run or
+ * The single path every write goes through, for every origin (OutboundOrigin): send switch (config.yaml, re-read; agents only)
+ * → target and allowlist → action checks → dry run or
  * rate limit (audited as pending in the same transaction) → login and account check → shared
  * pacing → send switch again → zca-js call → audit result, and sent messages stored with source 'sent' so the
  * listener's echo of the same msgId merges into that row.
@@ -108,12 +104,14 @@ export class ExecuteOutboundActionUseCase {
   private readonly attempts: SendAttemptRepository;
   private readonly conversations: ConversationRepository;
   private readonly messages: MessageRepository;
+  private readonly textCheck: CheckTextMessageUseCase;
 
   constructor(deps: OutboundDeps) {
     this.deps = deps;
     this.attempts = new SendAttemptRepository(deps.db, () => deps.now());
     this.conversations = new ConversationRepository(deps.db, () => deps.now());
     this.messages = new MessageRepository(deps.db, () => deps.now());
+    this.textCheck = new CheckTextMessageUseCase(deps.db, () => deps.now());
   }
 
   /**
@@ -150,20 +148,24 @@ export class ExecuteOutboundActionUseCase {
     return this.attempts.record({ accountId: null, action, conversationId: null, threadType: null, zaloThreadId: null, targetLabel: null, messageId: null, request }, "refused", reason);
   }
 
-  async execute(req: OutboundRequest): Promise<OutboundResult> {
+  async execute(req: OutboundRequest, by: OutboundOrigin = { origin: "mcp" }): Promise<OutboundResult> {
     const conv = "conversation" in req ? req.conversation : this.conversations.getConversation(req.message.conversationId);
     const targetMessage = "message" in req ? req.message : null;
     const audit: SendAttemptInput = {
       accountId: conv?.accountId ?? targetMessage?.accountId ?? null, action: req.action,
       conversationId: conv?.id ?? null, threadType: conv?.threadType ?? null, zaloThreadId: conv?.zaloThreadId ?? null,
       targetLabel: conv?.name ?? null, messageId: targetMessage?.id ?? null, request: this.redact(req),
+      origin: by.origin, draftId: by.draftId ?? null,
     };
+    // the owner's own approval (a draft sent on the page) is not an agent's write: the agents' gates do not apply to it
+    const isOwnerApproved = by.origin === "owner_ui" || by.origin === "owner_zalo";
     let prepared: Prepared;
     try {
-      const switchRefusal = this.sendSwitchRefusal();
+      // the send switch is the owner's gate on agents (ADR-0010); an owner-approved write passes it (ADR-0007 "Drafts, as built")
+      const switchRefusal = isOwnerApproved ? null : this.sendSwitchRefusal();
       if (switchRefusal !== null) throw new OutboundRefusedError(switchRefusal);
       if (!conv) throw new OutboundRefusedError("không tìm thấy hội thoại của tin nhắn");
-      if (!SendPolicyService.isAllowed(this.deps.allowed(), { zaloThreadId: conv.zaloThreadId })) {
+      if (!isOwnerApproved && !SendPolicyService.isAllowed(this.deps.allowed(), { zaloThreadId: conv.zaloThreadId })) {
         throw new OutboundRefusedError(`hội thoại "${conv.name}" (id ${conv.id}) không có trong send.allowlist`);
       }
       prepared = this.prepare(req, conv);
@@ -190,7 +192,7 @@ export class ExecuteOutboundActionUseCase {
       }
       await this.deps.pacer(client.ownId).wait();
       // the owner may have turned sending off while this write waited for login or its turn in the pacer
-      const lateRefusal = this.sendSwitchRefusal();
+      const lateRefusal = isOwnerApproved ? null : this.sendSwitchRefusal();
       if (lateRefusal !== null) throw new OutboundRefusedError(lateRefusal);
       const out = await prepared.run(client);
       this.attempts.finish(slot.attemptId, "sent", { resultMsgId: out.resultMsgId, messageId: out.messageId });
@@ -261,7 +263,7 @@ export class ExecuteOutboundActionUseCase {
           .find((m) => !m.isSelf);
         if (!latest) throw new OutboundRefusedError("hội thoại không có tin nhắn đến nào để đánh dấu đã đọc");
         const raw = this.messages.rawPayload(latest.id);
-        if (!isRawTMessage(raw) || typeof raw.idTo !== "string") {
+        if (!RawMessageService.isRawTMessage(raw) || typeof raw.idTo !== "string") {
           throw new OutboundRefusedError("tin nhắn mới nhất không có dữ liệu gốc từ listener/cloud để đánh dấu đã đọc");
         }
         const seen: SendSeenEventMessageParams = {
@@ -283,57 +285,16 @@ export class ExecuteOutboundActionUseCase {
   private refOf(m: StoredMessage): { msgId: string; cliMsgId: string } {
     if (m.msgId.startsWith("cli:")) throw new OutboundRefusedError("tin nhắn chưa có msgId thật từ Zalo");
     const raw = this.messages.rawPayload(m.id);
-    const cli = m.cliMsgId ?? (isRawTMessage(raw) ? raw.cliMsgId : null);
+    const cli = m.cliMsgId ?? (RawMessageService.isRawTMessage(raw) ? raw.cliMsgId : null);
     if (!cli) {
       throw new OutboundRefusedError("thiếu cliMsgId của tin nhắn (tin vừa gửi chỉ có cliMsgId khi listener nhận lại bản echo; chạy daemon rồi thử lại)");
     }
     return { msgId: m.msgId, cliMsgId: cli };
   }
 
-  private quoteOf(m: StoredMessage, conv: Conversation): SendMessageQuote {
-    if (m.conversationId !== conv.id) throw new OutboundRefusedError("tin được trích dẫn thuộc hội thoại khác");
-    const raw = this.messages.rawPayload(m.id);
-    if (!isRawTMessage(raw)) throw new OutboundRefusedError("chỉ trích dẫn được tin nhắn nhận qua listener hoặc cloud history (có dữ liệu gốc)");
-    return {
-      content: raw.content as SendMessageQuote["content"], msgType: raw.msgType,
-      propertyExt: raw.propertyExt as SendMessageQuote["propertyExt"], uidFrom: raw.uidFrom, msgId: raw.msgId, cliMsgId: raw.cliMsgId,
-      ts: String(raw.ts), ttl: raw.ttl ?? 0,
-    };
-  }
-
-  /**
-   * `@<member>` tokens in the text → Zalo mentions (groups only). Each entry takes the next
-   * occurrence of its token after the previous one of the same token, and the token must end at a
-   * non-letter, so "@An" never lands inside "@Anh" and a repeated mention links every occurrence.
-   */
-  private mentionsOf(text: string, members: string[], conv: Conversation): Mention[] {
-    if (members.length === 0) return [];
-    if (conv.threadType !== "group" || conv.groupId === null) throw new OutboundRefusedError("chỉ nhắc tên (mention) được trong nhóm");
-    const roster = new ResolveGroupUseCase(this.deps.db).members(conv.groupId, { activeOnly: true, limit: 10_000, offset: 0 });
-    const nextFrom = new Map<string, number>();
-    const mentions = members.map((ref) => {
-      const token = `@${ref}`;
-      let pos = text.indexOf(token, nextFrom.get(token) ?? 0);
-      while (pos >= 0 && NAME_CHAR.test(text.charAt(pos + token.length))) pos = text.indexOf(token, pos + 1);
-      if (pos < 0) {
-        throw new OutboundRefusedError(nextFrom.has(token)
-          ? `text chỉ có ít lần "${token}" hơn số lần mention "${ref}"`
-          : `text phải chứa "${token}" (đứng riêng, không dính chữ phía sau) cho mention "${ref}"`);
-      }
-      nextFrom.set(token, pos + token.length);
-      const exact = roster.filter((x) => x.zaloUid === ref);
-      const byName = exact.length ? exact : roster.filter((x) => TextMatchService.fold(x.name) === TextMatchService.fold(ref));
-      if (byName.length !== 1 || !byName[0]) {
-        throw new OutboundRefusedError(byName.length ? `mention "${ref}" khớp nhiều thành viên: ${byName.slice(0, 5).map((x) => `${x.name} (${x.zaloUid})`).join(", ")}` : `"${ref}" không phải thành viên nhóm`);
-      }
-      return { uid: byName[0].zaloUid, pos, len: token.length, type: null };
-    });
-    return mentions.sort((x, y) => x.pos - y.pos);
-  }
-
   private prepareText(text: string, mentionRefs: string[], quote: StoredMessage | null, conv: Conversation, threadType: number): Prepared {
-    const mentions = this.mentionsOf(text, mentionRefs, conv);
-    const q = quote ? this.quoteOf(quote, conv) : null;
+    const mentions = this.textCheck.mentions(text, mentionRefs, conv);
+    const q = quote ? this.textCheck.quote(quote, conv) : null;
     const content: ZaloMessageContent = {
       msg: text,
       ...(mentions.length ? { mentions: mentions.map((m) => ({ uid: m.uid, pos: m.pos, len: m.len })) } : {}),

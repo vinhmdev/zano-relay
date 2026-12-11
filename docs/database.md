@@ -66,6 +66,10 @@ erDiagram
     accounts |o--o{ send_attempts : "ghi lại (account_id có thể NULL)"
     conversations |o--o{ send_attempts : "đích"
     messages |o--o{ send_attempts : "tạo ra / nhắm tới"
+    accounts ||--o{ drafts : "có"
+    conversations |o--o{ drafts : "trả lời trong"
+    messages |o--o{ drafts : "trích dẫn / trả lời"
+    drafts |o--o{ send_attempts : "gửi qua (draft_id)"
     accounts ||--o{ allowlist_bindings : "ràng buộc tên"
     accounts ||--o| listener_leases : "một listener"
     accounts ||--o{ phone_sync_requests : "yêu cầu kéo từ điện thoại"
@@ -155,6 +159,19 @@ erDiagram
         INTEGER conversation_id FK
         INTEGER message_id FK
         TEXT result_msg_id
+        TEXT origin "0011"
+        INTEGER draft_id FK "0011"
+    }
+    drafts {
+        INTEGER id PK
+        INTEGER account_id FK
+        INTEGER conversation_id FK
+        TEXT status
+        TEXT text
+        TEXT original_text
+        INTEGER version
+        INTEGER expires_at
+        INTEGER send_attempt_id FK
     }
     listener_leases {
         INTEGER account_id PK
@@ -349,7 +366,20 @@ Một dòng cho mỗi lần gọi `send_message`, `send_image`, `send_file`, `re
 gì: `pending` (đang gọi Zalo) → `sent` / `failed`, hoặc `dry_run` / `refused` (ngoài allowlist, quá giới hạn, không phải
 tin của mình…). `reason` ghi lý do. `request_json` là tham số đã che: với tệp chỉ lưu tên, kích thước, sha256, không lưu
 nội dung. Giới hạn `send.per_minute` / `send.per_hour` đếm các dòng `pending` + `sent` + `failed` của tài khoản
-trong mọi tiến trình dùng chung DB (đếm và chèn trong cùng `BEGIN IMMEDIATE`).
+trong mọi tiến trình dùng chung DB (đếm và chèn trong cùng `BEGIN IMMEDIATE`). Từ migration 0011, `origin` ghi ai yêu
+cầu (`mcp` mặc định, `owner_ui` khi chủ tài khoản gửi nháp trên trang cấu hình) và `draft_id` trỏ tới nháp đó.
+
+### `drafts` — câu trả lời agent đề xuất, chờ chủ tài khoản (migration 0011)
+Một dòng cho mỗi nháp `create_draft` tạo ([ADR-0007](decisions/ADR-0007-local-config-ui-and-send-policy.md) §7.1, §14).
+`text` là nội dung sẽ gửi, `original_text` là câu agent viết (chủ tài khoản sửa thì hai cột khác nhau), `reason` là lý
+do của agent, `client_label` là tên ứng dụng MCP (chỉ có khi agent nối qua stdio). Trạng thái: `pending` → `sending`
+(một lần gửi đã nhận nháp, trong `BEGIN IMMEDIATE`, nên bấm hai lần chỉ gửi một lần) → `sent` / `failed`; lần gửi bị từ
+chối hoặc chạy thử trả nháp về `pending`. Nháp còn `sending` 10 phút sau khi nhận (tiến trình chết giữa lúc gửi) được
+đọc là `failed` và được ghi lại ở lần `create_draft` kế tiếp. `discarded` kèm `discard_reason` (`owner`, `agent`) và
+`discard_note`. Nháp `pending` có `expires_at` đã qua được đọc là `expired` (không ghi lúc đọc); lần `create_draft` kế tiếp mới ghi
+`expired`. `version` tăng mỗi lần đổi, lệnh ghi kèm `version` cũ bị từ chối. `short_code` (3 ký tự) duy nhất trong các
+nháp đang mở. Các cột `approved`, `cloud_*`, `send_after`, `decided_via` `owner_zalo` dành cho luồng duyệt trong "Cloud
+của tôi", chưa dùng.
 
 ### `allowlist_bindings` — mục tên của `send.allowlist` đã ghi cố định
 Khoá `entry` (mục như viết trong config). Lần đầu một mục tên được dùng, nếu đúng một hội thoại có tên đó thì
@@ -444,6 +474,9 @@ lần, mở sự cố `login_unavailable`. Đăng nhập được, hoặc Zalo t
 | `ix_conversations_account_last` | Danh sách hội thoại mới nhất |
 | `ix_sync_runs_account_started (account_id, started_at DESC)` | Lần chạy gần nhất của một tài khoản (`get_sync_status`, khoá `sync`) |
 | `ix_send_attempts_account_created` | Đếm giới hạn gửi theo phút/giờ, xem lịch sử gửi |
+| `ix_drafts_account_status_created`, `ix_drafts_conversation_status` | Danh sách nháp theo trạng thái; đếm nháp đang chờ của một hội thoại (tối đa 3) |
+| `ux_drafts_open_short_code` (partial, nháp đang mở) | `short_code` không trùng giữa các nháp đang mở |
+| `ix_drafts_cloud_msg`, `ix_drafts_cloud_cli_msg` | Dành cho luồng duyệt trong "Cloud của tôi" (chưa dùng) |
 | `ix_media_files_sha256` | Tìm tệp cùng nội dung đã tải (dedupe) |
 | `ix_notification_batches_open (first_seen_at, conversation_id) WHERE pending_count > 0` | Vòng gửi webhook liệt kê lô đang mở mỗi giây, cũ nhất trước (đúng thứ tự của `openBatches`, không cần sắp xếp) |
 | `ix_webhook_deliveries_due (status, next_attempt_at)` | Vòng gửi webhook lấy dòng `pending` đến hạn; `webhook status` đếm theo trạng thái |
