@@ -15,7 +15,7 @@ import { DataPathConfig, type Paths } from "../shared/config/data_path_config.ts
 import { DEFAULT_HTTP_PORT, DEFAULT_INSTANCE, InstanceConfig, type InstanceLayout } from "../shared/config/instance_config.ts";
 import { InstanceRegistryAdapter } from "../shared/config/instance_registry_adapter.ts";
 import { LaunchdJobConfig } from "../shared/config/launchd_job_config.ts";
-import { NPX_COMMAND, PAGE_COMMAND } from "../shared/config/product_name_config.ts";
+import { NPX_COMMAND, PAGE_COMMAND, ProductNameConfig } from "../shared/config/product_name_config.ts";
 import { ListAccountsUseCase } from "../domains/identity/account/index.ts";
 import {
   CheckSessionUseCase, LoginStateService, type LoginStateInput, type LoginStateView, type SessionCheck, type SessionRefusal, type SessionState,
@@ -223,18 +223,23 @@ async function statusOf(name: string, d: InstanceDeps): Promise<InstanceStatus> 
   };
 }
 
+/**
+ * The launchd line. Advice is in the npx form the README uses (no `make`: an npx user has no clone): the background
+ * listener installs itself after a QR login on the config page, and the page's Bật lại reinstalls it (ADR-0008).
+ */
 const launchdText = (st: InstanceStatus): string => {
   const s = st.launchd;
-  const install = `make daemon-install${st.isDefault ? "" : ` NAME=${st.name}`}`;
+  const page = ProductNameConfig.cliCommand("web", st);
   const check = `xem: launchctl print gui/$(id -u)/${st.launchdLabel}`;
   if (st.isLaunchdJobUnreadable) return `không rõ (không đọc được nhãn ${st.launchdLabel} chạy config nào: launchctl print lỗi hoặc thiếu tham số; ${check})`;
   if (!s) return "không có (không phải macOS)";
-  // never the bare install advice here: daemon-install boots out whatever job holds the label (QA 51b7e43 finding 2)
+  // never install advice here: installing boots out whatever job holds the label (QA 51b7e43 finding 2), and the
+  // page leaves a label another install uses alone
   if (st.isLaunchdLabelUsedElsewhere) {
     return `chưa cài cho instance này (nhãn này đang được một bản cài khác dùng: config hoặc thư mục dữ liệu khác, vd. HOME khác; ${check}. `
-      + `${install} sẽ gỡ job đó và thay bằng instance này)`;
+      + "Trang cấu hình không đụng tới job đó)";
   }
-  if (!s.loaded) return `chưa cài (${install})`;
+  if (!s.loaded) return `chưa cài (mở trang cấu hình: ${page}; đăng nhập QR xong thì tiến trình nền tự cài, đã đăng nhập thì bấm Bật lại ở thẻ Nghe tin mới)`;
   return s.running ? `đang chạy${s.pid ? ` (pid ${s.pid})` : ""}` : "đã nạp, không chạy";
 };
 
@@ -325,6 +330,7 @@ function register(program: Command, cli: CliDeps): void {
     .option("--force", "ghi đè config.yaml đã có của instance này")
     .action(async (name: string, opts: { port?: number; force?: boolean }) => {
       const res = await createInstance(name, opts, depsFrom(cli));
+      const named = { name, isDefault: false };
       cli.out([
         `${res.overwritten ? "Đã ghi đè" : "Đã tạo"} instance "${name}":`,
         `  config:   ${res.layout.configFile} (mode 0600; gửi tin TẮT, webhook TẮT, http.enabled: false)`,
@@ -332,10 +338,10 @@ function register(program: Command, cli: CliDeps): void {
         `  cổng:     ${res.port}`,
         `  launchd:  ${res.layout.launchdLabel}`,
         "Tiếp theo:",
-        `  ${PAGE_COMMAND} --instance ${name}   # đăng nhập: quét QR bằng điện thoại của tài khoản này`,
-        `  make daemon-install NAME=${name}   # chạy nền bằng launchd`,
+        `  ${ProductNameConfig.cliCommand("web", named)}   # đăng nhập: quét QR bằng điện thoại của tài khoản này`,
+        "  Trên macOS, đăng nhập xong thì trang tự cài và bật tiến trình nghe tin nền cho instance này.",
         `  (webhook: sửa notify.webhook_url trong ${res.layout.configFile})`,
-        `  make status NAME=${name}`,
+        `  ${ProductNameConfig.cliCommand("instance status", named)}   # kiểm trạng thái`,
       ].join("\n"));
     });
   instance.command("status")

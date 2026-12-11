@@ -98,7 +98,11 @@ test("instance create scaffolds config (0600, own port, sending and webhook off)
   reset();
   const h = harness({ busyPorts: new Set([8767]) });
   await h.run("instance", "create", "work");
-  assert.match(h.out.at(-1) ?? "", /Đã tạo instance "work"[\s\S]*cổng:\s+8766[\s\S]*npx github:vinhmdev\/zano-relay web --instance work/);
+  assert.match(h.out.at(-1) ?? "", /Đã tạo instance "work"[\s\S]*cổng:\s+8766[\s\S]*npx github:vinhmdev\/zano-relay --instance work web /);
+  // next steps in the npx form an npx user can run (no clone, so no make): the page's QR login installs the listener
+  assert.match(h.out.at(-1) ?? "", /đăng nhập xong thì trang tự cài và bật tiến trình nghe tin nền cho instance này/);
+  assert.match(h.out.at(-1) ?? "", /npx github:vinhmdev\/zano-relay --instance work instance status/);
+  assert.doesNotMatch(h.out.at(-1) ?? "", /\bmake\b|NAME=/);
   assert.equal(fs.statSync(cfgFile("work")).mode & 0o777, 0o600);
   assert.equal(fs.statSync(path.dirname(cfgFile("work"))).mode & 0o777, 0o700);
   assert.equal(fs.statSync(dataDirOf("work")).mode & 0o777, 0o700);
@@ -156,8 +160,16 @@ test("instances lists every instance (default first) with config, data dir, port
   assert.doesNotMatch(h.out.at(-1) ?? "", /81828|PATH|arguments|environment/, "never the other job's pid or its details");
 
   await h.run("instances");
-  assert.match(h.out.at(-1) ?? "", /^default \(instance mặc định\)[\s\S]*local\.zano-relay\.daemon — chưa cài cho instance này \(nhãn này đang được một bản cài khác dùng: config hoặc thư mục dữ liệu khác, vd\. HOME khác; xem: launchctl print gui\/\$\(id -u\)\/local\.zano-relay\.daemon\. make daemon-install sẽ gỡ job đó và thay bằng instance này\)[\s\S]*\n\nwork\n[\s\S]*local\.zano-relay\.work — đang chạy \(pid 4242\)/);
+  assert.match(h.out.at(-1) ?? "", /^default \(instance mặc định\)[\s\S]*local\.zano-relay\.daemon — chưa cài cho instance này \(nhãn này đang được một bản cài khác dùng: config hoặc thư mục dữ liệu khác, vd\. HOME khác; xem: launchctl print gui\/\$\(id -u\)\/local\.zano-relay\.daemon\. Trang cấu hình không đụng tới job đó\)[\s\S]*\n\nwork\n[\s\S]*local\.zano-relay\.work — đang chạy \(pid 4242\)/);
   assert.doesNotMatch(h.out.at(-1) ?? "", /81828/);
+  assert.doesNotMatch(h.out.at(-1) ?? "", /\bmake\b/, "no make advice for an npx user");
+  // not installed: the npx page command of that instance, and how the listener gets installed (QR login, or Bật lại)
+  const fresh = harness();
+  await fresh.run("--instance", "work", "instance", "status");
+  assert.match(fresh.out.at(-1) ?? "", /local\.zano-relay\.work — chưa cài \(mở trang cấu hình: npx github:vinhmdev\/zano-relay --instance work web; đăng nhập QR xong thì tiến trình nền tự cài, đã đăng nhập thì bấm Bật lại ở thẻ Nghe tin mới\)/);
+  assert.doesNotMatch(fresh.out.at(-1) ?? "", /\bmake\b/);
+  await fresh.run("instance", "status");
+  assert.match(fresh.out.at(-1) ?? "", /local\.zano-relay\.daemon — chưa cài \(mở trang cấu hình: npx github:vinhmdev\/zano-relay web;/);
   await h.run("--instance", "work", "instance", "status");
   assert.match(h.out.at(-1) ?? "", /^work\n {2}config: {4}.*instances\/work\/config\.yaml[\s\S]*cổng 8766 \(tắt\)[\s\S]*log: /);
   assert.equal((await InstanceModule.statusOf("default", { home, launchdJobState: async () => null, isPortFree: async () => true })).launchd, null);
