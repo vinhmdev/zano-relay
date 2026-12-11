@@ -40,7 +40,8 @@ Thẻ **Nghe tin mới** cho biết máy có đang nghe tin và tin cuối nhậ
 2. Trên điện thoại, mở Zalo, chọn biểu tượng quét QR, quét mã trên trang.
 3. Bấm **Đăng nhập** trên điện thoại để xác nhận.
 
-Mã QR hết hạn sau khoảng 100 giây; bấm **Tạo mã mới** để lấy mã khác. Phiên mới chỉ thay phiên cũ khi đăng nhập xong.
+Mã QR hết hạn sau khoảng 100 giây và trang tự thay mã mới, tối đa ba lần. Hết các lần đó mà chưa quét thì trang báo mã
+đã hết hạn; bấm **Tạo mã mới** để bắt đầu lại. Phiên mới chỉ thay phiên cũ khi đăng nhập xong.
 Đăng nhập xong, trên macOS trang tự cài và chạy việc nghe tin nền của instance đó.
 
 Đăng nhập lại khi đang nghe tin nền vẫn được: xong thì trang khởi động lại việc nghe tin để dùng phiên mới.

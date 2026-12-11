@@ -18,7 +18,7 @@ dùng với tài khoản thật.
 | Hồ sơ thành viên nhóm | `getGroupMembersInfo(ids[])` | Chỉ gọi cho người chưa có tên, lô 50 |
 | **Lịch sử nhóm** | `getCloudMessage(groupId, lastMsgId?, { isOld })` | ≤ 50 tin/trang, đi lùi theo `lastMsgId` + `isOld` tới khi `hasMore = 0`; server có thể lọc (`isFiltered`, `isFilteredByTimeJoin`: thường không thấy tin trước khi bạn vào nhóm, hoặc khi nhóm tắt "xem tin nhắn cũ"); mã lỗi `-69` = hết dữ liệu. **Chỉ nhóm**, không có 1-1 |
 | **Lịch sử 1-1 và nhóm từ điện thoại** | `syncMessages({ from })` (chức năng "Đồng bộ tin nhắn" của Zalo Web) | Điện thoại phải online và bấm xác nhận; listener phải đang chạy; mặc định 14 ngày gần nhất (đặt `--since` để lấy xa hơn, không giới hạn số ngày, hoặc `--since all`; chỉ có những gì **điện thoại còn lưu**; zca-js không giới hạn khoảng hay số tin, [ADR-0009](decisions/ADR-0009-phone-sync-range.md)); id thật hỏi lại Zalo bằng `decryptGlobalID` (lô 50, có giãn nhịp); id người gửi/hội thoại có thể không giải mã được (`null`, bị bỏ qua và đếm trong báo cáo); `msgType` là số (1 chữ, 31 voice, 32 ảnh, 44 video, 46 file, 49 gif; loại khác lưu `other`); tải module mã hoá wasm từ `chat.zalo.me` khi chạy |
-| Tin mới thời gian thực | `listener` sự kiện `message` (selfListen bật: có cả tin tài khoản gửi từ máy khác) | Chỉ khi `listen` đang chạy |
+| Tin mới thời gian thực | `listener` sự kiện `message` (selfListen bật: có cả tin tài khoản gửi từ máy khác) | Chỉ khi tiến trình nghe tin nền hoặc lệnh `listen` đang chạy |
 | Tin lỡ khi mất kết nối | `listener.requestOldMessages(type, lastMsgId)` → sự kiện `old_messages` (`--catch-up`) | "Best effort": số lượng/khoảng thời gian do server quyết định, zca-js không ghi giới hạn |
 | Cảm xúc | sự kiện `reaction`, `old_reactions` | |
 | Thu hồi | sự kiện `undo` | Giữ nội dung gốc nếu tin gốc đã được lưu (trước hoặc sau) |
@@ -28,7 +28,7 @@ dùng với tài khoản thật.
 **Không kéo được**
 
 - **Lịch sử 1-1 cũ từ server**: zca-js 2.4.0 không có API nào lấy lịch sử chat 1-1 theo trang. Tin 1-1 cũ chỉ có qua
-  `syncMessages` (từ điện thoại, trong phạm vi máy còn lưu) hoặc từ lúc bắt đầu chạy `listen`.
+  `syncMessages` (từ điện thoại, trong phạm vi máy còn lưu) hoặc từ lúc tiến trình nghe tin nền (hay `listen`) bắt đầu nghe.
 - `getGroupChatHistory()`: **deprecated** trong 2.4.0, vì Zalo đã gỡ endpoint `/api/group/history` (issue #356, lỗi 404).
   Không dùng.
 - **Sửa tin**: listener không có sự kiện "edit". Công cụ chỉ ghi nhận bản sửa khi cùng `msgId` được gửi lại với nội dung

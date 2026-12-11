@@ -539,7 +539,7 @@ diện: [apps/config_ui/README.md](../apps/config_ui/README.md).
 ### QA không cần Zalo
 
 ```bash
-make qa-daemon ARGS=--self-test     # tự kiểm: liệt kê 22 công cụ + annotation, đọc, sync_now, gửi chạy thử, sync_from_phone, rồi dừng
+make qa-daemon ARGS=--self-test     # tự kiểm: liệt kê 25 công cụ + annotation, đọc, sync_now, gửi chạy thử, sync_from_phone, rồi dừng
 make qa-daemon                      # chạy tới khi Ctrl+C; in URL, token, lệnh `claude mcp add` để nối agent thật vào
 make qa-daemon ARGS='--port 8799 --keep'
 make qa-daemon NAME=qa1 ARGS='--self-test --webhook --port 8801'   # chạy như instance qa1 …
@@ -610,7 +610,8 @@ src/
     notification/ webhook (tin mới + mất phiên → POST tới notify.webhook_url, hàng chờ bền trong SQLite, ADR-0004)
     (mỗi feature: index.ts + models/ services/ usecases/ adapters/ interface/ khi cần)
 migrations/                  0001_init.sql, 0002_mcp_server.sql, 0003_allowlist_bindings.sql, 0004_webhook_notifications.sql,
-                             0005_login_unavailable_streak.sql
+                             0005_login_unavailable_streak.sql, 0006_listener_kicked_incident.sql,
+                             0007_phone_sync_requests.sql đến 0010_backfill_phone_sync_run_range.sql
 docs/                        README.md (mục lục), hướng dẫn người dùng, development.md, database.md, glossary.md, domain-map.md,
                              decisions/, known-violations.md, documentation-standard.md, launchd/
 tests/                       unit/ và integration/ soi gương src/ (<tên>_test.ts), fixtures/, support/
