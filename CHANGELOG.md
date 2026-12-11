@@ -1,0 +1,43 @@
+# Nhật ký thay đổi
+
+Mọi thay đổi người dùng thấy được của Zano-relay được ghi ở đây. Định dạng theo
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), phiên bản theo [Semantic Versioning](https://semver.org/).
+
+## [Chưa phát hành]
+
+### Sửa
+
+- Đăng xuất giữa lúc trang đang kéo lịch sử từ điện thoại hoặc đang **Đồng bộ ngay** thì việc đó dừng ngay.
+- Sau khi đăng xuất, lần kéo lịch sử của tiến trình nghe tin nền không còn hiện "đang chạy" trong danh sách các lần đồng
+  bộ gần đây.
+- Khung kéo lịch sử từ điện thoại hiện đúng khoảng đã chọn, ví dụ "Khoảng: 30 ngày (từ …)".
+- Bấm **Đồng bộ ngay** khi tiến trình nghe tin nền đang kéo lịch sử hoặc đang đồng bộ thì trang nói rõ việc đó.
+
+### Đổi
+
+- Viết lại README và tài liệu trong `docs/` theo [chuẩn viết tài liệu](docs/documentation-standard.md). Tài liệu cho
+  người dùng tách thành các trang theo từng việc, có [mục lục](docs/README.md).
+
+### Thêm
+
+- `SECURITY.md` và `CHANGELOG.md`.
+
+## [0.1.0] - 2026-12-11
+
+Bản phát hành đầu tiên.
+
+### Thêm
+
+- Trang cấu hình trên máy tại `http://127.0.0.1:8760/`: đăng nhập Zalo bằng QR, đồng bộ, xem trạng thái, lấy cấu hình
+  kết nối agent.
+- Đồng bộ bạn bè, nhóm, thành viên, hội thoại và lịch sử nhóm.
+- Kéo lịch sử từ điện thoại theo số ngày, từ một ngày chọn, hoặc toàn bộ tin điện thoại còn giữ.
+- Trên macOS, sau khi đăng nhập, máy tự nghe và lưu tin mới, kể cả khi đóng trang hoặc khởi động lại máy.
+- MCP server qua stdio hoặc HTTP, hai chế độ: đầy đủ, và chỉ đọc (`--read-only`).
+- Gửi tin qua agent, mặc định tắt, có chạy thử (`dry_run`), danh sách hội thoại được gửi và giới hạn số tin.
+- Báo tin mới và mất phiên qua webhook.
+- Nhiều tài khoản Zalo trên một máy, mỗi tài khoản một instance.
+- Lệnh `stats`, `search`, `export`, `logout`, `delete-data`.
+
+[Chưa phát hành]: https://github.com/vinhmdev/zano-relay/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/vinhmdev/zano-relay/releases/tag/v0.1.0

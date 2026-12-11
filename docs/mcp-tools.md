@@ -1,0 +1,80 @@
+# Công cụ MCP
+
+Tra cứu các công cụ Zano-relay đưa cho agent qua MCP. Cách thêm Zano-relay vào agent: [Kết nối agent](connect-agent.md).
+
+## Danh sách công cụ
+
+| Nhóm | Công cụ | Ghi chú |
+|---|---|---|
+| Đọc (chỉ đọc DB) | `list_conversations`, `get_messages`, `get_message`, `search_messages`, `list_messages_in_range`, `list_active_conversations`, `list_contacts`, `get_contact`, `list_groups`, `get_group_members`, `list_attachments`, `get_stats`, `get_sync_status`, `get_archive_coverage` | Nhận id hoặc tên (không dấu, không phân biệt hoa thường); trùng tên thì trả danh sách để chọn. Phân trang bằng `next_cursor` (chỉ dùng lại với đúng công cụ và đúng điều kiện lọc đã sinh ra nó). Thời gian trả cả ISO giờ VN và epoch ms. `get_messages` từ chối `since` ≥ `until` |
+| Đồng bộ | `sync_now`, `catch_up_messages`, `sync_from_phone` | `sync_now` scope `all` / `contacts` / `groups` / `conversation` (một nhóm). Chạy ngay trong tiến trình gọi, **chỉ qua HTTP**, không mở listener; bị từ chối nếu đang có lượt sync khác. `sync_from_phone` chỉ chạy trong daemon (cần điện thoại online và bấm xác nhận). `get_sync_status` trả `listener_lease` (tiến trình đang giữ listener), `sync_states` (mốc đồng bộ từng phạm vi), `webhook` (hàng chờ webhook, URL đã che) và, cho mỗi hội thoại, lần đồng bộ cuối, tin cũ nhất/mới nhất đã lưu, theo từng nguồn |
+| Media | `list_attachments`, `get_attachment`, `download_media` | `get_attachment` tự tải tệp nếu chưa có (`download: false` để chỉ xem thông tin) và trả luôn ảnh (base64) nếu ≤ `media.inline_image_max_bytes`. `download_media` tải một tin (`message`), hoặc các tệp của một hội thoại trong khoảng `since`/`until` (`conversation`), tối đa `max_files` tệp và tổng `max_bytes` byte mỗi lần gọi (tệp đã có không tính, nên gọi lại sẽ đi tiếp tới tệp cũ hơn; khi dừng giữa chừng, truyền `next_until` làm `until` để đi tiếp). Tệp lưu ở `media.dir`, mỗi tệp ≤ `media.max_bytes`, cùng nội dung chỉ lưu một lần. Chỉ tải qua https từ `media.allowed_hosts` (mặc định `zdn.vn`, `zadn.vn`, `dlfl.vn`) và chỉ tới IP công khai |
+| Gửi (chỉ khi `send.enabled: true`) | `send_message`, `send_image`, `send_file`, `react_to_message`, `undo_message`, `mark_conversation_read` | Xem [Bật gửi tin](send-messages.md). `undo_message` **thu hồi** tin của chính tài khoản với mọi người. `send_image` nhận JPEG/PNG/WebP/GIF. `send_file` chỉ chạy trong daemon khi listener đang kết nối; Zalo không xác nhận trong 2 phút thì báo `failed` kèm "có thể đã được gửi" |
+
+Các công cụ chạy lâu (`sync_now`, `catch_up_messages`, `sync_from_phone`) chờ tối đa `wait_seconds` (mặc định 25, tối đa 55). Quá thời
+gian thì trả `status: "running"` và vẫn chạy tiếp; xem kết quả bằng `get_sync_status`.
+
+Máy chủ media được tải (`media.allowed_hosts`, mặc định `zdn.vn`, `zadn.vn`, `dlfl.vn` và tên miền con): zca-js 2.4.0 không
+ghi sẵn tên miền CDN nào, URL ảnh/tệp/video/voice/sticker đến từ dữ liệu Zalo gửi về. `zdn.vn` và `zadn.vn` lấy từ các URL
+mẫu (`f21-zpc.zdn.vn`, `video.zdn.vn`, `voice.zdn.vn`, `*.zadn.vn`). `dlfl.vn` **đã kiểm với lưu lượng Zalo thật ngày
+2026-12-09**: tệp (file) được tải từ `file-stal-*.dlfl.vn` (vd. `file-stal-2.dlfl.vn`). Máy chủ ảnh và video **chưa kiểm**.
+Tệp thật bị từ chối với `url_not_allowed` thì thêm tên miền của nó (chỉ phần tên miền, áp cho cả tên miền con):
+
+```yaml
+media:
+  allowed_hosts: [zdn.vn, zadn.vn, dlfl.vn, TÊN-MIỀN-MỚI]
+```
+
+## Đọc theo khoảng thời gian (tóm tắt hằng ngày)
+
+Ba công cụ đọc cho agent tóm tắt tin nhắn, chỉ đọc DB trên máy (không gọi Zalo, không tải tệp):
+
+| Công cụ | Trả về |
+|---|---|
+| `list_messages_in_range` | Tin của **mọi hội thoại** (hoặc một `conversation`: id, `zalo_thread_id` hay tên) gửi trong `[since, until)`. Lọc thêm `thread_type` (`user` / `group`), `order` `oldest` (mặc định, theo thứ tự thời gian) hay `newest`, `include_undone` (mặc định `true`), `limit` 1 đến 500 (mặc định 100), phân trang bằng `next_cursor`. Mỗi tin có `conversation` (`conversation_id`, `thread_type`, `zalo_thread_id`, `title`, `is_title_fallback`), `sender` (`name`, `zalo_uid`, `is_self`), `sent_at` (ISO kèm múi giờ máy, trên máy này `+07:00`, và `epoch_ms`), `kind`, `msg_type` (loại gốc của Zalo, vd. `sync:36`), `text`, `quote`, `mentions` (`zalo_uid`, `name`, `is_all`), `attachments` (chỉ `kind`, `file_name`, `size_bytes`, `has_url`; không bao giờ trả URL hay nội dung tệp) |
+| `list_active_conversations` | Hội thoại có ít nhất một tin trong `[since, until)`, mới hoạt động nhất trước: `title`, `thread_type`, `message_count`, `own_message_count` (tin tài khoản tự gửi), `first_message_at`, `last_message_at`; kèm tổng `conversation_count`, `message_count` |
+| `get_archive_coverage` | Kho tin đủ và mới tới đâu: số tin đã lưu, tin cũ nhất/mới nhất, theo từng nguồn; `archive_mode` (`shared`, hoặc `snapshot` khi `--read-only` đọc ảnh chụp, xem dưới); `is_listener_running` (có daemon đang nhận tin mới không); `periodic_sync` (`enabled` theo config, `is_active` chỉ `true` khi config bật **và** daemon đang chạy, vì đồng bộ định kỳ chỉ chạy trong daemon; không chạy thì kèm `note` nói lý do); lần đồng bộ tài khoản, đồng bộ từ điện thoại và lượt listener gần nhất (`status`, giờ bắt đầu/kết thúc, `last_done_at`, lỗi; dòng `running` không còn heartbeat được báo `stale`) |
+
+- `since` bắt buộc, `until` mặc định là bây giờ; nhận ISO 8601 có múi giờ (`2026-12-10T00:00:00+07:00`), ngày
+  (`2026-12-10` = 0 giờ giờ máy), epoch ms, hoặc tương đối (`24h`, `7d`). Mốc tương đối được cố định ở trang đầu, nên
+  mọi trang của cùng một truy vấn đọc cùng một khoảng. `since` ≥ `until` là lỗi.
+- Phân trang: `list_messages_in_range` theo vị trí `(sent_at, id)`, `list_active_conversations` theo thứ tự (offset).
+  Tin được lưu **sau** khi đã đọc (vd. đồng bộ điện thoại kéo thêm tin cũ vào khoảng đã đọc qua) không hiện lại ở trang
+  sau; đọc lại khoảng đó từ đầu, và dùng `get_archive_coverage` để nói rõ phạm vi của bản tóm tắt.
+- Chỉ đọc tin của tài khoản của instance (mỗi instance một tài khoản, ADR-0005).
+- Tin **không có chữ** (vd. `msg_type` `sync:36` từ đồng bộ điện thoại) vẫn được trả về với `text: null`, không bị bỏ.
+- Tên hội thoại: tên đặt cho hội thoại, rồi tên người liên hệ hay tên nhóm; không có tên nào thì là `zalo_thread_id`
+  và `is_title_fallback: true` (người lạ, OA chưa có trong danh bạ).
+- Chỉ có những gì đã lưu: không có daemon chạy thì tin sau `newest_message_at` có thể chưa về. Tóm tắt nên dẫn
+  `get_archive_coverage` để nói rõ phạm vi. `periodic_sync.enabled: true` chỉ là cấu hình; đồng bộ định kỳ có đang
+  chạy hay không là `periodic_sync.is_active` (cũng có trong `get_sync_status`).
+- **Allowlist và quyền gửi không lọc công cụ đọc**: mọi hội thoại đã lưu đều đọc được, như `get_messages` và
+  `search_messages` từ trước tới nay. `send.allowlist` và `send.enabled` chỉ quyết định công cụ gửi. Chế độ Cho phép /
+  Chỉ nháp / Chặn từng hội thoại mới là đề xuất ([ADR-0007](decisions/ADR-0007-local-config-ui-and-send-policy.md) §6),
+  chưa có trong mã; theo đề xuất đó, Chặn chặn gửi và báo tin, không ẩn tin khỏi công cụ đọc.
+
+## Chế độ chỉ đọc
+
+Lệnh `mcp --read-only` ([Kết nối agent](connect-agent.md#chọn-chế-độ)) chạy như sau:
+
+- Mở DB ở chế độ chỉ đọc (`file:…?mode=ro`): không migrate, không ghi. Như mọi tiến trình đọc DB chế độ WAL, SQLite có
+  thể tạo hai file `-wal`, `-shm` cạnh DB khi chưa tiến trình nào mở nó; file DB không đổi.
+- Tiến trình không được tạo file trong thư mục dữ liệu (bot chạy trong sandbox) và chưa có `-wal`/`-shm` (không ai đang
+  mở DB): mở DB dạng ảnh chụp `immutable=1` (không khoá, không tạo file nào) và ghi một dòng log; DB đổi thì tự đọc lại,
+  có daemon mở DB (có `-wal`/`-shm`) thì chuyển về `mode=ro` thường. Lý do an toàn: ghi trong `ReadOnlyDatabaseAdapter`.
+  Giới hạn: ảnh chụp không khoá, nên một lệnh đọc đang chạy đúng lúc daemon checkpoint có thể trả **dòng không nhất quán
+  hoặc lỗi SQLITE_CORRUPT** (không chỉ dữ liệu cũ) cho riêng lần gọi đó; lần gọi sau đọc lại file mới. Không ghi gì nên
+  kho tin không hỏng.
+- Có `-wal`/`-shm` nhưng tiến trình không mở được (quyền file) thì vẫn đọc ảnh chụp, nhưng **không thấy tin còn nằm trong
+  `-wal`** (tin daemon nhận từ lần checkpoint gần nhất). Khi đó ghi log WARN một lần (mỗi lần tình trạng này bắt đầu, kể
+  cả sau lúc khởi động), `get_archive_coverage` và `get_sync_status` trả `archive_mode: "snapshot"`, và ghi chú của
+  `get_archive_coverage` mở đầu bằng `WARNING: … recent messages may be missing` thay cho "current up to now"
+  (`get_sync_status` có `archive_warning`). Bình thường `archive_mode` là `"shared"`.
+- Chỉ có các công cụ đọc ở bảng trên (14 công cụ, nhóm "Đọc"). Không có `sync_now`, `catch_up_messages`,
+  `sync_from_phone`, `get_attachment`, `download_media`, và không có công cụ gửi nào kể cả khi `send.enabled: true`.
+  Không bao giờ đăng nhập Zalo, không đụng `session.json`.
+- Chưa có DB (chưa đăng nhập và đồng bộ) hoặc DB còn migration chưa áp dụng thì thoát mã 78 kèm lệnh cần chạy
+  (`npx github:vinhmdev/zano-relay db:migrate`, hoặc chạy daemon một lần); với instance có tên, lệnh kèm
+  `--instance TÊN`.
+- Hướng dẫn gửi cho agent (instructions của server) mở đầu bằng câu "READ-ONLY server".
+- Dùng được với `--instance TÊN` và `--http` như `mcp` thường.

@@ -1,0 +1,81 @@
+# Trang cấu hình
+
+Trang cấu hình là trang web chạy trên chính máy này, để đăng nhập Zalo, đồng bộ, xem trạng thái và lấy cấu hình kết nối
+agent. Một tiến trình phục vụ mọi instance (mỗi instance một tài khoản Zalo, xem [Nhiều tài khoản Zalo](multiple-accounts.md)).
+
+## Mở và tắt trang
+
+```bash
+npx github:vinhmdev/zano-relay web
+```
+
+Lệnh in địa chỉ `http://127.0.0.1:8760/`, mở trình duyệt và chạy tới khi bấm Ctrl+C hoặc nút **Tắt trang** ở cuối trang.
+Trong lúc lệnh chạy, mở thêm tab hay tải lại trang bao nhiêu lần cũng được, và lưu địa chỉ làm bookmark được.
+
+Tắt trang không dừng việc nghe tin nền. Trang chỉ nghe trên `127.0.0.1`, máy khác không mở được.
+
+| Tuỳ chọn | Tác dụng |
+|---|---|
+| `--port CỔNG` | Dùng cổng khác (1024 đến 65535). Cổng 8760 đang bận thì lệnh báo lỗi và thoát, không tự đổi cổng |
+| `--no-open` | Không tự mở trình duyệt, chỉ in địa chỉ |
+| `--instance TÊN` (đặt trước `web`) | Mở màn hình của instance `TÊN` trước |
+
+Ví dụ:
+
+```bash
+npx github:vinhmdev/zano-relay --instance cong-viec web --port 8790 --no-open
+```
+
+## Tổng quan
+
+Mục **Tổng quan** cho biết trạng thái nghe tin nền, phiên đăng nhập, sự cố đang mở, lần đồng bộ cuối, webhook và quyền
+gửi tin đọc từ `config.yaml`.
+
+Thẻ **Nghe tin mới** cho biết máy có đang nghe tin và tin cuối nhận lúc nào. Thẻ báo dừng hoặc chưa cài thì bấm
+**Bật lại**. Trang không có nút dừng nghe tin; muốn dừng thì đăng xuất. Chi tiết: [Nghe tin nền](background-listener.md).
+
+## Đăng nhập
+
+1. Mở mục **Đăng nhập**. Trang hiện mã QR.
+2. Trên điện thoại, mở Zalo, chọn biểu tượng quét QR, quét mã trên trang.
+3. Bấm **Đăng nhập** trên điện thoại để xác nhận.
+
+Mã QR hết hạn sau khoảng 100 giây; bấm **Tạo mã mới** để lấy mã khác. Phiên mới chỉ thay phiên cũ khi đăng nhập xong.
+Đăng nhập xong, trên macOS trang tự cài và chạy việc nghe tin nền của instance đó.
+
+Đăng nhập lại khi đang nghe tin nền vẫn được: xong thì trang khởi động lại việc nghe tin để dùng phiên mới.
+
+**Đăng xuất** dừng việc nghe tin nền và xoá phiên Zalo trên máy. Tin nhắn đã lưu vẫn còn.
+
+## Đồng bộ
+
+- **Đồng bộ ngay** lấy bạn bè, nhóm, thành viên và lịch sử nhóm. Lần sau đi tiếp từ chỗ lần trước dừng.
+- **Kéo lịch sử từ điện thoại** lấy cả tin 1-1 mà điện thoại còn giữ. Chọn số ngày gần đây (gõ số bất kỳ, hoặc chọn
+  7, 30, 90, 365), chọn từ một ngày, hoặc chọn toàn bộ lịch sử. Bấm xong thì xác nhận trên điện thoại. Trang hiện tiến
+  độ trong lúc kéo; tải lại trang hay mở tab khác vẫn thấy lần kéo đang chạy.
+- Danh sách các lần đồng bộ gần đây ghi kết quả từng lần, kể cả lần kéo bị lỗi hay bị huỷ, kèm lý do.
+
+Mỗi lúc chỉ một lượt đồng bộ chạy. Bấm khi đang có lượt khác thì trang báo lượt nào đang chạy; chờ lượt đó xong rồi bấm
+lại. Đăng xuất giữa lúc kéo từ điện thoại thì lần kéo dừng ngay. Giới hạn của việc kéo từ điện thoại:
+[Giới hạn và rủi ro](limits-and-risks.md).
+
+## Kết nối
+
+Mục **Kết nối** có hai phần:
+
+- **Ứng dụng agent**: ứng dụng nào trên máy đã có Zano-relay, đoạn cấu hình MCP để dán, nút **Sao chép**. Với kết nối
+  HTTP, trang luôn che token; lấy đoạn cấu hình đầy đủ bằng lệnh in ra terminal:
+
+  ```bash
+  npx github:vinhmdev/zano-relay agent-app snippet ỨNG-DỤNG --transport http
+  ```
+
+  Thay `ỨNG-DỤNG` bằng tên ứng dụng hiện trên trang.
+- **Báo tin (webhook)**: URL webhook đang đặt, đã che. Cách đặt: [Báo tin mới qua webhook](webhook.md).
+
+Hai phần này hiện chỉ để xem. Muốn đổi thì sửa `config.yaml` hoặc tệp cấu hình của ứng dụng agent.
+
+## Bảo mật của trang
+
+Trang chỉ nghe trên `127.0.0.1` và kiểm tiêu đề `Host`, `Origin`, `Sec-Fetch-Site` của mọi lệnh ghi. Trang không dùng
+cookie, không mở CORS và có CSP. Token HTTP và URL webhook không bao giờ hiện đầy đủ trên trang.
