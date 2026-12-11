@@ -15,7 +15,8 @@ function describeGroup(g: StoredGroup): Record<string, unknown> {
 function register(server: McpServer, ctx: McpToolContext): void {
   server.registerTool("list_groups", {
     title: "List groups",
-    description: "Liệt kê nhóm Zalo. Lists the Zalo groups this account knows (groups it is still in first). "
+    description: "Liệt kê nhóm Zalo. Lists the Zalo groups this account knows (groups it is still in first): group_id, name, "
+      + "total_member, is_member (false once the account left). Use get_group_members for one group's description and members. "
       + "`query` filters by name ignoring accents and case. Paginate with next_cursor.",
     inputSchema: {
       query: z.string().max(200).optional().describe("filter by name, accent- and case-insensitive"),
@@ -33,8 +34,10 @@ function register(server: McpServer, ctx: McpToolContext): void {
 
   server.registerTool("get_group_members", {
     title: "Get group members",
-    description: "Xem thành viên của một nhóm. Lists a group's members with their role (owner, admin, member). "
-      + "`group` is a group_id, a Zalo group id or a name (accent/case-insensitive; an ambiguous name returns candidates).",
+    description: "Xem thông tin và thành viên của một nhóm. Returns the group (name, description, total_member, whether the account "
+      + "is still in it) and its members with their role (owner, admin, member). "
+      + "`group` is a group_id, a Zalo group id or a name (accent/case-insensitive; an ambiguous name returns candidates). "
+      + "To read the group's messages: get_messages with the group name.",
     inputSchema: {
       group: z.string().min(1).describe("group_id, zalo_group_id or name"),
       include_former: z.boolean().default(false).describe("also list members who left"),
@@ -51,7 +54,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     const offset = Number(decodeCursor(cursor, ["offset"], scope)?.offset ?? 0);
     const rows = usecase.members(r.value.id, { activeOnly: !include_former, limit: limit + 1, offset });
     return ok({
-      group: describeGroup(r.value),
+      group: { ...describeGroup(r.value), description: r.value.description },
       members: rows.slice(0, limit).map((m) => ({ contact_id: m.contactId, zalo_uid: m.zaloUid, name: m.name, role: m.role, active: m.isActive })),
       next_cursor: rows.length > limit ? encodeCursor({ offset: offset + limit }, scope) : null,
     });

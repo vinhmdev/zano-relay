@@ -75,7 +75,7 @@ Tuỳ chọn thêm vào `args`, mỗi phần tử một chuỗi riêng:
 | `"--port", "CỔNG"` | sau `"mcp"` | Cổng cho `--http`. Mặc định là `http.port`, 8765 |
 
 Cấu hình cho Claude Code, Codex, Cursor, bot Orca và nhiều tài khoản: [Kết nối agent](docs/connect-agent.md).
-Danh sách công cụ MCP: [Công cụ MCP](docs/mcp-tools.md).
+Agent đọc tin, tìm tin không dấu, xem danh bạ, nhóm và trạng thái đồng bộ qua [Công cụ MCP](docs/mcp-tools.md).
 
 ## Đăng xuất và xoá dữ liệu
 

@@ -1,4 +1,5 @@
 import type { Db } from "../../../../core/database/database_adapter.ts";
+import type { MessageSearchFilter } from "../models/message_search_filter_model.ts";
 
 type Row = Record<string, unknown>;
 
@@ -13,7 +14,7 @@ export class MessageSearchRepository {
   }
 
   /** `fts` is an FTS5 MATCH expression built by SearchQueryService.toFtsQuery (never raw user text). */
-  searchMessages(fts: string, limit = 20, includeUndone = true, opts: { offset?: number; conversationId?: number | null } = {}): Row[] {
+  searchMessages(fts: string, limit = 20, includeUndone = true, opts: MessageSearchFilter = {}): Row[] {
     return this.db.prepare(`
       SELECT m.id, m.sent_at, c.thread_type, m.conversation_id, m.sender_zalo_uid, m.is_self, m.kind,
              COALESCE(c.title, cu.display_name, cg.name, c.zalo_thread_id) AS conversation,
@@ -26,7 +27,14 @@ export class MessageSearchRepository {
       LEFT JOIN users u ON u.id = m.sender_user_id
       WHERE messages_fts MATCH :q ${includeUndone ? "" : "AND m.is_deleted = 0"}
         AND (:conv IS NULL OR m.conversation_id = :conv)
-      ORDER BY bm25(messages_fts), m.sent_at DESC, m.id DESC
-      LIMIT :limit OFFSET :offset`).all({ q: fts, limit, conv: opts.conversationId ?? null, offset: opts.offset ?? 0 });
+        AND (:type IS NULL OR c.thread_type = :type)
+        AND (:sender IS NULL OR m.sender_zalo_uid = :sender)
+        AND (:since IS NULL OR m.sent_at >= :since)
+        AND (:until IS NULL OR m.sent_at < :until)
+      ORDER BY ${opts.order === "newest" ? "" : "bm25(messages_fts), "}m.sent_at DESC, m.id DESC
+      LIMIT :limit OFFSET :offset`).all({
+      q: fts, limit, offset: opts.offset ?? 0, conv: opts.conversationId ?? null, type: opts.threadType ?? null,
+      sender: opts.senderZaloUid ?? null, since: opts.since ?? null, until: opts.until ?? null,
+    });
   }
 }

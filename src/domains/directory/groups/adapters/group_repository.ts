@@ -1,7 +1,7 @@
 import type { Db } from "../../../../core/database/database_adapter.ts";
 import type { Group } from "../models/group_model.ts";
 import type { GroupMemberRole } from "../models/group_member_model.ts";
-import type { StoredGroup, StoredGroupMember } from "../models/stored_group_model.ts";
+import type { StoredContactGroup, StoredGroup, StoredGroupMember } from "../models/stored_group_model.ts";
 import { SqlValueService } from "../../../../core/database/sql_value_service.ts";
 
 const { textOrNull } = SqlValueService;
@@ -125,5 +125,22 @@ export class GroupRepository {
       contactId: Number(r.user_id), zaloUid: String(r.zalo_uid), name: String(r.name),
       role: String(r.role) as GroupMemberRole, isActive: Number(r.is_active) === 1,
     }));
+  }
+
+  /** The groups a contact is an active member of, groups the account is still in first, with the contact's role. */
+  listGroupsOfContact(contactId: number, limit: number): StoredContactGroup[] {
+    const rows = this.db.prepare(`
+      SELECT g.id, g.zalo_group_id, COALESCE(g.name, g.zalo_group_id) AS name, g.description, g.total_member, g.is_member, gm.role
+      FROM group_members gm JOIN chat_groups g ON g.id = gm.group_id
+      WHERE gm.user_id = ? AND gm.is_active = 1
+      ORDER BY g.is_member DESC, name COLLATE NOCASE, g.id
+      LIMIT ?`).all(contactId, limit) as Row[];
+    return rows.map((r) => ({ group: toStoredGroup(r), role: String(r.role) as GroupMemberRole }));
+  }
+
+  /** How many groups a contact is an active member of. */
+  countGroupsOfContact(contactId: number): number {
+    const r = this.db.prepare("SELECT COUNT(*) AS n FROM group_members WHERE user_id = ? AND is_active = 1").get(contactId) as Row;
+    return Number(r.n);
   }
 }

@@ -9,6 +9,8 @@ export interface MessageRangeQuery {
   /** one conversation, or null for all of them */
   conversationId: number | null;
   threadType: ThreadType | null;
+  /** only messages sent by this Zalo uid, or null for every sender */
+  senderZaloUid: string | null;
   /** oldest = chronological (a transcript to summarise), newest = most recent first */
   order: "oldest" | "newest";
   includeUndone: boolean;

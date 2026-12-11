@@ -38,6 +38,12 @@ const MAX_HTTP_BODY_BYTES = 4 * 1024 * 1024;
 const NO_LISTENER: ListenerControl = { ownedHere: () => false, ready: () => false, requestCatchUp: () => false };
 
 const INSTRUCTIONS = "Zano-relay: archive (local SQLite) of the owner's own Zalo account. Read tools never contact Zalo. "
+  + "Read Zalo data ONLY through these tools; never open or query the SQLite database file yourself: the tools apply the schema, "
+  + "names, undone messages, accent-insensitive search and paging for you. Which tool: chats and their last message time "
+  + "list_conversations; one chat get_messages; everything in a time range list_messages_in_range (per chat counts: "
+  + "list_active_conversations); text search search_messages (filters: conversation, sender, thread_type, since/until); people "
+  + "list_contacts / get_contact (with their groups); groups list_groups / get_group_members; one message get_message; files "
+  + "list_attachments; how complete and fresh the archive is get_archive_coverage, get_sync_status. "
   + "Conversations, contacts and groups can be named by id or by name without accents (ambiguous names return candidates). "
   + "Timestamps are ISO 8601 with the local UTC offset plus epoch_ms. Pass next_cursor back unchanged to page. "
   + "Write tools exist only when the owner enabled sending; they are allow-listed, rate-limited, paced and audited, and "

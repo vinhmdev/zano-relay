@@ -267,6 +267,7 @@ export class MessageRepository {
       WHERE m.account_id = :account AND m.sent_at >= :since AND m.sent_at < :until
         ${opts.conversationId === null ? "" : "AND m.conversation_id = :conv"}
         ${opts.threadType ? "AND c.thread_type = :type" : ""}
+        ${opts.senderZaloUid === null ? "" : "AND m.sender_zalo_uid = :sender"}
         AND (:del = 1 OR m.is_deleted = 0)
         AND (:aSent IS NULL OR ${newest
     ? "m.sent_at < :aSent OR (m.sent_at = :aSent AND m.id < :aId)"
@@ -281,6 +282,7 @@ export class MessageRepository {
       aSent: opts.after?.sentAt ?? null, aId: opts.after?.id ?? null, limit: opts.limit,
       ...(opts.conversationId === null ? {} : { conv: opts.conversationId }),
       ...(opts.threadType ? { type: opts.threadType } : {}),
+      ...(opts.senderZaloUid === null ? {} : { sender: opts.senderZaloUid }),
     }) as Row[];
     return rows.map(toStoredMessage);
   }

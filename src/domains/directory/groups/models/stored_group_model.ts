@@ -19,3 +19,9 @@ export interface StoredGroupMember {
   role: GroupMemberRole;
   isActive: boolean;
 }
+
+/** A group one contact is an active member of, with that contact's role in it. */
+export interface StoredContactGroup {
+  group: StoredGroup;
+  role: GroupMemberRole;
+}

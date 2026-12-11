@@ -22,6 +22,12 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 
 - `SECURITY.md` và `CHANGELOG.md`.
 - Báo lỗ hổng bảo mật riêng tư qua nút **Report a vulnerability** ở tab Security của repo.
+- Công cụ MCP `search_messages` lọc được theo người gửi, loại hội thoại (người hay nhóm), khoảng ngày, và xếp tin mới
+  nhất trước.
+- `list_messages_in_range` lọc được tin của một người gửi.
+- `get_contact` kèm các nhóm người đó đang ở và vai trò; `get_group_members` kèm mô tả nhóm. `list_contacts` tìm được
+  theo username.
+- Hướng dẫn của MCP server bảo agent đọc Zalo qua công cụ, không mở thẳng file SQLite.
 
 ## [0.1.0] - 2026-12-11
 

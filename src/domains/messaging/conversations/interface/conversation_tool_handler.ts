@@ -24,7 +24,9 @@ function register(server: McpServer, ctx: McpToolContext): void {
     title: "List conversations",
     description: "Liệt kê hội thoại (1-1 và nhóm) đã lưu, mới hoạt động nhất trước. Lists stored Zalo conversations, most recent activity first. "
       + "`query` filters by name ignoring accents and case (\"nguyen van a\" matches \"Nguyễn Văn A\"). "
-      + "Use conversation_id from the result in get_messages and other tools. Paginate with next_cursor.",
+      + "Each has conversation_id, thread_type (user = a person, group), name and last_message_at. The archive keeps no read/unread "
+      + "state. Use conversation_id (or the name) in get_messages to read one; list_active_conversations gives message counts in a time "
+      + "range. Paginate with next_cursor.",
     inputSchema: {
       query: z.string().max(200).optional().describe("name filter, accent/case-insensitive"),
       thread_type: z.enum(["user", "group"]).optional().describe("user = 1-1, group = group chat"),

@@ -2,7 +2,7 @@ import type { Db } from "../../../../core/database/database_adapter.ts";
 import { TextMatchService } from "../../../../core/text/text_match_service.ts";
 import { MAX_CANDIDATES, type Resolution } from "../../../../shared/lookup/resolution_model.ts";
 import { GroupRepository } from "../adapters/group_repository.ts";
-import type { StoredGroup } from "../models/stored_group_model.ts";
+import type { StoredContactGroup, StoredGroup } from "../models/stored_group_model.ts";
 
 /** Group by internal id, Zalo group id, or name (accent/case-insensitive); ties come back as candidates. */
 export class ResolveGroupUseCase {
@@ -32,6 +32,11 @@ export class ResolveGroupUseCase {
 
   members(groupId: number, opts: { activeOnly: boolean; limit: number; offset: number }) {
     return this.groups.listMembers(groupId, opts);
+  }
+
+  /** The groups a contact is an active member of (at most `limit`), and how many there are in all. */
+  groupsOfContact(contactId: number, limit: number): { groups: StoredContactGroup[]; total: number } {
+    return { groups: this.groups.listGroupsOfContact(contactId, limit), total: this.groups.countGroupsOfContact(contactId) };
   }
 
   /** Groups, member-of first; with `query`, matching names only, best first. */

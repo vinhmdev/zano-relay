@@ -16,7 +16,7 @@ import { MessageMapper } from "../../../src/domains/messaging/messages/index.ts"
 import { ListenerLeaseRepository } from "../../../src/domains/sync/listener_leases/index.ts";
 import { SyncRunRepository } from "../../../src/domains/sync/sync_runs/index.ts";
 import { IngestPayloadUseCase } from "../../../src/domains/sync/ingest/index.ts";
-import { FRIEND_A, GROUP_ID, MSG, OWN_ID, phoneSync, STRANGER, T0, userMsg } from "../../fixtures/zalo_payload_fixture.ts";
+import { FRIEND_A, FRIEND_B, GROUP_ID, MSG, OWN_ID, phoneSync, STRANGER, T0, userMsg } from "../../fixtures/zalo_payload_fixture.ts";
 import { count, memoryDb, one, tempDir } from "../../support/database_fixture.ts";
 import { isolatedHome } from "../../support/home_fixture.ts";
 import { callTool, connectInMemory, loadTestConfig, photoAt, SEND_ON, seedArchive, testContext } from "../../support/mcp_fixture.ts";
@@ -190,6 +190,95 @@ describe("MCP tools (in-memory transport)", () => {
       assert.ok((search.data.results as unknown[]).length >= 1);
       const stats = await callTool(s.mcp, "get_stats");
       assert.equal(stats.isError, false);
+    } finally {
+      await s.done();
+    }
+  });
+
+  test("the server instructions send agents to the read tools, never to the SQLite file", async () => {
+    const s = await setup();
+    try {
+      const text = s.mcp.getInstructions() ?? "";
+      assert.match(text, /never open or query the SQLite database file yourself/);
+      for (const tool of ARCHIVE_TOOLS.filter((t) => t !== "get_stats")) assert.ok(text.includes(tool), `instructions name ${tool}`);
+    } finally {
+      await s.done();
+    }
+  });
+
+  test("search_messages narrows by sender, thread type, conversation and [since, until); newest order; accents either way", async () => {
+    let now = T0 + 3_600_000;
+    const s = await setup("", [], { now: () => now });
+    try {
+      type Hit = { message_id: number; text: string; thread_type: string; sender: { zalo_uid: string; is_self: boolean }; sent_at: { epoch_ms: number } };
+      const search = async (args: Record<string, unknown>) => {
+        const r = await callTool(s.mcp, "search_messages", { query: "nhe", ...args });
+        assert.equal(r.isError, false, JSON.stringify(r.data));
+        return r.data.results as Hit[];
+      };
+      const all = await search({});
+      assert.ok(all.length >= 3, JSON.stringify(all));
+      // typed with or without accents, the same messages
+      assert.deepEqual((await search({ query: "nhé" })).map((m) => m.message_id).sort(), all.map((m) => m.message_id).sort());
+      const fromDat = await search({ sender: "nguyen van dat" });
+      assert.ok(fromDat.length >= 1);
+      assert.deepEqual(fromDat, all.filter((m) => m.sender.zalo_uid === FRIEND_A));
+      const own = await search({ sender: OWN_ID, thread_type: "user" });
+      assert.deepEqual(own.map((m) => m.text).sort(), ["Ok, cuối tuần nhé", "Đi chứ, đặt vé nhé"]);
+      assert.ok(own.every((m) => m.sender.is_self));
+      const groups = await search({ thread_type: "group" });
+      assert.deepEqual(groups, all.filter((m) => m.thread_type === "group"));
+      assert.deepEqual(await search({ conversation: "gia dinh" }), groups.filter((m) => m.text.includes("gia đình")));
+      // conversation and thread_type together: a name is resolved within that thread type
+      assert.deepEqual(await search({ conversation: "nguyen van dat", thread_type: "user" }), all.filter((m) => m.thread_type === "user"));
+      const mismatch = await callTool(s.mcp, "search_messages", { query: "nhe", conversation: "gia dinh", thread_type: "user" });
+      assert.equal(mismatch.data.not_found, true);
+      const window = await search({ since: String(T0 + 480_000), until: String(T0 + 600_000) });
+      assert.deepEqual(window.map((m) => m.text), ["Ok, cuối tuần nhé"]);
+      const newest = await search({ order: "newest" });
+      assert.deepEqual(newest.map((m) => m.sent_at.epoch_ms), [...newest.map((m) => m.sent_at.epoch_ms)].sort((a, b) => b - a));
+      // the first page fixes the window (relative since, and until = now): a later clock and a newer match do not shift page 2
+      const p1 = await callTool(s.mcp, "search_messages", { query: "nhe", since: "2h", order: "newest", limit: 1 });
+      assert.equal((p1.data.results as Hit[])[0]?.message_id, newest[0]?.message_id);
+      now += 3_600_000;
+      new IngestPayloadUseCase(s.db, s.accountId).message(MessageMapper.fromZaloMessage(userMsg("8000000000555", { content: "Mai gặp nhé", ts: String(now - 60_000) }), "listen", OWN_ID));
+      const p2 = await callTool(s.mcp, "search_messages", { query: "nhe", since: "2h", order: "newest", limit: 1, cursor: p1.data.next_cursor });
+      assert.notDeepEqual((p1.data.results as Hit[])[0]?.message_id, (p2.data.results as Hit[])[0]?.message_id);
+      assert.equal((p2.data.results as Hit[])[0]?.message_id, newest[1]?.message_id);
+      // mistakes are errors with what to do next, not empty results
+      const ingest = new IngestPayloadUseCase(s.db, s.accountId);
+      ingest.conversationFor("user", "7001000000000000777", "Nguyễn Văn Đức");
+      const amb = await callTool(s.mcp, "search_messages", { query: "nhe", sender: "nguyen van" });
+      assert.equal(amb.data.ambiguous, true);
+      assert.equal((amb.data.candidates as unknown[]).length, 2);
+      assert.equal((await callTool(s.mcp, "search_messages", { query: "nhe", sender: "không ai cả" })).data.not_found, true);
+      const inverted = await callTool(s.mcp, "search_messages", { query: "nhe", since: "2026-12-02", until: "2026-12-01" });
+      assert.match(String(inverted.data.error), /since .* phải trước until/);
+      assert.equal((await callTool(s.mcp, "search_messages", { query: "nhe", since: "hôm qua" })).isError, true);
+      const future = await callTool(s.mcp, "search_messages", { query: "nhe", since: String(now + 60_000) });
+      assert.match(String(future.data.error), /since .* phải trước until \(bây giờ\)/);
+    } finally {
+      await s.done();
+    }
+  });
+
+  test("get_contact lists the contact's groups with their role; get_group_members has the description; list_contacts matches the Zalo name", async () => {
+    const s = await setup();
+    try {
+      const dat = await callTool(s.mcp, "get_contact", { contact: "nguyen van dat" });
+      assert.equal(dat.isError, false);
+      assert.equal(dat.data.group_count, 1);
+      assert.deepEqual((dat.data.groups as unknown[]).map((g) => pick(g, "name", "role", "is_member")), [{ name: "Gia đình 🏡", role: "admin", is_member: true }]);
+      const bich = await callTool(s.mcp, "get_contact", { contact: "Trần Thị Bích" });
+      assert.deepEqual((bich.data.groups as Array<{ name: string }>).map((g) => g.name), ["Đội bóng"]);
+      const group = await callTool(s.mcp, "get_group_members", { group: "doi bong" });
+      assert.equal((group.data.group as { description: string }).description, "Nhóm gia đình");
+      s.db.prepare("UPDATE users SET display_name = 'Anh Đạt' WHERE zalo_uid = ?").run(FRIEND_A);
+      const byZaloName = await callTool(s.mcp, "list_contacts", { query: "nguyen van dat" });
+      assert.deepEqual((byZaloName.data.contacts as Array<{ name: string }>).map((c) => c.name), ["Anh Đạt"]);
+      s.db.prepare("UPDATE users SET username = 'bich.tran' WHERE zalo_uid = ?").run(FRIEND_B);
+      const byUsername = await callTool(s.mcp, "list_contacts", { query: "bich.tran" });
+      assert.deepEqual((byUsername.data.contacts as Array<{ name: string }>).map((c) => c.name), ["Trần Thị Bích"]);
     } finally {
       await s.done();
     }
@@ -761,6 +850,23 @@ const SINCE = "2026-12-01T07:59:00+07:00"; // T0 - 1 min
 const UNTIL = String(T0 + 3_600_000); // epoch ms
 
 describe("MCP read tools for a time range (daily summary)", () => {
+  test("list_messages_in_range keeps one sender's messages across conversations; an unknown sender is an error", async () => {
+    const s = await setup();
+    try {
+      type Row = { sender: { zalo_uid: string }; conversation: { thread_type: string } };
+      const all = (await callTool(s.mcp, "list_messages_in_range", { since: SINCE, until: UNTIL })).data.messages as Row[];
+      const dat = (await callTool(s.mcp, "list_messages_in_range", { since: SINCE, until: UNTIL, sender: "Nguyễn Văn Đạt" })).data.messages as Row[];
+      assert.deepEqual(dat, all.filter((m) => m.sender.zalo_uid === FRIEND_A));
+      assert.deepEqual(new Set(dat.map((m) => m.conversation.thread_type)), new Set(["user", "group"]), "1-1 and group messages");
+      const stranger = (await callTool(s.mcp, "list_messages_in_range", { since: SINCE, until: UNTIL, sender: "le khach", thread_type: "group" })).data.messages as Row[];
+      assert.ok(stranger.length >= 1 && stranger.every((m) => m.sender.zalo_uid === STRANGER));
+      const none = await callTool(s.mcp, "list_messages_in_range", { since: SINCE, until: UNTIL, sender: "không ai cả" });
+      assert.equal(none.data.not_found, true);
+    } finally {
+      await s.done();
+    }
+  });
+
   test("list_messages_in_range: every conversation, oldest first, with conversation, sender, kind, msg_type, quote, mentions, attachment metadata; empty text kept", async () => {
     const s = await setupRange();
     try {
@@ -983,6 +1089,8 @@ describe("MCP read-only mode (mcp --read-only)", () => {
         ["list_active_conversations", { since: SINCE, until: UNTIL }], ["list_contacts", {}], ["get_contact", { contact: "Nguyễn Văn Đạt" }],
         ["list_groups", {}], ["get_group_members", { group: "gia dinh" }], ["get_stats", {}], ["get_sync_status", {}],
         ["get_sync_status", { conversation: "gia dinh" }], ["get_archive_coverage", {}], ["list_attachments", { conversation: FRIEND_A }],
+        ["search_messages", { query: "nhé", sender: "Nguyễn Văn Đạt", thread_type: "group", since: SINCE, until: UNTIL, order: "newest" }],
+        ["list_messages_in_range", { since: SINCE, until: UNTIL, sender: "le khach" }], ["list_attachments", { message: "8000000000004" }],
       ];
       assert.deepEqual([...new Set(calls.map(([n]) => n))].sort(), [...ARCHIVE_TOOLS].sort(), "every archive tool is called");
       for (const [name, args] of calls) {

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { TimeService } from "../../../../core/time/time_service.ts";
 import type { McpToolContext } from "../../../../shared/mcp/mcp_tool_context_model.ts";
 import { READ_ONLY_TOOL as READ_ONLY, ToolResultService } from "../../../../shared/mcp/tool_result_service.ts";
+import { describeContact, ResolveContactUseCase } from "../../../directory/contacts/index.ts";
 import { describeConversation, ResolveConversationUseCase, type Conversation } from "../../conversations/index.ts";
 import type { StoredMessage } from "../models/stored_message_model.ts";
 import { GetMessageUseCase } from "../usecases/get_message_usecase.ts";
@@ -51,6 +52,30 @@ function describeMessageConversation(c: Conversation): Record<string, unknown> {
 const RANGE_SINCE = "start of the range, inclusive: ISO 8601 with offset (2026-12-10T00:00:00+07:00), a date (local midnight), epoch ms, or relative like 24h, 7d";
 const RANGE_UNTIL = "end of the range, exclusive (same formats); default now";
 
+const SENDER = "only messages sent by this person: contact_id, zalo_uid or name (display name, Zalo name or username; accent/case-insensitive). "
+  + "The account's own messages: its zalo_uid (get_archive_coverage accounts[].zalo_uid)";
+
+/** The Zalo uid of the `sender` argument, or the error to return (not found, or ambiguous with candidates). */
+function readSender(ctx: McpToolContext, sender: string | undefined): { zaloUid: string | null } | { error: CallToolResult } {
+  if (sender === undefined) return { zaloUid: null };
+  const r = resolved(new ResolveContactUseCase(ctx.db).execute(sender), "người gửi", sender, describeContact);
+  return "error" in r ? r : { zaloUid: r.value.zaloUid };
+}
+
+/** Optional [since, until) bounds (either may be absent), or the error to return. */
+function readOptionalRange(since: string | undefined, until: string | undefined, now: number): { since: number | null; until: number | null } | { error: CallToolResult } {
+  let from: number | null;
+  let to: number | null;
+  try {
+    from = since === undefined ? null : TimeService.parseTime(since, now);
+    to = until === undefined ? null : TimeService.parseTime(until, now);
+  } catch (err) {
+    return { error: fail(`since/until: ${(err as Error).message}`) };
+  }
+  if (from !== null && to !== null && from >= to) return { error: fail(`since (${since}) phải trước until (${until})`) };
+  return { since: from, until: to };
+}
+
 /** [since, until) from the tool arguments, or the error to return. */
 function readRange(since: string, until: string | undefined, now: number): { since: number; until: number } | { error: CallToolResult } {
   let from: number;
@@ -74,12 +99,14 @@ function register(server: McpServer, ctx: McpToolContext): void {
       + "only: never contacts Zalo, never downloads media. Each message carries its conversation (id, thread_type user/group, title), "
       + "sender (name, zalo_uid, is_self), sent_at, kind and raw msg_type, text, quote, mentions and attachment metadata (kind, file name, "
       + "size, has_url). Messages without text (e.g. msg_type sync:36) are returned with text null, not dropped. Covers only what is stored: "
-      + "check get_archive_coverage for how fresh the archive is. Paginate with next_cursor.",
+      + "check get_archive_coverage for how fresh the archive is. `sender` keeps only one person's messages (e.g. what someone said "
+      + "this week, in any chat). Paginate with next_cursor.",
     inputSchema: {
       since: z.string().min(1).describe(RANGE_SINCE),
       until: z.string().optional().describe(RANGE_UNTIL),
       conversation: z.string().optional().describe("only this conversation: conversation_id, zalo_thread_id or name (accent/case-insensitive)"),
       thread_type: z.enum(["user", "group"]).optional().describe("only 1-1 (user) or only group conversations"),
+      sender: z.string().min(1).optional().describe(SENDER),
       order: z.enum(["oldest", "newest"]).default("oldest").describe("oldest = chronological (default), newest = most recent first"),
       include_undone: z.boolean().default(true).describe("include messages the sender recalled (thu hồi), marked undone: true"),
       limit: z.number().int().min(1).max(500).default(100).describe("page size, 1–500 (default 100)"),
@@ -87,10 +114,12 @@ function register(server: McpServer, ctx: McpToolContext): void {
     },
     annotations: READ_ONLY,
   }, (args) => {
-    const { since, until, conversation, thread_type, order, include_undone, limit, cursor } = args;
+    const { since, until, conversation, thread_type, sender, order, include_undone, limit, cursor } = args;
     const scope = { tool: "list_messages_in_range", args };
     const range = readRange(since, until, ctx.now());
     if ("error" in range) return range.error;
+    const author = readSender(ctx, sender);
+    if ("error" in author) return author.error;
     let conversationId: number | null = null;
     if (conversation) {
       const r = resolved(new ResolveConversationUseCase(ctx.db).execute(conversation, thread_type), "hội thoại", conversation, describeConversation);
@@ -101,7 +130,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     // a relative or omitted bound moves with the clock: the first page fixes it, so later pages read the same range
     const fixed = pos && typeof pos.since === "number" && typeof pos.until === "number" ? { since: pos.since, until: pos.until } : range;
     const page = new ListMessagesInRangeUseCase(ctx.db).execute({
-      ...fixed, conversationId, threadType: thread_type ?? null, order, includeUndone: include_undone, limit,
+      ...fixed, conversationId, threadType: thread_type ?? null, senderZaloUid: author.zaloUid, order, includeUndone: include_undone, limit,
       after: pos ? { sentAt: Number(pos.sentAt), id: Number(pos.id) } : null,
     });
     return ok({
@@ -159,7 +188,9 @@ function register(server: McpServer, ctx: McpToolContext): void {
     title: "Get messages of a conversation",
     description: "Đọc tin nhắn của một hội thoại. Reads a conversation's messages as a transcript (oldest → newest within a page), "
       + "starting from the newest; next_cursor walks back to older messages. `conversation` is a conversation_id, a Zalo thread id "
-      + "or a name (accent/case-insensitive; an ambiguous name returns candidates). Undone (recalled / thu hồi) messages are marked undone.",
+      + "or a name (accent/case-insensitive; an ambiguous name returns candidates); find one with list_conversations. `since`/`until` "
+      + "limit it to a date range. Undone (recalled / thu hồi) messages are marked undone. To read oldest first across a range, use "
+      + "list_messages_in_range with `conversation`.",
     inputSchema: {
       conversation: z.string().min(1).describe("conversation_id, zalo_thread_id or name"),
       limit: z.number().int().min(1).max(200).default(50).describe("page size, 1–200 (default 50)"),
@@ -192,7 +223,8 @@ function register(server: McpServer, ctx: McpToolContext): void {
 
   server.registerTool("get_message", {
     title: "Get one message",
-    description: "Xem chi tiết một tin nhắn. Returns one message with its quote, attachments (use ordinal with get_attachment) and reactions. "
+    description: "Xem chi tiết một tin nhắn. Returns one message with its sender, quote (and the quoted message_id), mentions, attachments "
+      + "(kind, file name, size; list_attachments with `message` adds dimensions and whether a local copy exists) and reactions. "
       + "`message` is a message_id from another tool, or a Zalo msgId / cliMsgId.",
     inputSchema: { message: z.string().min(1).describe("message_id, or Zalo msgId / cliMsgId") },
     annotations: READ_ONLY,
@@ -204,28 +236,47 @@ function register(server: McpServer, ctx: McpToolContext): void {
 
   server.registerTool("search_messages", {
     title: "Search messages",
-    description: "Tìm tin nhắn theo nội dung (tìm kiếm toàn văn, không cần gõ dấu). Full-text search over stored message text, "
-      + "accent-insensitive (\"da nang\" finds \"Đà Nẵng\"). Optional `conversation` (id, Zalo id or name) narrows the search. "
-      + "Best matches first; paginate with next_cursor.",
+    description: "Tìm tin nhắn theo nội dung (tìm kiếm toàn văn, không cần gõ dấu). Full-text search over stored message text. "
+      + "Accent-insensitive both ways: \"da nang\" and \"Đà Nẵng\" both find \"Đà Nẵng\" and \"da nang\" (đ = d); every word must "
+      + "appear, the last word also matches as a prefix (\"hop dong\" finds \"hợp đồng\"). Narrow it by `conversation` (a person's 1-1 chat "
+      + "or a group, by id or name), `thread_type`, `sender` (who wrote it, in any chat) and `since`/`until`. Best matches first, or "
+      + "`order: newest` (stable across pages); paginate with next_cursor.",
     inputSchema: {
-      query: z.string().min(1).max(500).describe("text to find in message content, accent- and case-insensitive"),
-      conversation: z.string().optional().describe("conversation_id, zalo_thread_id or name"),
+      query: z.string().min(1).max(500).describe("words to find in message text, accent- and case-insensitive; every word must appear"),
+      conversation: z.string().optional().describe("only this conversation: conversation_id, zalo_thread_id or name (a person or a group)"),
+      thread_type: z.enum(["user", "group"]).optional().describe("only 1-1 (user) or only group conversations"),
+      sender: z.string().min(1).optional().describe(SENDER),
+      since: z.string().optional().describe("only messages sent at/after this time: ISO 8601, a date (local midnight), epoch ms, or relative like 24h, 7d"),
+      until: z.string().optional().describe("only messages sent before this time (same formats); default now, fixed by the first page"),
+      order: z.enum(["relevance", "newest"]).default("relevance").describe("relevance = best matches first (default), newest = most recent first"),
       limit: z.number().int().min(1).max(100).default(20).describe("page size, 1–100 (default 20)"),
       include_undone: z.boolean().default(true).describe("also return messages the sender recalled (thu hồi), marked undone: true (default true)"),
       cursor: z.string().optional().describe("next_cursor from the previous call of this tool with the same arguments; omit for the first page"),
     },
     annotations: READ_ONLY,
   }, (args) => {
-    const { query, conversation, limit, include_undone, cursor } = args;
+    const { query, conversation, thread_type, sender, since, until, order, limit, include_undone, cursor } = args;
     const scope = { tool: "search_messages", args };
+    const range = readOptionalRange(since, until, ctx.now());
+    if ("error" in range) return range.error;
+    const author = readSender(ctx, sender);
+    if ("error" in author) return author.error;
     let conversationId: number | null = null;
     if (conversation) {
-      const r = resolved(new ResolveConversationUseCase(ctx.db).execute(conversation), "hội thoại", conversation, describeConversation);
+      const r = resolved(new ResolveConversationUseCase(ctx.db).execute(conversation, thread_type), "hội thoại", conversation, describeConversation);
       if ("error" in r) return r.error;
       conversationId = r.value.id;
     }
-    const offset = Number(decodeCursor(cursor, ["offset"], scope)?.offset ?? 0);
-    const rows = SearchMessagesUseCase.execute(ctx.db, query, limit + 1, include_undone, { offset, conversationId });
+    const pos = decodeCursor(cursor, ["offset", "until"], scope);
+    const offset = Number(pos?.offset ?? 0);
+    // the first page fixes the range, until included (default now), so a relative bound or a message stored in the range
+    // between pages cannot shift the offset. order newest is then stable; relevance (bm25) scores use the whole index, so a
+    // message stored anywhere between pages may still reorder close hits
+    const fixed = pos ? { since: typeof pos.since === "number" ? pos.since : null, until: Number(pos.until) } : { since: range.since, until: range.until ?? ctx.now() };
+    if (fixed.since !== null && fixed.since >= fixed.until) return fail(`since (${since}) phải trước until (${until ?? "bây giờ"})`);
+    const rows = SearchMessagesUseCase.execute(ctx.db, query, limit + 1, include_undone, {
+      offset, conversationId, threadType: thread_type ?? null, senderZaloUid: author.zaloUid, since: fixed.since, until: fixed.until, order,
+    });
     if (rows.length === 0 && offset === 0 && !/[\p{L}\p{N}]/u.test(query)) return fail("query phải chứa chữ hoặc số");
     const page = rows.slice(0, limit);
     return ok({
@@ -240,7 +291,9 @@ function register(server: McpServer, ctx: McpToolContext): void {
         sent_at: timestamp(Number(m.sent_at)),
         ...(Number(m.is_undone) === 1 ? { undone: true } : {}),
       })),
-      next_cursor: rows.length > limit ? encodeCursor({ offset: offset + limit }, scope) : null,
+      next_cursor: rows.length > limit
+        ? encodeCursor({ offset: offset + limit, until: fixed.until, ...(fixed.since === null ? {} : { since: fixed.since }) }, scope)
+        : null,
     });
   });
 }
