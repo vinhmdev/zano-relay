@@ -114,12 +114,11 @@ export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onRef
 
   const daemonState = status.daemon.state ?? "unknown";
   // why "chưa cài" / "không rõ" when launchd does have a job with this label, as the CLI says it (QA f61147f finding 4)
-  const install = `make daemon-install${status.is_default === false ? ` NAME=${status.name}` : ""}`;
   const daemonReason =
     daemonState === "not_installed" && status.daemon.is_label_used_elsewhere === true
-      ? "Nhãn launchd này đang được một bản cài khác dùng (config hoặc thư mục dữ liệu khác, vd. HOME khác), nên không phải của instance này. "
-        // daemon-install boots out whatever job holds the label: never offered as the fix here (QA 51b7e43 finding 2)
-        + `Xem: launchctl print gui/$(id -u)/${status.daemon.launchd_label ?? "<nhãn>"}. Đừng chạy ${install} nếu đó là daemon đang dùng: lệnh đó gỡ job đó và thay bằng instance này.`
+      ? "Nhãn launchd này đang được một bản cài khác dùng (config hoặc thư mục dữ liệu khác, vd. HOME khác), nên không phải của instance này, "
+        // installing boots out whatever job holds the label: never offered as the fix here (QA 51b7e43 finding 2)
+        + `và trang không đụng tới job đó. Xem: launchctl print gui/$(id -u)/${status.daemon.launchd_label ?? "<nhãn>"}.`
       : daemonState === "unknown" && status.daemon.is_job_unreadable === true
         ? "Không đọc được nhãn launchd này chạy config nào (launchctl print lỗi hoặc thiếu tham số), nên không khởi động lại nó từ trang này."
         : null;

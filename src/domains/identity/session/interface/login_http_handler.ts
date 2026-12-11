@@ -148,13 +148,14 @@ function routes(deps: LoginHttpDeps): UiRoute[] {
             + `(launchctl print lỗi hoặc không cho biết đủ tham số), nên không khởi động lại nó. Xem: launchctl print gui/$(id -u)/${label}`);
         }
         if (!job.state?.loaded) {
-          const installCommand = `make daemon-install${ctx.config.instance.isDefault ? "" : ` NAME=${ctx.name}`}`;
           // a job with this label that runs another config (another HOME, --config, --data-dir) is never touched (QA F1),
-          // and never the install advice: daemon-install boots out whatever job holds the label (QA 51b7e43 finding 2)
+          // and never install advice: installing boots out whatever job holds the label (QA 51b7e43 finding 2). The fix
+          // is the page's own action (Bật lại = POST …/daemon/install, ADR-0008), never a make target an npx user lacks.
           throw new UiHttpError(409, "daemon_not_installed", job.isLabelUsedElsewhere
             ? `Tiến trình nền của instance này chưa được cài: nhãn launchd ${label} đang được một bản cài khác dùng (config hoặc thư mục dữ liệu `
-              + `khác, vd. HOME khác), nên không khởi động lại nó. Xem: launchctl print gui/$(id -u)/${label}. ${installCommand} sẽ gỡ job đó và thay bằng instance này.`
-            : `Tiến trình nền (launchd ${label}) chưa được cài, nên không có gì để khởi động lại. Cài bằng: ${installCommand}, hoặc chạy tay: make daemon.`);
+              + `khác, vd. HOME khác), nên trang không đụng tới job đó. Xem: launchctl print gui/$(id -u)/${label}.`
+            : `Tiến trình nền (launchd ${label}) chưa được cài, nên không có gì để khởi động lại. Bấm Bật lại ở thẻ Nghe tin mới để cài và chạy nó; `
+              + "chưa đăng nhập thì đăng nhập bằng mã QR trước, tiến trình nền tự cài khi đăng nhập xong.");
         }
         if (isRefused(ctx)) {
           // the rule of can_restart_daemon: a daemon restarted on a session Zalo refused cannot log in (QA 51b7e43)

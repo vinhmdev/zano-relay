@@ -238,7 +238,7 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
       </main>
       <footer class="app__footer muted small">
         <p>
-          Trang chạy trên máy này. Tắt bằng nút dưới đây hoặc Ctrl+C trong terminal đã chạy <code>make web</code>.
+          Trang chạy trên máy này. Tắt bằng nút dưới đây hoặc Ctrl+C trong terminal đã chạy <code>npx github:vinhmdev/zano-relay web</code>.
         </p>
         <UiShutdownScreen
           uiProcess={wiring.uiProcess}

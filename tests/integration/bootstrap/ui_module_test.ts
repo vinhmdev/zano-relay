@@ -261,7 +261,8 @@ test("Tắt trang: POST /shutdown answers, then `web` closes and exits 0; the sa
         const message = (err as Error).message;
         assert.match(message, new RegExp(`^Cổng ${port} đang bị một chương trình khác dùng`));
         assert.ok(message.includes(`lsof -nP -iTCP:${port} -sTCP:LISTEN`), message);
-        assert.match(message, /npx github:vinhmdev\/zano-relay web --port <cổng> \(hoặc make web PORT=<cổng>\)\.$/);
+        assert.match(message, /npx github:vinhmdev\/zano-relay web --port <cổng>\.$/);
+        assert.doesNotMatch(message, /\bmake\b/, "an npx user has no clone: no make advice");
         // never send the owner to whatever holds the port: it may be a lookalike page (ADR-0007 §3)
         assert.doesNotMatch(message, /https?:\/\/|127\.0\.0\.1|localhost/);
         return CliModule.exitCodeFor(err) === 78;
@@ -269,7 +270,8 @@ test("Tắt trang: POST /shutdown answers, then `web` closes and exits 0; the sa
     }
     const off = await call(port, "POST", "/api/v1/shutdown", { body: {} });
     assert.equal(off.status, 202, off.body);
-    assert.match(str(off.json?.message), /make web/);
+    assert.match(str(off.json?.message), /Mở lại bằng npx github:vinhmdev\/zano-relay web\.$/);
+    assert.doesNotMatch(str(off.json?.message), /\bmake\b/);
     await running;
     assert.equal(exits.at(-1), 0, "exit 0, like Ctrl+C");
     assert.match(out.at(-1) ?? "", /Đã tắt trang cấu hình/);
@@ -373,6 +375,14 @@ test("login: QR shown, scanned, new session saved (0600) with no backup; the dae
     const refused = await s.api("POST", "/instances/default/login", {});
     assert.equal(refused.status, 409);
     assert.equal(refused.json?.error?.code, "session_valid_use_force");
+    // another live process holds login.lock (a terminal `login`, another page): named in npx terms, never make
+    const lockFile = path.join(DATA_DIR, "login.lock");
+    fs.writeFileSync(lockFile, JSON.stringify({ pid: process.ppid }), { mode: 0o600 });
+    const held = await s.api("POST", "/instances/default/login", { force: true });
+    assert.equal(held.json?.error?.code, "login_in_progress");
+    assert.match(str(held.json?.error?.message), new RegExp(`\\(pid ${process.ppid}: trang cấu hình ở tab khác hoặc lệnh login trong terminal\\)`));
+    assert.doesNotMatch(str(held.json?.error?.message), /\bmake\b/);
+    fs.rmSync(lockFile);
     const started = await s.api("POST", "/instances/default/login", { force: true });
     assert.equal(started.status, 202, started.body);
     assert.equal((await s.api("POST", "/instances/default/login", { force: true })).json?.error?.code, "login_in_progress");
@@ -410,7 +420,9 @@ test("login: QR shown, scanned, new session saved (0600) with no backup; the dae
     const r = await none.api("POST", "/instances/default/daemon/restart", {});
     assert.equal(r.status, 409);
     assert.equal(r.json?.error?.code, "daemon_not_installed");
-    assert.match(str(r.json?.error?.message), /make daemon-install/);
+    // the page's own action, not a make target an npx user does not have
+    assert.match(str(r.json?.error?.message), /Bấm Bật lại ở thẻ Nghe tin mới để cài và chạy nó; chưa đăng nhập thì đăng nhập bằng mã QR trước/);
+    assert.doesNotMatch(str(r.json?.error?.message), /\bmake\b/);
     assert.deepEqual(none.kicks, []);
   } finally {
     await none.server.close();
@@ -465,8 +477,8 @@ test("F1: the live label of another HOME, config or data dir is never this insta
       assert.equal(restart.status, 409, why);
       assert.equal(restart.json?.error?.code, "daemon_not_installed", why);
       assert.match(str(restart.json?.error?.message), /đang được một bản cài khác dùng/, why);
-      assert.doesNotMatch(str(restart.json?.error?.message), /Cài bằng: make daemon-install/, `${why}: never the advice that would replace that job (QA 51b7e43 finding 2)`);
-      assert.match(str(restart.json?.error?.message), /make daemon-install sẽ gỡ job đó/, why);
+      assert.match(str(restart.json?.error?.message), /nên trang không đụng tới job đó\. Xem: launchctl print gui\/\$\(id -u\)\/local\.zano-relay\.daemon\.$/, why);
+      assert.doesNotMatch(str(restart.json?.error?.message), /\bmake\b|Bật lại|daemon-install/, `${why}: never advice that would replace that job (QA 51b7e43 finding 2)`);
       assert.deepEqual(s.kicks, [], `${why}: never kickstarted`);
     } finally {
       await s.server.close();

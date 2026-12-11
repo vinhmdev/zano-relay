@@ -111,7 +111,7 @@ function assertOwner(owner: string, name: string, dataDir: string): void {
 function assertCreated(instance: Pick<InstanceLayout, "name" | "isDefault" | "configFile">): void {
   if (instance.isDefault || fs.existsSync(instance.configFile)) return;
   throw new ConfigError(`Instance "${instance.name}" chưa có (không có ${instance.configFile}); không tạo gì cả. `
-    + `Tạo bằng: make instance-create NAME=${instance.name} (hoặc ${NPX_COMMAND} instance create ${instance.name}); xem các instance đang có: make instances.`);
+    + `Tạo bằng: ${NPX_COMMAND} instance create ${instance.name}; xem các instance đang có: ${NPX_COMMAND} instances.`);
 }
 
 /** Folder names under `root` that are valid instance names (sorted). */

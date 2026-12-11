@@ -110,7 +110,7 @@ export class RunQrLoginUseCase {
       throw new SessionStillValidError("Instance này đã có phiên đăng nhập. Đăng nhập lại (force) sẽ thay phiên đó khi đăng nhập xong; phiên cũ không được giữ lại.");
     }
     const holder = LoginLockAdapter.acquire(this.paths.dataDir);
-    if (holder !== null) throw new LoginInProgressError(`Đang có một lần đăng nhập QR khác cho instance này (pid ${holder}, ví dụ \`make login\`); chờ nó xong rồi thử lại.`);
+    if (holder !== null) throw new LoginInProgressError(`Đang có một lần đăng nhập QR khác cho instance này (pid ${holder}: trang cấu hình ở tab khác hoặc lệnh login trong terminal); chờ nó xong rồi thử lại.`);
     this.state = { ...IDLE, status: "waiting_scan" };
     this.succeededAt = null;
     this.png = null;

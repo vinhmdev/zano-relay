@@ -14,6 +14,9 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 - Bấm **Đồng bộ ngay** khi tiến trình nghe tin nền đang kéo lịch sử hoặc đang đồng bộ thì trang nói rõ việc đó.
 - `instance create`, `instance status` và `instances` chỉ lệnh dạng `npx github:vinhmdev/zano-relay …`, không còn bảo chạy
   `make`. Sau khi tạo instance, lệnh nói rõ trên macOS trang cấu hình tự cài tiến trình nghe tin nền khi đăng nhập QR xong.
+- Trang cấu hình và các thông báo lỗi không còn bảo chạy `make`: tắt trang, cổng bận, instance chưa tạo, đăng nhập QR
+  đang chạy ở nơi khác và `send_file` qua stdio chỉ lệnh `npx github:vinhmdev/zano-relay …`. Khởi động lại tiến trình nền
+  khi nó chưa được cài thì trang bảo bấm **Bật lại** ở thẻ **Nghe tin mới**.
 
 ### Đổi
 

@@ -410,7 +410,7 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
     if (method === "GET" && rest === "/instances") return json(await listInstances());
     if (method === "POST" && rest === "/shutdown") {
       o.log.info("Trang yêu cầu tắt (nút Tắt trang); đang tắt trang cấu hình…");
-      return json({ message: `Đã tắt trang cấu hình. Mở lại bằng ${CLI_NAME} web (hoặc make web).` }, 202);
+      return json({ message: `Đã tắt trang cấu hình. Mở lại bằng ${CLI_NAME} web.` }, 202);
     }
     if (method === "GET" && rest === "/agent-apps") return json({ apps: AgentAppModule.listApps(agentApps()) });
     if (method === "GET" && rest === "/agent-apps/orca/bots") return json(await AgentAppModule.listOrcaBots(agentApps()));
@@ -545,7 +545,7 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
         // never "open that address": whatever holds the port may be another user's lookalike page (ADR-0007 §3)
         ? new ConfigError(`Cổng ${o.port} đang bị một chương trình khác dùng, nên trang cấu hình không mở được. `
           + `Xem chương trình nào giữ cổng: lsof -nP -iTCP:${o.port} -sTCP:LISTEN. Trang không tự đổi cổng; `
-          + `chọn cổng khác: ${CLI_NAME} web --port <cổng> (hoặc make web PORT=<cổng>).`)
+          + `chọn cổng khác: ${CLI_NAME} web --port <cổng>.`)
         : err);
     });
     server.listen(o.port, "127.0.0.1", () => resolve());
@@ -614,7 +614,7 @@ function register(program: Command, cli: CliDeps): void {
         });
       });
       await server.close();
-      cli.out(`Đã tắt trang cấu hình. Mở lại: ${CLI_NAME} web (hoặc make web).`);
+      cli.out(`Đã tắt trang cấu hình. Mở lại: ${CLI_NAME} web.`);
       cli.exit(0);
     });
 }

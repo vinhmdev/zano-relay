@@ -66,7 +66,8 @@ describe("AppModule: a plain URL, no ticket and no token (ADR-0007 §3 as amende
     // the page does not know whether the daemon runs: it only says the daemon is not affected (QA f61147f finding 2)
     expect(off.textContent).toContain("Tiến trình nền (daemon) không bị ảnh hưởng.");
     expect(off.textContent).not.toMatch(/vẫn chạy/);
-    expect(off.textContent).toContain("make web");
+    expect(off.textContent).toContain("npx github:vinhmdev/zano-relay web");
+    expect(off.textContent).not.toMatch(/\bmake\b/);
     const shutdown = requests.find((request) => request.url === "/api/v1/shutdown");
     expect(shutdown?.method).toBe("POST");
     expect(shutdown?.headers["content-type"]).toBe("application/json");

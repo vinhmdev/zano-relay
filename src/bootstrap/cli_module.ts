@@ -256,7 +256,7 @@ function registerServerCommands(program: Command, deps: CliDeps): void {
       const g = cmd.optsWithGlobals<{ instance?: string; config?: string; dataDir?: string }>();
       const instance = AppConfig.resolveInstance({ instance: g.instance });
       // a named instance needs a unique port and its data-dir marker: `instance create` does both (ADR-0005)
-      if (!instance.isDefault) throw new ConfigError(`Instance "${instance.name}": dùng \`${NPX_COMMAND} instance create ${instance.name}\` (hoặc make instance-create NAME=${instance.name}) thay cho init-config.`);
+      if (!instance.isDefault) throw new ConfigError(`Instance "${instance.name}": dùng \`${NPX_COMMAND} instance create ${instance.name}\` thay cho init-config.`);
       const target = AppConfig.configPath({ instance: g.instance, config: g.config });
       // the same rule as every command (the file being written has no data_dir yet), written out as an
       // absolute path so every process reads the same database

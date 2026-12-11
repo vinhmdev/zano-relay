@@ -15,7 +15,7 @@ export function UiOffScreen({ isStoppedHere }: UiOffScreenProps) {
           Tiến trình nền (daemon) không bị ảnh hưởng.
         </p>
         <p>
-          Mở lại: chạy <code>npx github:vinhmdev/zano-relay web</code> (hoặc <code>make web</code>) trong terminal, rồi tải lại trang này.
+          Mở lại: chạy <code>npx github:vinhmdev/zano-relay web</code> trong terminal, rồi tải lại trang này.
         </p>
         <p>
           <button type="button" class="button" onClick={() => globalThis.location?.reload()}>

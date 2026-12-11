@@ -18,7 +18,7 @@ export interface ApiClientOptions {
   fetchFn?: typeof fetch;
 }
 
-const NETWORK_ERROR_MESSAGE = "Không kết nối được tới trang cấu hình: có thể nó đã tắt (Ctrl+C hoặc Tắt trang). Mở lại bằng npx github:vinhmdev/zano-relay web (hoặc make web).";
+const NETWORK_ERROR_MESSAGE = "Không kết nối được tới trang cấu hình: có thể nó đã tắt (Ctrl+C hoặc Tắt trang). Mở lại bằng npx github:vinhmdev/zano-relay web.";
 
 function readErrorBody(body: unknown): { code: string | null; message: string | null } {
   if (typeof body !== "object" || body === null || !("error" in body)) return { code: null, message: null };

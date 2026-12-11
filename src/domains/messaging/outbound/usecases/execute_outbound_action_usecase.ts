@@ -339,7 +339,7 @@ export class ExecuteOutboundActionUseCase {
       // upload callback and never times out), so only a connected listener lease holder can finish them
       if (!this.deps.listenerReady()) {
         throw new OutboundRefusedError("send_file cần listener đang kết nối: Zalo báo tải tệp xong qua websocket. Gửi qua MCP HTTP của daemon "
-          + "(`make daemon`) khi daemon đã kết nối, không qua stdio");
+          + "(tiến trình nghe tin nền, bật http.enabled trong config.yaml) khi daemon đã kết nối, không qua stdio");
       }
       timeoutMs = this.deps.uploadTimeoutMs ?? UPLOAD_CONFIRM_TIMEOUT_MS;
     }

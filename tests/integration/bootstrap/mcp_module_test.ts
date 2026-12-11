@@ -498,6 +498,9 @@ describe("MCP write tools: allowlist, dry run, limits, audit, pacing", () => {
       const stdio = await callTool(s.mcp, "send_file", { conversation: "nguyen van dat", path: path.join(uploads, "report.pdf") });
       assert.equal(stdio.data.status, "refused");
       assert.match(String(stdio.data.reason), /daemon/);
+      // what an npx user can do (turn on the daemon's HTTP), never a make target
+      assert.match(String(stdio.data.reason), /bật http\.enabled trong config\.yaml/);
+      assert.doesNotMatch(String(stdio.data.reason), /\bmake\b/);
       owned = true;
       // owner but the websocket is down (reconnecting): refused, never a hang (review important 2)
       const down = await callTool(s.mcp, "send_file", { conversation: "nguyen van dat", path: path.join(uploads, "report.pdf") });

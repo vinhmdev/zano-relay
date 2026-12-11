@@ -127,7 +127,7 @@ test("instance create scaffolds config (0600, own port, sending and webhook off)
   await rejectsConfig(/Instance mặc định đã có sẵn/, "instance", "create", "default");
   assert.equal(fs.existsSync(cfgFile("third")), false);
   // init-config points named instances at `instance create`
-  await rejectsConfig(/instance create work/, "--instance", "work", "init-config");
+  await rejectsConfig(/dùng `npx github:vinhmdev\/zano-relay instance create work` thay cho init-config\.$/, "--instance", "work", "init-config");
   // --force rewrites the config, keeps the port choice explicit
   await h.run("instance", "create", "work", "--port", "8790", "--force");
   assert.match(h.out.at(-1) ?? "", /Đã ghi đè instance "work"/);
@@ -321,7 +321,7 @@ test("an instance that was never created is refused by every command (typo, stra
   reset();
   const h = harness();
   await h.run("instance", "create", "cong-viec");
-  const missing = (e: unknown) => e instanceof ConfigError && /Instance "cong-vec" chưa có/.test(e.message) && /make instance-create NAME=cong-vec/.test(e.message);
+  const missing = (e: unknown) => e instanceof ConfigError && /Instance "cong-vec" chưa có/.test(e.message) && /Tạo bằng: npx github:vinhmdev\/zano-relay instance create cong-vec; xem các instance đang có: npx github:vinhmdev\/zano-relay instances\./.test(e.message) && !/\bmake\b/.test(e.message);
   for (const cmd of [["stats"], ["login"], ["daemon"]]) {
     await assert.rejects(h.run("--instance", "cong-vec", ...cmd), missing, cmd.join(" "));
   }

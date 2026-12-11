@@ -100,8 +100,8 @@ describe("InstanceStatusScreen (ADR-0007 §12.2)", () => {
     };
     const label = "local.zano-relay.daemon";
     expect(await show({ launchd_label: label, state: "not_installed", is_label_used_elsewhere: true })).toBe(
-      "Nhãn launchd này đang được một bản cài khác dùng (config hoặc thư mục dữ liệu khác, vd. HOME khác), nên không phải của instance này. "
-        + "Xem: launchctl print gui/$(id -u)/local.zano-relay.daemon. Đừng chạy make daemon-install nếu đó là daemon đang dùng: lệnh đó gỡ job đó và thay bằng instance này.",
+      "Nhãn launchd này đang được một bản cài khác dùng (config hoặc thư mục dữ liệu khác, vd. HOME khác), nên không phải của instance này, "
+        + "và trang không đụng tới job đó. Xem: launchctl print gui/$(id -u)/local.zano-relay.daemon.",
     );
     expect(await show({ launchd_label: label, state: "unknown", is_job_unreadable: true })).toBe(
       "Không đọc được nhãn launchd này chạy config nào (launchctl print lỗi hoặc thiếu tham số), nên không khởi động lại nó từ trang này.",
