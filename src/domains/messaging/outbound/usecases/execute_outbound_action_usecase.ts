@@ -338,8 +338,8 @@ export class ExecuteOutboundActionUseCase {
       // video/other uploads complete over the websocket (zca-js uploadAttachment.js waits for the
       // upload callback and never times out), so only a connected listener lease holder can finish them
       if (!this.deps.listenerReady()) {
-        throw new OutboundRefusedError("send_file cần listener đang kết nối: Zalo báo tải tệp xong qua websocket. Gửi qua MCP HTTP của daemon "
-          + "(tiến trình nghe tin nền, bật http.enabled trong config.yaml) khi daemon đã kết nối, không qua stdio");
+        throw new OutboundRefusedError("send_file cần listener đang kết nối: Zalo báo tải tệp xong qua websocket, nên chỉ chạy trong daemon (tiến trình nghe tin nền). "
+          + "Bật http.enabled trong config.yaml, khởi động lại tiến trình nghe tin nền, rồi cho agent gọi MCP qua HTTP thay vì stdio");
       }
       timeoutMs = this.deps.uploadTimeoutMs ?? UPLOAD_CONFIRM_TIMEOUT_MS;
     }

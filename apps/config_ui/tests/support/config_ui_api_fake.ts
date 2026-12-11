@@ -408,7 +408,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       }
       if (method === "POST" && segments.length === 1 && segments[0] === "shutdown") {
         isOff = true;
-        return json(202, { message: "Đã tắt trang cấu hình. Mở lại bằng npx github:vinhmdev/zano-relay web (hoặc make web)." });
+        return json(202, { message: "Đã tắt trang cấu hình. Mở lại bằng npx github:vinhmdev/zano-relay web." });
       }
 
       if (method === "GET" && segments.length === 1 && segments[0] === "instances") {

@@ -274,7 +274,8 @@ test("Tắt trang: POST /shutdown answers, then `web` closes and exits 0; the sa
     assert.doesNotMatch(str(off.json?.message), /\bmake\b/);
     await running;
     assert.equal(exits.at(-1), 0, "exit 0, like Ctrl+C");
-    assert.match(out.at(-1) ?? "", /Đã tắt trang cấu hình/);
+    assert.match(out.at(-1) ?? "", /Đã tắt trang cấu hình\. Mở lại: npx github:vinhmdev\/zano-relay web\.$/);
+    assert.doesNotMatch(out.at(-1) ?? "", /\bmake\b/);
     await assert.rejects(call(port, "GET", "/api/v1/instances"), "the port is free again");
   }
   assert.equal(exits.length, 2);
@@ -380,7 +381,7 @@ test("login: QR shown, scanned, new session saved (0600) with no backup; the dae
     fs.writeFileSync(lockFile, JSON.stringify({ pid: process.ppid }), { mode: 0o600 });
     const held = await s.api("POST", "/instances/default/login", { force: true });
     assert.equal(held.json?.error?.code, "login_in_progress");
-    assert.match(str(held.json?.error?.message), new RegExp(`\\(pid ${process.ppid}: trang cấu hình ở tab khác hoặc lệnh login trong terminal\\)`));
+    assert.match(str(held.json?.error?.message), new RegExp(`\\(pid ${process.ppid}: một trang cấu hình khác đang chạy, hoặc lệnh login, logout hay delete-data trong terminal\\)`));
     assert.doesNotMatch(str(held.json?.error?.message), /\bmake\b/);
     fs.rmSync(lockFile);
     const started = await s.api("POST", "/instances/default/login", { force: true });
@@ -420,12 +421,35 @@ test("login: QR shown, scanned, new session saved (0600) with no backup; the dae
     const r = await none.api("POST", "/instances/default/daemon/restart", {});
     assert.equal(r.status, 409);
     assert.equal(r.json?.error?.code, "daemon_not_installed");
-    // the page's own action, not a make target an npx user does not have
-    assert.match(str(r.json?.error?.message), /Bấm Bật lại ở thẻ Nghe tin mới để cài và chạy nó; chưa đăng nhập thì đăng nhập bằng mã QR trước/);
+    // a saved session Zalo has not refused: the card offers Bật lại, so the advice is the page's own action, never make
+    assert.match(str(r.json?.error?.message), /chưa được cài, nên không có gì để khởi động lại\. Bấm Bật lại ở thẻ Nghe tin mới để cài và chạy nó\.$/);
     assert.doesNotMatch(str(r.json?.error?.message), /\bmake\b/);
+    // no session: the card has no Bật lại (needs_login), so the advice is the QR login that installs the listener
+    const sessionFile = path.join(DATA_DIR, "session.json");
+    fs.renameSync(sessionFile, `${sessionFile}.aside`);
+    try {
+      const noSession = await none.api("POST", "/instances/default/daemon/restart", {});
+      assert.equal(noSession.json?.error?.code, "daemon_not_installed");
+      assert.match(str(noSession.json?.error?.message), /Đăng nhập bằng mã QR trước: tiến trình nền tự cài khi đăng nhập xong\.$/);
+      assert.doesNotMatch(str(noSession.json?.error?.message), /Bật lại|\bmake\b/);
+    } finally {
+      fs.renameSync(`${sessionFile}.aside`, sessionFile);
+    }
     assert.deepEqual(none.kicks, []);
   } finally {
     await none.server.close();
+  }
+  // no launchd (not macOS): the card says unsupported and install is refused, so the advice is the CLI daemon
+  const noLaunchd = await start({ launchd: null });
+  try {
+    const r = await noLaunchd.api("POST", "/instances/default/daemon/restart", {});
+    assert.equal(r.status, 409);
+    assert.equal(r.json?.error?.code, "daemon_not_installed");
+    assert.match(str(r.json?.error?.message), /Chạy tay: npx github:vinhmdev\/zano-relay daemon\.$/);
+    assert.doesNotMatch(str(r.json?.error?.message), /Bật lại|\bmake\b/);
+    assert.deepEqual(noLaunchd.kicks, []);
+  } finally {
+    await noLaunchd.server.close();
   }
 });
 

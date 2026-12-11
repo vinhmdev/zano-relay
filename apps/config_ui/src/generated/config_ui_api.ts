@@ -15,7 +15,7 @@ export interface paths {
         put?: never;
         /**
          * Stop the `web` server gracefully (the page's "Tắt trang" button; same as Ctrl+C in the terminal)
-         * @description Answers first, then stops: running work (sync, login, phone sync) is aborted at its next step, the databases close and the `web` process exits 0. Start it again with `make web` or `zano-relay web`.
+         * @description Answers first, then stops: running work (sync, login, phone sync) is aborted at its next step, the databases close and the `web` process exits 0. Start it again with `npx github:vinhmdev/zano-relay web`.
          */
         post: {
             parameters: {

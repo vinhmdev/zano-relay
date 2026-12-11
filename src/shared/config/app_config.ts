@@ -313,7 +313,7 @@ function exampleConfigYaml(dataDir: string, token: string = randomBytes(32).toSt
   const label = instance?.launchdLabel ?? DEFAULT_LAUNCHD_LABEL;
   const header = named
     ? `# Zano-relay, instance "${named.name}" (một tài khoản Zalo riêng; DB, phiên, cổng, nhãn launchd ${named.launchdLabel} riêng; ADR-0005).
-# Lệnh cho instance này: thêm --instance ${named.name} (hoặc ZANO_RELAY_INSTANCE=${named.name}, hoặc make ... NAME=${named.name}).
+# Lệnh cho instance này: thêm --instance ${named.name} (hoặc ZANO_RELAY_INSTANCE=${named.name}).
 `
     : "";
   const defaultDir = named ? named.dataDir : "~/.local/share/zano-relay";

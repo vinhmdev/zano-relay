@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { LaunchdJobState } from "../../../../core/process/launchd_adapter.ts";
+import { ProductNameConfig } from "../../../../shared/config/product_name_config.ts";
 import { UiHttpError, UiResponseService } from "../../../../shared/ui/ui_response_service.ts";
 import type { UiInstanceContext, UiRoute } from "../../../../shared/ui/ui_route_model.ts";
 import { ListAccountsUseCase } from "../../account/index.ts";
@@ -149,13 +150,20 @@ function routes(deps: LoginHttpDeps): UiRoute[] {
         }
         if (!job.state?.loaded) {
           // a job with this label that runs another config (another HOME, --config, --data-dir) is never touched (QA F1),
-          // and never install advice: installing boots out whatever job holds the label (QA 51b7e43 finding 2). The fix
-          // is the page's own action (Bật lại = POST …/daemon/install, ADR-0008), never a make target an npx user lacks.
+          // and never install advice: installing boots out whatever job holds the label (QA 51b7e43 finding 2). Otherwise
+          // the advice is what the Nghe tin mới card offers in the same state (daemon_launchd_module describe): the CLI
+          // daemon without launchd, a QR login without a usable session, else Bật lại (POST …/daemon/install, ADR-0008).
+          const hasSession = CheckSessionUseCase.execute(ctx.config.paths.sessionFile) === "saved";
           throw new UiHttpError(409, "daemon_not_installed", job.isLabelUsedElsewhere
             ? `Tiến trình nền của instance này chưa được cài: nhãn launchd ${label} đang được một bản cài khác dùng (config hoặc thư mục dữ liệu `
               + `khác, vd. HOME khác), nên trang không đụng tới job đó. Xem: launchctl print gui/$(id -u)/${label}.`
-            : `Tiến trình nền (launchd ${label}) chưa được cài, nên không có gì để khởi động lại. Bấm Bật lại ở thẻ Nghe tin mới để cài và chạy nó; `
-              + "chưa đăng nhập thì đăng nhập bằng mã QR trước, tiến trình nền tự cài khi đăng nhập xong.");
+            : job.state === null
+              ? "Máy này không có launchd (nghe tin nền tự động chỉ có trên macOS), nên không có tiến trình nền nào để khởi động lại. "
+                + `Chạy tay: ${ProductNameConfig.cliCommand("daemon", ctx.config.instance)}.`
+              : !hasSession || isRefused(ctx)
+                ? `Tiến trình nền (launchd ${label}) chưa được cài, nên không có gì để khởi động lại. Đăng nhập bằng mã QR trước: `
+                  + "tiến trình nền tự cài khi đăng nhập xong."
+                : `Tiến trình nền (launchd ${label}) chưa được cài, nên không có gì để khởi động lại. Bấm Bật lại ở thẻ Nghe tin mới để cài và chạy nó.`);
         }
         if (isRefused(ctx)) {
           // the rule of can_restart_daemon: a daemon restarted on a session Zalo refused cannot log in (QA 51b7e43)

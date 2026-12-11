@@ -308,6 +308,9 @@ test("the example config: unchanged for the default instance; a named one names 
 
   const named = exampleConfigYaml("/abs/work", tok, { name: "work", isDefault: false, launchdLabel: "local.zano-relay.work", dataDir: "/abs/work", port: 8766 });
   assert.match(named, /^# Zano-relay, instance "work"/);
+  // the header names the commands an npx user has (instance create writes it), never a make target
+  assert.match(named, /^# Lệnh cho instance này: thêm --instance work \(hoặc ZANO_RELAY_INSTANCE=work\)\.$/m);
+  assert.doesNotMatch(named, /\bmake\b/);
   assert.match(named, /kickstart -k gui\/\$\(id -u\)\/local\.zano-relay\.work\)/);
   const parsed = YAML.parse(named) as { data_dir: string; http: { port: number; enabled: boolean }; send: { enabled: boolean }; notify: { webhook_url: string } };
   assert.equal(parsed.data_dir, "/abs/work");

@@ -62,7 +62,7 @@ const defaultUiDir = (): string => path.resolve(path.dirname(fileURLToPath(impor
 
 /** Shown when dist/ui has not been built (`npm run build` builds it). */
 const PLACEHOLDER_PAGE = `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Zano-relay</title></head>
-<body><h1>Zano-relay</h1><p>Giao diện chưa được build. Chạy <code>npm run build</code> (hoặc <code>make build</code>) rồi mở lại <code>${CLI_NAME} web</code>.</p></body></html>`;
+<body><h1>Zano-relay</h1><p>Giao diện chưa được build. Chạy <code>npm run build</code> rồi mở lại <code>${CLI_NAME} web</code>.</p></body></html>`;
 
 export interface UiServerOptions {
   /** the instance opened at start (a broken config fails here); its flags (--config, --data-dir) apply to it only */

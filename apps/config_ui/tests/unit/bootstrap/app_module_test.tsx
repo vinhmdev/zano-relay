@@ -27,6 +27,10 @@ describe("AppModule: a plain URL, no ticket and no token (ADR-0007 §3 as amende
       "GET /api/v1/instances/default/status",
     ]);
     for (const request of requests) expect(request.headers.authorization).toBeUndefined();
+    // the footer names the command an npx user has, never a make target
+    const footer = document.querySelector("footer")?.textContent ?? "";
+    expect(footer).toContain("Ctrl+C trong terminal đã chạy npx github:vinhmdev/zano-relay web.");
+    expect(footer).not.toMatch(/\bmake\b/);
   });
 
   it("opens on the instance `web` was started for (start_instance), over the remembered one", async () => {
