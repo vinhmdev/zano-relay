@@ -6,13 +6,38 @@ Tra cứu các công cụ Zano-relay đưa cho agent qua MCP. Cách thêm Zano-r
 
 | Nhóm | Công cụ | Ghi chú |
 |---|---|---|
-| Đọc (chỉ đọc DB) | `list_conversations`, `get_messages`, `get_message`, `search_messages`, `list_messages_in_range`, `list_active_conversations`, `list_contacts`, `get_contact`, `list_groups`, `get_group_members`, `list_attachments`, `get_stats`, `get_sync_status`, `get_archive_coverage` | Nhận id hoặc tên (không dấu, không phân biệt hoa thường); trùng tên thì trả danh sách để chọn. Phân trang bằng `next_cursor` (chỉ dùng lại với đúng công cụ và đúng điều kiện lọc đã sinh ra nó). Thời gian trả cả ISO giờ VN và epoch ms. `get_messages` từ chối `since` ≥ `until`. Chi tiết ở [Tra cứu tin, người và nhóm](#tra-cứu-tin-người-và-nhóm) |
-| Đồng bộ | `sync_now`, `catch_up_messages`, `sync_from_phone` | `sync_now` scope `all` / `contacts` / `groups` / `conversation` (một nhóm). Gọi API HTTP của Zalo ngay trong tiến trình MCP đang chạy, nên dùng được cả qua stdio; không mở listener; bị từ chối nếu đang có lượt sync khác. `sync_from_phone` chỉ chạy trong daemon (cần điện thoại online và bấm xác nhận). `get_sync_status` trả `listener_lease` (tiến trình đang giữ listener), `sync_states` (mốc đồng bộ từng phạm vi), `webhook` (hàng chờ webhook, URL đã che) và, cho mỗi hội thoại, lần đồng bộ cuối, tin cũ nhất/mới nhất đã lưu, theo từng nguồn |
-| Media | `list_attachments`, `get_attachment`, `download_media` | `get_attachment` tự tải tệp nếu chưa có (`download: false` để chỉ xem thông tin) và trả luôn ảnh (base64) nếu ≤ `media.inline_image_max_bytes`. `download_media` tải một tin (`message`), hoặc các tệp của một hội thoại trong khoảng `since`/`until` (`conversation`), tối đa `max_files` tệp và tổng `max_bytes` byte mỗi lần gọi (tệp đã có không tính, nên gọi lại sẽ đi tiếp tới tệp cũ hơn; khi dừng giữa chừng, truyền `next_until` làm `until` để đi tiếp). Tệp lưu ở `media.dir`, mỗi tệp ≤ `media.max_bytes`, cùng nội dung chỉ lưu một lần. Chỉ tải qua https từ `media.allowed_hosts` (mặc định `zdn.vn`, `zadn.vn`, `dlfl.vn`) và chỉ tới IP công khai |
-| Gửi (chỉ khi `send.enabled: true`) | `send_message`, `send_image`, `send_file`, `react_to_message`, `undo_message`, `mark_conversation_read` | Xem [Bật gửi tin](send-messages.md). `undo_message` thu hồi tin của chính tài khoản với mọi người. `send_image` nhận JPEG/PNG/WebP/GIF. `send_file` chỉ chạy trong daemon khi listener đang kết nối; Zalo không xác nhận trong 2 phút thì báo `failed` kèm "có thể đã được gửi" |
+| Đọc | `list_conversations`, `get_messages`, `get_message`, `search_messages`, `list_messages_in_range`, `list_active_conversations`, `list_contacts`, `get_contact`, `list_groups`, `get_group_members`, `list_attachments`, `get_stats`, `get_sync_status`, `get_archive_coverage` | Chỉ đọc cơ sở dữ liệu trên máy |
+| Đồng bộ | `sync_now`, `catch_up_messages`, `sync_from_phone` | Gọi Zalo. Xem mục Đồng bộ |
+| Tệp đính kèm | `list_attachments`, `get_attachment`, `download_media` | Tải tệp về máy. Xem mục Tệp đính kèm |
+| Gửi | `send_message`, `send_image`, `send_file`, `react_to_message`, `undo_message`, `mark_conversation_read` | Chỉ có khi `send.enabled: true`. Xem mục Gửi |
 
-Các công cụ chạy lâu (`sync_now`, `catch_up_messages`, `sync_from_phone`) chờ tối đa `wait_seconds` (mặc định 25, tối đa 55). Quá thời
-gian thì trả `status: "running"` và vẫn chạy tiếp; xem kết quả bằng `get_sync_status`.
+Quy tắc chung của các công cụ đọc:
+
+- Nhận id hoặc tên (không dấu, không phân biệt hoa thường); trùng tên thì trả danh sách để chọn.
+- Phân trang bằng `next_cursor`. Chỉ dùng lại cursor với đúng công cụ và đúng điều kiện lọc đã sinh ra nó.
+- Thời gian trả cả ISO giờ VN và epoch ms.
+- `get_messages` từ chối `since` ≥ `until`.
+
+## Đồng bộ
+
+- `sync_now` nhận scope `all`, `contacts`, `groups` hoặc `conversation` (một nhóm). Công cụ gọi API HTTP của Zalo ngay
+  trong tiến trình MCP đang chạy, nên dùng được cả qua stdio, và không mở listener. Đang có lượt sync khác thì bị từ chối.
+- `sync_from_phone` chỉ chạy trong daemon, cần điện thoại online và bấm xác nhận.
+- Các công cụ chạy lâu (`sync_now`, `catch_up_messages`, `sync_from_phone`) chờ tối đa `wait_seconds` (mặc định 25, tối
+  đa 55). Quá thời gian thì trả `status: "running"` và vẫn chạy tiếp; xem kết quả bằng `get_sync_status`.
+- `get_sync_status` trả `listener_lease` (tiến trình đang giữ listener), `sync_states` (mốc đồng bộ từng phạm vi),
+  `webhook` (hàng chờ webhook, URL đã che), và cho mỗi hội thoại lần đồng bộ cuối, tin cũ nhất và mới nhất đã lưu theo
+  từng nguồn.
+
+## Tệp đính kèm
+
+- `get_attachment` tự tải tệp nếu chưa có (`download: false` để chỉ xem thông tin), và trả luôn ảnh (base64) nếu ảnh
+  không lớn hơn `media.inline_image_max_bytes`.
+- `download_media` tải tệp của một tin (`message`), hoặc các tệp của một hội thoại trong khoảng `since`/`until`
+  (`conversation`). Mỗi lần gọi tải tối đa `max_files` tệp và tổng `max_bytes` byte. Tệp đã có không tính, nên gọi lại sẽ
+  đi tiếp tới tệp cũ hơn; khi dừng giữa chừng, truyền `next_until` làm `until` để đi tiếp.
+- Tệp lưu ở `media.dir`, mỗi tệp không quá `media.max_bytes`, cùng nội dung chỉ lưu một lần.
+- Chỉ tải qua https từ `media.allowed_hosts` và chỉ tới IP công khai.
 
 Máy chủ media được tải (`media.allowed_hosts`, mặc định `zdn.vn`, `zadn.vn`, `dlfl.vn` và tên miền con): zca-js 2.4.0 không
 ghi sẵn tên miền CDN nào, URL ảnh/tệp/video/voice/sticker đến từ dữ liệu Zalo gửi về. `zdn.vn` và `zadn.vn` lấy từ các URL
@@ -25,6 +50,15 @@ media:
   allowed_hosts: [zdn.vn, zadn.vn, dlfl.vn, TÊN-MIỀN-MỚI]
 ```
 
+## Gửi
+
+Cách bật và giới hạn: [Bật gửi tin](send-messages.md).
+
+- `undo_message` thu hồi tin của chính tài khoản với mọi người.
+- `send_image` nhận JPEG, PNG, WebP, GIF.
+- `send_file` chỉ chạy trong daemon khi listener đang kết nối. Zalo không xác nhận trong 2 phút thì công cụ báo `failed`
+  kèm "có thể đã được gửi".
+
 ## Tra cứu tin, người và nhóm
 
 Agent đọc Zalo qua các công cụ đọc, không mở thẳng file SQLite. Hướng dẫn gửi cho agent (instructions của server) nói rõ
@@ -34,11 +68,19 @@ Agent đọc Zalo qua các công cụ đọc, không mở thẳng file SQLite. H
 |---|---|---|
 | Danh sách hội thoại | `list_conversations` | Người và nhóm, `last_message_at`, mới nhất trước. Kho tin không lưu trạng thái đã đọc hay chưa đọc |
 | Đọc một hội thoại | `get_messages` | Từ tin mới nhất lùi dần, lọc `since`/`until`. Đọc từ cũ tới mới thì dùng `list_messages_in_range` với `conversation` |
-| Tìm tin | `search_messages` | Gõ có dấu hay không dấu đều ra, `đ` khớp `d`. Mọi từ phải có, từ cuối khớp tiền tố. Lọc `conversation`, `thread_type`, `sender` (người gửi, ở mọi hội thoại), `since`/`until` (`until` mặc định là lúc gọi trang đầu, giữ nguyên cho các trang sau); `order` `relevance` (mặc định) hay `newest`. Phân trang theo `newest` thì ổn định; theo `relevance`, tin mới lưu giữa hai trang có thể đổi thứ tự các kết quả gần điểm nhau |
+| Tìm tin | `search_messages` | Xem các dòng dưới bảng |
 | Một người | `list_contacts`, `get_contact` | `list_contacts` tìm theo tên hiển thị, tên Zalo hay username. `get_contact` kèm các nhóm người đó đang ở và vai trò (tối đa 50, tổng ở `group_count`) |
 | Một nhóm | `list_groups`, `get_group_members` | `get_group_members` kèm mô tả nhóm và vai trò từng thành viên |
 | Một tin, tệp đính kèm | `get_message`, `list_attachments` | `list_attachments` với `message` cho kích thước ảnh và tệp đã tải về máy chưa |
 | Kho tin tới đâu | `get_archive_coverage`, `get_sync_status` | Tin cũ nhất, mới nhất, có đang nghe tin mới không |
+
+`search_messages`:
+
+- Gõ có dấu hay không dấu đều ra, `đ` khớp `d`. Mọi từ phải có, từ cuối khớp tiền tố.
+- Lọc theo `conversation`, `thread_type`, `sender` (người gửi, ở mọi hội thoại), `since`/`until`. `until` mặc định là
+  lúc gọi trang đầu, giữ nguyên cho các trang sau.
+- `order` là `relevance` (mặc định) hay `newest`. Phân trang theo `newest` thì ổn định; theo `relevance`, tin mới lưu
+  giữa hai trang có thể đổi thứ tự các kết quả gần điểm nhau.
 
 ## Đọc theo khoảng thời gian (tóm tắt hằng ngày)
 
@@ -46,9 +88,34 @@ Ba công cụ đọc cho agent tóm tắt tin nhắn, chỉ đọc DB trên máy
 
 | Công cụ | Trả về |
 |---|---|
-| `list_messages_in_range` | Tin của mọi hội thoại (hoặc một `conversation`: id, `zalo_thread_id` hay tên) gửi trong `[since, until)`. Lọc thêm `thread_type` (`user` / `group`), `sender` (id, `zalo_uid` hay tên người gửi), `order` `oldest` (mặc định, theo thứ tự thời gian) hay `newest`, `include_undone` (mặc định `true`), `limit` 1 đến 500 (mặc định 100), phân trang bằng `next_cursor`. Mỗi tin có `conversation` (`conversation_id`, `thread_type`, `zalo_thread_id`, `title`, `is_title_fallback`), `sender` (`name`, `zalo_uid`, `is_self`), `sent_at` (ISO kèm múi giờ máy, trên máy này `+07:00`, và `epoch_ms`), `kind`, `msg_type` (loại gốc của Zalo, vd. `sync:36`), `text`, `quote`, `mentions` (`zalo_uid`, `name`, `is_all`), `attachments` (chỉ `kind`, `file_name`, `size_bytes`, `has_url`; không bao giờ trả URL hay nội dung tệp) |
-| `list_active_conversations` | Hội thoại có ít nhất một tin trong `[since, until)`, mới hoạt động nhất trước: `title`, `thread_type`, `message_count`, `own_message_count` (tin tài khoản tự gửi), `first_message_at`, `last_message_at`; kèm tổng `conversation_count`, `message_count` |
-| `get_archive_coverage` | Kho tin đủ và mới tới đâu: số tin đã lưu, tin cũ nhất/mới nhất, theo từng nguồn; `archive_mode` (`shared`, hoặc `snapshot` khi `--read-only` đọc ảnh chụp, xem dưới); `is_listener_running` (có daemon đang nhận tin mới không); `periodic_sync` (`enabled` theo config, `is_active` chỉ `true` khi config bật và daemon đang chạy, vì đồng bộ định kỳ chỉ chạy trong daemon; không chạy thì kèm `note` nói lý do); lần đồng bộ tài khoản, đồng bộ từ điện thoại và lượt listener gần nhất (`status`, giờ bắt đầu/kết thúc, `last_done_at`, lỗi; dòng `running` không còn heartbeat được báo `stale`) |
+| `list_messages_in_range` | Tin của mọi hội thoại, hoặc của một `conversation` (id, `zalo_thread_id` hay tên), gửi trong `[since, until)` |
+| `list_active_conversations` | Hội thoại có ít nhất một tin trong `[since, until)`, mới hoạt động nhất trước |
+| `get_archive_coverage` | Kho tin đủ và mới tới đâu |
+
+`list_messages_in_range`:
+
+- Lọc thêm `thread_type` (`user` / `group`) và `sender` (id, `zalo_uid` hay tên người gửi).
+- `order` là `oldest` (mặc định, theo thứ tự thời gian) hay `newest`. `include_undone` mặc định `true`. `limit` từ 1 đến
+  500, mặc định 100. Phân trang bằng `next_cursor`.
+- Mỗi tin có `conversation` (`conversation_id`, `thread_type`, `zalo_thread_id`, `title`, `is_title_fallback`), `sender`
+  (`name`, `zalo_uid`, `is_self`), `sent_at` (ISO kèm múi giờ máy, trên máy này `+07:00`, và `epoch_ms`), `kind`,
+  `msg_type` (loại gốc của Zalo, vd. `sync:36`), `text`, `quote`, `mentions` (`zalo_uid`, `name`, `is_all`).
+- `attachments` chỉ có `kind`, `file_name`, `size_bytes`, `has_url`; công cụ không bao giờ trả URL hay nội dung tệp.
+
+`list_active_conversations` trả `title`, `thread_type`, `message_count`, `own_message_count` (tin tài khoản tự gửi),
+`first_message_at`, `last_message_at`, kèm tổng `conversation_count` và `message_count`.
+
+`get_archive_coverage`:
+
+- Số tin đã lưu, tin cũ nhất và mới nhất, theo từng nguồn.
+- `archive_mode`: `shared`, hoặc `snapshot` khi `--read-only` đọc ảnh chụp (xem mục Chế độ chỉ đọc).
+- `is_listener_running`: có daemon đang nhận tin mới không.
+- `periodic_sync`: `enabled` theo config; `is_active` chỉ `true` khi config bật và daemon đang chạy, vì đồng bộ định kỳ
+  chỉ chạy trong daemon. Không chạy thì kèm `note` nói lý do.
+- Lần đồng bộ tài khoản, đồng bộ từ điện thoại và lượt listener gần nhất: `status`, giờ bắt đầu và kết thúc,
+  `last_done_at`, lỗi. Dòng `running` không còn heartbeat được báo `stale`.
+
+Quy tắc chung của ba công cụ:
 
 - `since` bắt buộc, `until` mặc định là bây giờ; nhận ISO 8601 có múi giờ (`2026-12-10T00:00:00+07:00`), ngày
   (`2026-12-10` = 0 giờ giờ máy), epoch ms, hoặc tương đối (`24h`, `7d`). Mốc tương đối được cố định ở trang đầu, nên

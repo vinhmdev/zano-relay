@@ -103,7 +103,7 @@ make web                           # trang cấu hình trên trình duyệt, htt
 | `FROM`, `TO` | `export` | Khoảng thời gian (`FROM` bao gồm, `TO` không bao gồm), xem [Định dạng mốc thời gian](search-and-export.md#định-dạng-mốc-thời-gian) |
 | `SINCE` | `sync-phone` | Mốc bắt đầu, mặc định `30d` |
 | `DATA_DIR` | mọi lệnh của app | Truyền thành `--data-dir`. Bỏ trống thì CLI dùng `ZANO_RELAY_DATA_DIR`, rồi `data_dir` trong config, rồi `~/.local/share/zano-relay`. Các biến trong bảng chỉ nhận khi gõ trên dòng lệnh `make`; biến môi trường cùng tên (vd. `export DATA_DIR=...`) bị bỏ qua |
-| `NAME` | mọi lệnh của app, `daemon-*`, `qa-daemon`, `instance-create`, `status` | Instance (một tài khoản Zalo), xem [Nhiều tài khoản Zalo](multiple-accounts.md). Bỏ trống thì lấy `$ZANO_RELAY_INSTANCE`; cả hai trống hoặc `default` = instance mặc định (đúng như trước). Đặt cả `NAME` lẫn `$ZANO_RELAY_INSTANCE` mà khác nhau thì make dừng. Chỉ chữ thường a-z, số, `-` (1–31 ký tự); sai thì make dừng ngay |
+| `NAME` | mọi lệnh của app, `daemon-*`, `qa-daemon`, `instance-create`, `status` | Instance (một tài khoản Zalo), xem Nhiều tài khoản Zalo. Bỏ trống thì lấy `$ZANO_RELAY_INSTANCE`; cả hai trống hoặc `default` = instance mặc định (đúng như trước). Đặt cả `NAME` lẫn `$ZANO_RELAY_INSTANCE` mà khác nhau thì make dừng. Chỉ chữ thường a-z, số, `-` (1–31 ký tự); sai thì make dừng ngay |
 | `PORT` | `instance-create`, `web` | `instance-create`: cổng HTTP MCP của instance mới (1024–65535), bỏ trống = cổng trống đầu tiên từ 8766. `web`: cổng của trang cấu hình, bỏ trống = 8760 |
 | `ARGS` | mọi lệnh của app | Tuỳ chọn thêm, nối nguyên vào cuối lệnh (không bọc nháy, nên tách được nhiều tuỳ chọn). `ARGS` bị make và shell diễn giải (`$`, dấu nháy, `;`…), nên chỉ đặt tuỳ chọn vào đây; từ khoá, đường dẫn, id thì dùng `Q`, `OUT`, `DATA_DIR`, `CONV` |
 
@@ -119,7 +119,7 @@ make -n sync-phone SINCE=60d       # chỉ in lệnh sẽ chạy, không chạy
   `tsconfig*.json` đổi; không đổi thì không build lại. Log build đi ra stderr, stdout chỉ có kết quả của CLI.
 - Lệnh lỗi thì `make` báo `make: *** [<lệnh>] Error N` (N là mã thoát của CLI, xem từng phần dưới) và tự thoát mã 2.
   Supervisor cần phân biệt mã thoát (launchd, pm2) thì gọi thẳng `node dist/cli.js` như mẫu launchd ở phần
-  [Daemon](#daemon-chạy-nền-giữ-listener).
+  Daemon.
 - Phát triển: `make check` (typecheck + lint + boundaries + structure + unused + build + test), `make test`, `make lint`, `make typecheck`, `make build`,
   `make dry-run`, `make clean` (chỉ xoá `dist/`, không đụng dữ liệu hay `node_modules/`). `make unused` chạy knip hai lần:
   bình thường, rồi `--production` (bắt cả export chỉ test dùng).
@@ -192,18 +192,18 @@ Thứ tự: hồ sơ của bạn → bạn bè → danh sách nhóm → thông t
 | `--no-group-history` | | Bỏ qua lịch sử nhóm |
 | `--group <id...>` | tất cả | Chỉ các nhóm này |
 | `--phone-sync` | tắt | Gọi `syncMessages`: điện thoại phải online và **bấm xác nhận** trên Zalo |
-| `--since <14d\|90d\|2026-01-01\|all>` | `14d` | Khoảng kéo cho `--phone-sync`, không giới hạn số ngày; `all` = mọi tin điện thoại còn giữ (xem [Khoảng kéo từ điện thoại](#khoảng-kéo-từ-điện-thoại---since)). Dùng `--since` mà thiếu `--phone-sync` là lỗi |
+| `--since <14d\|90d\|2026-01-01\|all>` | `14d` | Khoảng kéo cho `--phone-sync`, không giới hạn số ngày; `all` = mọi tin điện thoại còn giữ (xem Khoảng kéo từ điện thoại). Dùng `--since` mà thiếu `--phone-sync` là lỗi |
 
 ### Khoảng kéo từ điện thoại (`--since`)
 
 Một bộ phân tích duy nhất (`TimeService.parseSince`) cho CLI `--since`, trang cấu hình (`POST …/phone-sync-requests`,
-trường `since`) và MCP `sync_from_phone` ([ADR-0009](decisions/ADR-0009-phone-sync-range.md)):
+trường `since`) và MCP `sync_from_phone` (ADR-0009):
 
 | Dạng | Ví dụ | Nghĩa |
 |---|---|---|
 | Số ngày/giờ gần đây | `7d`, `90d`, `400d`, `12h` | Không giới hạn số ngày |
 | Từ ngày | `2025-01-01` | Từ 00:00 giờ máy ngày đó |
-| Ngày giờ, epoch ms | `2025-01-01T08:00+07:00`, `1735689600000` | Như [Định dạng mốc thời gian](search-and-export.md#định-dạng-mốc-thời-gian) |
+| Ngày giờ, epoch ms | `2025-01-01T08:00+07:00`, `1735689600000` | Như Định dạng mốc thời gian |
 | Toàn bộ | `all` | Từ đầu (lưu `since_ms = 0`): mọi tin **điện thoại còn giữ** |
 
 Bị từ chối (báo rõ, không gọi Zalo): mốc trong tương lai, mốc tương đối trước năm 1970 (`30000d` → "dùng all"), dạng
@@ -231,7 +231,7 @@ quả một lần ở cuối, không có con trỏ: lần chạy hỏng giữa c
 `sync_from_phone`), daemon tắt (SIGTERM, Ctrl+C) phải chờ lần kéo đang chạy kết thúc: khi điện thoại gửi xong hoặc bị treo (zca-js bỏ sau
 120 s không xác nhận và 30 s không có lô tiếp theo), cộng các lượt hỏi id có giãn nhịp. CLI `sync --phone-sync`, hay trang tự chạy khi không
 có daemon, dùng listener riêng: Ctrl+C / Tắt trang hoặc mất quyền giữ listener đóng listener đó ngay và lần kéo báo lỗi
-([ADR-0009](decisions/ADR-0009-phone-sync-range.md) §5).
+(ADR-0009 §5).
 
 **`--phone-sync` và `listen` không chạy cùng lúc.** Phone sync tự mở một listener web thứ hai; Zalo chỉ cho một
 listener mỗi tài khoản và sẽ ngắt một bên (code 3000, tin đến trong lúc đó bị mất). Vì vậy:
@@ -244,7 +244,7 @@ listener mỗi tài khoản và sẽ ngắt một bên (code 3000, tin đến tr
   listener (kể cả lúc sync còn đang lấy nhóm, trước bước điện thoại). `listen` và `daemon` đọc bảng `listener_leases`
   **trước khi đăng nhập Zalo**, nên bị từ chối thì không đăng nhập, không mở kết nối. Supervisor (pm2) coi mã 4 là lỗi
   và chạy lại `listen` sau; khi sync xong thì `listen` chạy bình thường. Daemon dưới launchd thì chờ, không thoát
-  (xem [Daemon](#daemon-chạy-nền-giữ-listener)).
+  (xem Daemon).
 
 Công cụ nhận biết lệnh kia đang chạy qua bảng `listener_leases` (ai đang giữ listener, heartbeat mỗi 15 s) và dòng
 `sync_runs` (`pid` còn sống và `heartbeat_at` được cập nhật mỗi phút, `phone_sync = 1` cho sync có `--phone-sync`); dòng cũ do tiến trình chết đột ngột (kill -9, mất điện), tức PID không còn
@@ -408,8 +408,8 @@ cho sự cố `listener_kicked` nếu gặp dòng đó.
 
 ## Nghe tin nền: chi tiết kỹ thuật
 
-Cách dùng cho người dùng: [Nghe tin nền, đăng xuất và xoá dữ liệu](background-listener.md). Mục này ghi cách tiến trình nền
-do trang cấu hình cài hoạt động ([ADR-0008](decisions/ADR-0008-background-listener-autostart.md)).
+Cách dùng cho người dùng: trang Nghe tin nền, đăng xuất và xoá dữ liệu. Mục này ghi cách tiến trình nền
+do trang cấu hình cài hoạt động (ADR-0008).
 
 - **Không phụ thuộc `web`**: đóng trang, Ctrl+C, tắt trang, kill `web`, khởi động lại máy hay đăng nhập lại macOS đều
   không dừng nó (`RunAtLoad`, `KeepAlive` khi thoát mã khác 0, kể cả `143` khi bị kill).
@@ -476,7 +476,7 @@ launchctl print gui/$(id -u)/local.zano-relay.daemon 2>&1 | head -3   # → "Cou
 
 ## MCP từ bản clone
 
-Cấu hình MCP bằng `npx` cho người dùng: [Kết nối agent](connect-agent.md). Khi chạy từ bản clone đã build:
+Cấu hình MCP bằng `npx` cho người dùng: trang Kết nối agent. Khi chạy từ bản clone đã build:
 
 `zano-relay mcp` là MCP server qua **stdio**: stdout chỉ chứa giao thức MCP, mọi log ra stderr (đã che bí mật). Mỗi
 agent tự chạy một tiến trình; nhiều agent cùng lúc vẫn an toàn (dùng chung DB ở chế độ WAL, giãn cách và giới hạn gửi
