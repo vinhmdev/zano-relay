@@ -103,15 +103,22 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
     expect(copyText.mock.calls).toEqual([["npx -y github:vinhmdev/zano-relay --help"]]);
   });
 
-  it("file content is labelled Dán vào file with the file's name; the full path (with its own copy button) and how to merge are in Xem nội dung", async () => {
+  it("file content is labelled Dán vào file with a path that cannot be mistaken, says visibly not to replace the whole file, and keeps the full path (own copy button) and merge rules in Xem nội dung", async () => {
     renderScreen();
     await screen.findByRole("heading", { name: "Claude Code" });
     const vscode = card("VS Code (Copilot agent)");
     await within(vscode).findByTestId("snippet-vscode");
-    expect(within(vscode).getByText("Dán vào file mcp.json")).toBeTruthy();
+    // a long path is said by its last folders; a short one whole, home as ~ (review b9d0863 #2)
+    expect(within(vscode).getByText("Dán vào file mcp.json trong thư mục Code/User", { exact: false })).toBeTruthy();
     expect(vscode.textContent).not.toContain("Dán vào file /Users");
+    const antigravity = card("Antigravity");
+    await within(antigravity).findByTestId("snippet-antigravity");
+    expect(within(antigravity).getByText("Dán vào file ~/.gemini/config/mcp_config.json", { exact: false })).toBeTruthy();
+    // the rule that keeps other servers in the file is visible next to the copy button, not hidden (review b9d0863 #1)
+    const warning = within(vscode).getByText('File đã có nội dung: chỉ thêm mục "zano-relay" vào phần "servers", đừng thay cả file.');
+    expect(warning.closest("[hidden]")).toBeNull();
     fireEvent.click(within(vscode).getByRole("button", { name: "Xem nội dung" }));
-    expect(within(vscode).getByRole("button", { name: "Sao chép: File cần dán vào" })).toBeTruthy();
+    expect(within(vscode).getByRole("button", { name: "Sao chép đường dẫn", description: "File cần dán vào" })).toBeTruthy();
     expect(vscode.querySelector(".snippet__path")?.textContent).toBe("/Users/u/Library/Application Support/Code/User/mcp.json");
     expect(vscode.textContent).toContain('File đã có "servers"');
     expect(vscode.textContent).toContain('nếu đã có "zano-relay" thì thay mục cũ, đừng thêm mục thứ hai');
@@ -123,7 +130,7 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
     await screen.findByRole("heading", { name: "Claude Code" });
     const shown = await within(card("Claude Code")).findByTestId("snippet-claude_code");
     expect(shown.textContent).toBe("claude mcp remove --scope user zano-relay-cong-viec && claude mcp add --scope user zano-relay-cong-viec -- npx -y github:vinhmdev/zano-relay --instance cong-viec mcp");
-    expect(screen.getByText(/dành cho tài khoản “cong-viec”/)).toBeTruthy();
+    expect(screen.getByText(/dành cho instance “cong-viec”/)).toBeTruthy();
   });
 
   it("Orca: no command until a bot is chosen; the chosen bot is in the copied command, never a placeholder", async () => {
@@ -168,6 +175,45 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
     const claude = card("Claude Code");
     expect(within(claude).getByText("trùng tên, không phải Zano-relay")).toBeTruthy();
     expect(within(claude).getByText(hint)).toBeTruthy();
+  });
+
+  it("an entry's argv, path or URL is never on the card: a plain line there, the value and the entry's name behind its (i) (review b9d0863 #3, #6)", async () => {
+    const { apiClient } = createApiClientFixture();
+    const adapter = new AgentAppApiAdapter(apiClient);
+    const argv = "npx -y github:vinhmdev/zano-relay --instance default mcp --read-only --extra";
+    const agentAppApi: AgentAppApi = {
+      listAgentApps: async () =>
+        (await adapter.listAgentApps()).map((app) =>
+          app.app_id === "claude_code"
+            ? {
+                ...app,
+                entries: [
+                  { instance: "default", entry_name: "zano-relay", transport: "stdio" as const, status: "outdated" as const, detail: `Tham số khác: ${argv}` },
+                  { instance: null, entry_name: "zano-relay-old", transport: null, status: "outdated" as const, detail: "Tên không ứng với instance nào đang có." },
+                  { instance: null, entry_name: "zano-relay-test", transport: null, status: "outdated" as const, detail: "Đường dẫn Node không còn (/opt/homebrew/Cellar/node/22.1.0/bin/node)" },
+                ],
+              }
+            : app,
+        ),
+      getSnippet: (...args) => adapter.getSnippet(...args),
+      listOrcaBots: () => adapter.listOrcaBots(),
+    };
+    renderScreen({ agentAppApi });
+    await screen.findByRole("heading", { name: "Claude Code" });
+    const claude = card("Claude Code");
+    expect(within(claude).getByText("Lệnh chạy khác với cách kết nối mới.")).toBeTruthy();
+    expect(within(claude).getByText("Đường dẫn Node.js trong mục này không còn trên máy.")).toBeTruthy();
+    expect(within(claude).getByText("Tên không ứng với instance nào đang có.")).toBeTruthy();
+    for (const hidden of [argv, "/opt/homebrew/Cellar/node/22.1.0/bin/node", "zano-relay-old", "zano-relay-test"]) {
+      expect(within(claude).getByText(hidden).closest("[hidden]"), hidden).not.toBeNull();
+    }
+    // two "Mục Zano-relay khác" rows stay apart: each has its own (i) with its name and a copy button
+    const infos = within(claude).getAllByRole("button", { name: "Chi tiết mục: Mục Zano-relay khác" });
+    expect(infos).toHaveLength(2);
+    fireEvent.click(infos[1] as HTMLElement);
+    expect(within(claude).getByText("zano-relay-test").closest("[hidden]")).toBeNull();
+    expect(within(claude).getByText("zano-relay-old").closest("[hidden]")).not.toBeNull();
+    expect(within(claude).getAllByRole("button", { name: "Sao chép", description: "Tên mục trong file cấu hình" })).toHaveLength(1);
   });
 
   it("Orca without a bot list: a text field stands in, with a short reason", async () => {
@@ -217,7 +263,8 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
     fireEvent.click(within(codex).getByRole("button", { name: "Xem cách kết nối" }));
     const shown = await within(codex).findByTestId("snippet-codex");
     expect(shown.textContent).toContain('command = "npx"');
-    expect(within(codex).getByText("Dán vào file config.toml")).toBeTruthy();
+    expect(within(codex).getByText("Dán vào file ~/.codex/config.toml", { exact: false })).toBeTruthy();
+    expect(within(codex).getByText("File đã có nội dung: thêm vào cuối file, đừng thay cả file.")).toBeTruthy();
     expect(codex.textContent).toContain("/Users/u/.codex/config.toml");
     expect(within(codex).queryByLabelText("Kiểu kết nối")).toBeNull();
   });

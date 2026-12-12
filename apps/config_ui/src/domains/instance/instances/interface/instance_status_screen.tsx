@@ -126,7 +126,7 @@ export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onOpe
   const isLabelUsedElsewhere = daemonState === "not_installed" && status.daemon.is_label_used_elsewhere === true;
   const daemonReason = isLabelUsedElsewhere
     ? // installing boots out whatever job holds the label: never offered as the fix here (QA 51b7e43 finding 2)
-      "Tên dịch vụ của tài khoản này đang thuộc một bản cài khác trên máy (cấu hình hoặc thư mục dữ liệu khác), nên trang không đụng tới nó."
+      "Tên dịch vụ của instance này đang thuộc một bản cài khác trên máy (cấu hình hoặc thư mục dữ liệu khác), nên trang không đụng tới nó."
     : daemonState === "unknown" && status.daemon.is_job_unreadable === true
       ? "Không đọc được dịch vụ này đang chạy cấu hình nào, nên trang không khởi động lại nó."
       : null;
@@ -193,13 +193,13 @@ export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onOpe
                 ? "Không ai"
                 : LEASE_LABELS[status.daemon.lease_holder]}
             </Fact>
-            <Fact label="Còn hoạt động">
+            <Fact label="Tín hiệu gần nhất">
               {status.daemon.lease_heartbeat_age_ms === null || status.daemon.lease_heartbeat_age_ms === undefined
                 ? "—"
                 : `${DateTimeFormatService.formatDuration(status.daemon.lease_heartbeat_age_ms)} trước`}
             </Fact>
           </dl>
-          {daemonItems.length > 0 && <DetailDisclosureScreen items={daemonItems} testId="daemon-details" />}
+          {daemonItems.length > 0 && <DetailDisclosureScreen summary="Chi tiết tiến trình nền" items={daemonItems} testId="daemon-details" />}
         </div>
 
         <div class="card">

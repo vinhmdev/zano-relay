@@ -15,8 +15,13 @@ export interface CopyButtonScreenProps {
   value: string;
   /** the button's words, e.g. "Sao chép lệnh"; "Sao chép" when left out */
   label?: string;
-  /** what is copied, for screen readers when the label alone does not say it ("Sao chép đường dẫn file cấu hình") */
-  accessibleLabel?: string;
+  /**
+   * id of the element that says what is copied ("File cấu hình"): a description, so the button's name stays its
+   * visible words (WCAG 2.5.3, a voice user says what they see)
+   */
+  describedBy?: string;
+  /** the browser refused: the caller shows the text so it can be selected by hand */
+  onCopyFailed?: () => void;
   copyText?: CopyText;
   /** primary: the one thing to do on a card (copy the command); otherwise a small secondary button */
   isPrimary?: boolean;
@@ -32,7 +37,7 @@ const COPIED_SHOWN_MS = 2_000;
  * One Sao chép button: says "Đã sao chép" for two seconds, and when the browser refuses says so in words and how to copy
  * by hand. The result is announced (aria-live), so a keyboard or screen-reader user hears it too.
  */
-export function CopyButtonScreen({ value, label = "Sao chép", accessibleLabel, copyText = copyTextToClipboard, isPrimary = false, testId }: CopyButtonScreenProps) {
+export function CopyButtonScreen({ value, label = "Sao chép", describedBy, onCopyFailed, copyText = copyTextToClipboard, isPrimary = false, testId }: CopyButtonScreenProps) {
   const [state, setState] = useState<CopyState>({ kind: "idle" });
   const isMounted = useRef(true);
   useEffect(() => {
@@ -52,7 +57,11 @@ export function CopyButtonScreen({ value, label = "Sao chép", accessibleLabel, 
     setState({ kind: "copying" });
     copyText(value).then(
       () => isMounted.current && setState({ kind: "copied" }),
-      () => isMounted.current && setState({ kind: "error" }),
+      () => {
+        if (!isMounted.current) return;
+        setState({ kind: "error" });
+        onCopyFailed?.();
+      },
     );
   };
   return (
@@ -61,7 +70,7 @@ export function CopyButtonScreen({ value, label = "Sao chép", accessibleLabel, 
         type="button"
         class={`button button--small${isPrimary ? " button--primary" : ""}`}
         disabled={state.kind === "copying"}
-        aria-label={accessibleLabel}
+        aria-describedby={describedBy}
         onClick={copy}
         data-testid={testId}
       >
@@ -69,7 +78,7 @@ export function CopyButtonScreen({ value, label = "Sao chép", accessibleLabel, 
       </button>
       <span class="copy__status small" role="status" aria-live="polite">
         {state.kind === "copied" ? <span class="sr-only">Đã sao chép</span> : null}
-        {state.kind === "error" ? <span class="text-bad">Trình duyệt không cho sao chép: mở Chi tiết, chọn chữ rồi bấm Cmd+C.</span> : null}
+        {state.kind === "error" ? <span class="text-bad">Trình duyệt không cho sao chép: chọn chữ trong khung bên dưới rồi bấm Cmd+C.</span> : null}
       </span>
     </span>
   );

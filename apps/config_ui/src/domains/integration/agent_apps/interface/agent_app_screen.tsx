@@ -77,9 +77,20 @@ function toAppId(value: string): AgentAppId | null {
   return (AGENT_APP_IDS as readonly string[]).includes(value) ? (value as AgentAppId) : null;
 }
 
-/** "mcp.json" from "/Users/u/Library/Application Support/Code/User/mcp.json": the name says which file, the path is in Chi tiết. */
-function fileNameOf(filePath: string): string {
-  return filePath.split("/").filter((part) => part !== "").pop() ?? filePath;
+/** A path at or under this length is said whole in the step ("~/.cursor/mcp.json"); a longer one by its last folders. */
+const SHORT_PATH_LENGTH = 45;
+
+/**
+ * Which file, said so it cannot be mistaken (Antigravity and Windsurf both use mcp_config.json, Gemini CLI and VS Code
+ * both have a settings.json): "~/.cursor/mcp.json" when short, else "mcp.json trong thư mục Code/User". The full path
+ * is in Xem nội dung with its own Sao chép button.
+ */
+function fileLabelOf(filePath: string): string {
+  const shown = filePath.replace(/^\/Users\/[^/]+(?=\/)/, "~");
+  if (shown.length <= SHORT_PATH_LENGTH) return shown;
+  const parts = shown.split("/").filter((part) => part !== "");
+  const name = parts.pop() ?? shown;
+  return `${name} trong thư mục ${parts.slice(-2).join("/")}`;
 }
 
 /**
@@ -117,7 +128,7 @@ function WrappedText({ text, splitAt }: { text: string; splitAt: "code" | "slash
  */
 function actionLabel(snippet: AgentAppSnippet, isNextStep = false): string {
   if (snippet.action === "run_command") return isNextStep ? "Rồi chạy lệnh mà bước trên in ra, cũng trong Terminal" : RUN_COMMAND_LABEL;
-  const target = snippet.file_path === null ? "file cấu hình MCP của ứng dụng" : `file ${fileNameOf(snippet.file_path)}`;
+  const target = snippet.file_path === null ? "file cấu hình MCP của ứng dụng" : `file ${fileLabelOf(snippet.file_path)}`;
   return isNextStep ? `Rồi dán đoạn mà bước trên in ra vào ${target}` : `Dán vào ${target}`;
 }
 
@@ -128,6 +139,16 @@ function pasteNote(snippet: AgentAppSnippet): string | null {
   if (snippet.format === "toml") return `Thêm vào cuối file (chưa có file thì tạo mới). Đã có bảng [mcp_servers.${entry}]: thay bảng đó, đừng thêm bảng thứ hai.`;
   const key = snippet.file_key ?? "mcpServers";
   return `Chưa có file: tạo mới với nội dung này. File đã có "${key}": chép mục "${entry}" vào đó; nếu đã có "${entry}" thì thay mục cũ, đừng thêm mục thứ hai.`;
+}
+
+/**
+ * The one merge rule that must be seen before Sao chép nội dung, said under the step (review b9d0863 #1): pasting over
+ * a file that already lists other servers deletes them. The full rule (new file, an older entry) is in Xem nội dung.
+ */
+function pasteWarning(snippet: AgentAppSnippet): string | null {
+  if (snippet.action !== "paste_into_file") return null;
+  if (snippet.format === "toml") return "File đã có nội dung: thêm vào cuối file, đừng thay cả file.";
+  return `File đã có nội dung: chỉ thêm mục "${snippet.entry_name}" vào phần "${snippet.file_key ?? "mcpServers"}", đừng thay cả file.`;
 }
 
 /** The file to paste into, as a Chi tiết item with its own Sao chép button; none for a command. */
@@ -151,6 +172,7 @@ function fileItems(snippet: AgentAppSnippet): DetailItem[] {
 function SnippetBlock({
   label,
   hint,
+  warning,
   format,
   text,
   testId,
@@ -160,6 +182,8 @@ function SnippetBlock({
 }: {
   label: ComponentChildren;
   hint?: string;
+  /** a short rule shown under the step, never hidden */
+  warning?: string | null;
   format: AgentAppSnippet["format"];
   text: string;
   testId: string;
@@ -173,6 +197,7 @@ function SnippetBlock({
       <p class="snippet__label">
         {label}
         {hint !== undefined && <span class="snippet__hint">{hint}</span>}
+        {warning !== undefined && warning !== null && <span class="snippet__hint snippet__warning">{warning}</span>}
       </p>
       <DetailDisclosureScreen
         summary={isCommand ? "Xem lệnh" : "Xem nội dung"}
@@ -242,6 +267,7 @@ function SnippetPanel({
           text={snippet.text_masked}
           testId={`snippet-${appId}`}
           extraItems={fileItems(snippet)}
+          warning={pasteWarning(snippet)}
           note={pasteNote(snippet)}
           copyText={copyText}
         />
@@ -256,7 +282,10 @@ function SnippetPanel({
             copyText={copyText}
           />
           <div class="snippet">
-            <p class="snippet__label">{actionLabel(snippet, true)}</p>
+            <p class="snippet__label">
+              {actionLabel(snippet, true)}
+              {pasteWarning(snippet) !== null && <span class="snippet__hint snippet__warning">{pasteWarning(snippet)}</span>}
+            </p>
             <DetailDisclosureScreen
               summary="Xem mẫu (mã bí mật đã che)"
               items={[
@@ -364,10 +393,54 @@ function OrcaConnect({ instance, agentAppApi, copyText }: { instance: string; ag
   );
 }
 
-/** Which account an entry serves, in words: the selected one, another named one, or one Zano-relay cannot tell. */
+/** Which instance an entry serves, in words: the selected one, another named one, or one Zano-relay cannot tell. */
 function entryLabel(entry: AgentAppEntry, instance: string): string {
   if (entry.instance === null) return "Mục Zano-relay khác";
-  return entry.instance === instance ? "Tài khoản đang chọn" : `Tài khoản “${entry.instance}”`;
+  return entry.instance === instance ? "Instance đang chọn" : `Instance “${entry.instance}”`;
+}
+
+/**
+ * The server's detail of an entry, split into a plain line for the card and the technical value (argv, a path, a URL,
+ * a flag) for its (i) (review b9d0863 #3). Detail texts of src/bootstrap/agent_app_module.ts `statusOfEntry`; any
+ * other text is already plain words and stays on the card.
+ */
+const DETAIL_PATTERNS: ReadonlyArray<{ pattern: RegExp; line: string; label: string }> = [
+  { pattern: /^Tham số khác: (.+)$/s, line: "Lệnh chạy khác với cách kết nối mới.", label: "Lệnh đang có trong file" },
+  { pattern: /^URL khác (.+)$/s, line: "Địa chỉ khác với cách kết nối mới.", label: "Địa chỉ đúng" },
+  { pattern: /^Đường dẫn Node không còn \((.+)\)$/s, line: "Đường dẫn Node.js trong mục này không còn trên máy.", label: "Đường dẫn không còn" },
+  { pattern: /^Không còn file (.+)$/s, line: "File Zano-relay mà mục này trỏ tới không còn.", label: "File không còn" },
+  { pattern: /^Thiếu (--instance \S+): (.+)$/s, line: "Lệnh chưa ghi tên instance, nên có thể mở nhầm tài khoản Zalo khác.", label: "Phần còn thiếu" },
+  { pattern: /^Mở instance khác \((.*)\)$/s, line: "Mục này mở một instance khác.", label: "Instance mục này mở" },
+];
+
+function splitDetail(detail: string): { line: string; item: DetailItem | null } {
+  for (const { pattern, line, label } of DETAIL_PATTERNS) {
+    const match = pattern.exec(detail);
+    if (match !== null) return { line, item: { label, value: match[1] ?? detail } };
+  }
+  return { line: detail, item: null };
+}
+
+/** One entry: who it is for and its state in words; its name in the app's file and any technical value behind (i). */
+function EntryRow({ entry, instance, copyText }: { entry: AgentAppEntry; instance: string; copyText: CopyText }) {
+  const detail = entry.detail !== null && entry.detail !== undefined && entry.detail !== "" ? splitDetail(entry.detail) : null;
+  const items: DetailItem[] = [
+    ...(entry.entry_name !== undefined ? [{ label: "Tên mục trong file cấu hình", value: entry.entry_name }] : []),
+    ...(detail?.item !== null && detail?.item !== undefined ? [detail.item] : []),
+  ];
+  const label = entryLabel(entry, instance);
+  return (
+    <li class="entries__item">
+      <div class="entries__line">
+        <span>
+          {label}
+          {items.length > 0 && <DetailDisclosureScreen kind="info" summary={`Chi tiết mục: ${label}`} items={items} copyText={copyText} />}
+        </span>
+        <span class={`pill pill--${ENTRY_STATUS_TONES[entry.status]}`}>{ENTRY_STATUS_LABELS[entry.status]}</span>
+      </div>
+      {detail !== null && <p class="muted small wrap">{detail.line}</p>}
+    </li>
+  );
 }
 
 function AppCard({ app, instance, agentAppApi, copyText }: { app: AgentApp; instance: string; agentAppApi: AgentAppApi; copyText: CopyText }) {
@@ -376,13 +449,9 @@ function AppCard({ app, instance, agentAppApi, copyText }: { app: AgentApp; inst
   const isOther = app.app_id === "other";
   const entries = [...app.entries].sort((left, right) => Number(right.instance === instance) - Number(left.instance === instance));
   const installUrl = app.install_url ?? null;
-  // the names the entries carry in the app's config, and that file: technical, so behind Chi tiết (owner rule 12/12/2026)
-  const technicalItems: DetailItem[] = [
-    ...(app.config_path !== null && app.config_path !== undefined ? [{ label: "File cấu hình của ứng dụng", value: app.config_path, copyLabel: "Sao chép đường dẫn" }] : []),
-    ...entries
-      .filter((entry) => entry.entry_name !== undefined)
-      .map((entry) => ({ label: `Tên mục: ${entryLabel(entry, instance).toLowerCase()}`, value: entry.entry_name ?? "", canCopy: false })),
-  ];
+  // the app's config file: technical, so behind Chi tiết (owner rule 12/12/2026); each entry's name is in its own (i)
+  const technicalItems: DetailItem[] =
+    app.config_path !== null && app.config_path !== undefined ? [{ label: "File cấu hình của ứng dụng", value: app.config_path, copyLabel: "Sao chép đường dẫn" }] : [];
   return (
     <article class="card app-card" aria-label={app.name}>
       <header class="app-card__head">
@@ -401,13 +470,7 @@ function AppCard({ app, instance, agentAppApi, copyText }: { app: AgentApp; inst
       {entries.length > 0 && (
         <ul class="entries">
           {entries.map((entry, index) => (
-            <li key={`${entry.entry_name ?? "entry"}-${index}`} class="entries__item">
-              <div class="entries__line">
-                <span>{entryLabel(entry, instance)}</span>
-                <span class={`pill pill--${ENTRY_STATUS_TONES[entry.status]}`}>{ENTRY_STATUS_LABELS[entry.status]}</span>
-              </div>
-              {entry.detail !== null && entry.detail !== undefined && entry.detail !== "" && <p class="muted small wrap">{entry.detail}</p>}
-            </li>
+            <EntryRow key={`${entry.entry_name ?? "entry"}-${index}`} entry={entry} instance={instance} copyText={copyText} />
           ))}
         </ul>
       )}
@@ -426,7 +489,7 @@ function AppCard({ app, instance, agentAppApi, copyText }: { app: AgentApp; inst
           {app.restart_note !== undefined && app.restart_note !== "" && <p class="muted small">Sau đó: {app.restart_note}</p>}
         </>
       )}
-      {technicalItems.length > 0 && <DetailDisclosureScreen summary="Chi tiết kỹ thuật" items={technicalItems} copyText={copyText} />}
+      {technicalItems.length > 0 && <DetailDisclosureScreen summary="File cấu hình của ứng dụng" items={technicalItems} copyText={copyText} />}
     </article>
   );
 }
@@ -464,8 +527,8 @@ export function AgentAppScreen({ instance, agentAppApi, copyText = copyTextToCli
     <section class="subscreen">
       <h2 class="screen__title">Ứng dụng agent</h2>
       <p class="muted small">
-        Mỗi ứng dụng một bước: bấm nút Sao chép, rồi làm đúng dòng in đậm ở trên nút.
-        {instance !== "default" && ` Cách kết nối dưới đây dành cho tài khoản “${instance}”.`}
+        Bấm nút Sao chép, rồi làm đúng dòng in đậm ở trên nút.
+        {instance !== "default" && ` Cách kết nối dưới đây dành cho instance “${instance}”.`}
       </p>
       <div class="prewarm">
         <SnippetBlock

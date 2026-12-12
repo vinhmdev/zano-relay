@@ -349,6 +349,20 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     expect(items.some((text) => /accountId|stopReason|signal|ingest|errors/.test(text))).toBe(false);
   });
 
+  it("a finished run that found nothing still says so; its counts stay in Chi tiết lần chạy (review b9d0863 #8)", async () => {
+    setUp();
+    await advanceFakeClock(0);
+    const rows = [...document.querySelectorAll(".runs > .runs__item")];
+    for (const row of rows) {
+      const shown = row.querySelector(":scope > ul.summary, :scope > p.summary");
+      const all = row.querySelector(".summary--all");
+      if (all === null) continue;
+      expect(shown, row.textContent ?? "").not.toBeNull();
+      expect(shown?.closest("[hidden]")).toBeNull();
+    }
+    expect(screen.getAllByRole("button", { name: "Chi tiết lần chạy" }).length).toBe(rows.length);
+  });
+
   it("names every periodic sync scope in Vietnamese and calls conversations 'hội thoại' everywhere (QA f61147f finding 3)", async () => {
     setUp();
     await advanceFakeClock(0);

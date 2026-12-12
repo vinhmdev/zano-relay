@@ -781,6 +781,11 @@ a.button {
   font-weight: 600;
 }
 
+/* the merge rule under a paste step: seen before Sao chép nội dung (review b9d0863 #1) */
+.snippet__warning {
+  color: var(--color-warn);
+}
+
 /* a plain sentence under a bold label (the pre-warm command) */
 .snippet__hint {
   display: block;

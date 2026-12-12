@@ -51,7 +51,7 @@ describe("AppModule: a plain URL, no ticket and no token (ADR-0007 §3 as amende
   it("switching instance reloads the screen for that instance", async () => {
     const { requests } = setUp();
     await screen.findByText("Nguyễn Văn An", { selector: "dd" });
-    fireEvent.change(screen.getByRole("combobox", { name: /Tài khoản Zalo/ }), { target: { value: MOCK_INSTANCE.work } });
+    fireEvent.change(screen.getByRole("combobox", { name: /^Instance/ }), { target: { value: MOCK_INSTANCE.work } });
     await screen.findByText("An (công việc)", { selector: "dd" });
     await waitFor(() => expect(requests.at(-1)?.url).toBe("/api/v1/instances/cong-viec/status"));
   });
@@ -105,7 +105,7 @@ describe("AppModule: a plain URL, no ticket and no token (ADR-0007 §3 as amende
     await screen.findByText("Nguyễn Văn An", { selector: "dd" });
     // the terminal's Ctrl+C: the next request cannot connect
     fake.handle({ method: "POST", url: "/api/v1/shutdown", contentType: "application/json", body: {} });
-    fireEvent.change(screen.getByRole("combobox", { name: /Tài khoản Zalo/ }), { target: { value: MOCK_INSTANCE.work } });
+    fireEvent.change(screen.getByRole("combobox", { name: /^Instance/ }), { target: { value: MOCK_INSTANCE.work } });
     // the page asks GET /instances once more after about a second before it says so (review finding 3)
     const off = await screen.findByRole("alert", {}, { timeout: 3_000 });
     expect(within(off).getByRole("heading").textContent).toBe("Đã tắt trang cấu hình");
@@ -182,7 +182,7 @@ describe("AppModule: the switcher follows the login state (QA F4)", () => {
   }
 
   const pillText = (): string => screen.getByTestId("switcher-login-state").textContent ?? "";
-  const switcher = (): HTMLSelectElement => screen.getByRole("combobox", { name: /Tài khoản Zalo/ });
+  const switcher = (): HTMLSelectElement => screen.getByRole("combobox", { name: /^Instance/ });
   const optionText = (name: string): string =>
     Array.from(switcher().options).find((option) => option.value === name)?.textContent ?? "";
   const choose = async (name: string): Promise<void> => {
@@ -289,8 +289,8 @@ describe("AppModule: the switcher follows the login state (QA F4)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Khởi động lại tiến trình nền" }));
     await advanceFakeClock(0);
-    expect(screen.getByRole("status").querySelector("p")?.textContent).toBe("Đã khởi động lại tiến trình nền, đang chạy với phiên mới.");
-    expect(screen.getByRole("status").textContent).toContain("local.zano-relay.bi-dang-xuat");
+    expect(screen.getByRole("status").textContent).toBe("Đã khởi động lại tiến trình nền, đang chạy với phiên mới.");
+    expect(screen.getByRole("status").closest(".notice")?.textContent).toContain("local.zano-relay.bi-dang-xuat");
     expect(pillText()).toBe("Đang chạy, đã kết nối");
   });
 

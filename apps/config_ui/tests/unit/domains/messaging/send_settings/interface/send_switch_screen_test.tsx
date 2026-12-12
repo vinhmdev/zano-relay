@@ -27,10 +27,10 @@ describe("SendSwitchScreen (ADR-0010)", () => {
     // the file and the CLI command are technical: behind Chi tiết, each with its own copy button (owner rule 12/12/2026)
     const command = screen.getByText("npx github:vinhmdev/zano-relay config send on|off");
     expect(command.closest("[hidden]")).not.toBeNull();
-    fireEvent.click(within(screen.getByTestId("send-switch-details")).getByRole("button", { name: "Chi tiết" }));
+    fireEvent.click(within(screen.getByTestId("send-switch-details")).getByRole("button", { name: "Chi tiết công tắc" }));
     expect(command.closest("[hidden]")).toBeNull();
-    expect(screen.getByRole("button", { name: "Sao chép: File cấu hình" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Sao chép: Đổi bằng lệnh (chạy trong Terminal)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sao chép đường dẫn", description: "File cấu hình" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sao chép lệnh", description: "Đổi bằng lệnh (chạy trong Terminal)" })).toBeTruthy();
     expect(screen.getByTestId("send-switch-card").querySelector(".disclosure__panel")?.textContent).toContain("~/.config/zano-relay/config.yaml");
   });
 

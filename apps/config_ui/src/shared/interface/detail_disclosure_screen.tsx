@@ -33,7 +33,7 @@ export interface DetailDisclosureScreenProps {
   children?: ComponentChildren;
   items?: readonly DetailItem[];
   /** one value worth copying without opening anything (the command to run): a Sao chép button beside the toggle */
-  quickCopy?: { value: string; label: string; accessibleLabel?: string };
+  quickCopy?: { value: string; label: string };
   isInitiallyOpen?: boolean;
   copyText?: CopyText;
   testId?: string;
@@ -70,7 +70,7 @@ export function DetailDisclosureScreen({
     <Box class={`disclosure disclosure--${kind}${isOpen ? " disclosure--open" : ""}`} data-testid={testId} onKeyDown={close}>
       <span class="disclosure__bar">
         {quickCopy !== undefined && (
-          <CopyButtonScreen value={quickCopy.value} label={quickCopy.label} accessibleLabel={quickCopy.accessibleLabel} copyText={copyText} isPrimary />
+          <CopyButtonScreen value={quickCopy.value} label={quickCopy.label} copyText={copyText} isPrimary onCopyFailed={() => setIsOpen(true)} />
         )}
         <button
           type="button"
@@ -89,7 +89,9 @@ export function DetailDisclosureScreen({
         {children !== undefined && children !== null && <Box class="disclosure__hint">{children}</Box>}
         {items.map((item, index) => (
           <span class="disclosure__item" key={index}>
-            <span class="disclosure__label">{item.label}</span>
+            <span class="disclosure__label" id={`${panelId}-label-${index}`}>
+              {item.label}
+            </span>
             <span class="disclosure__row">
               {item.isCode === false ? (
                 <span class={`disclosure__text${item.valueClass === undefined ? "" : ` ${item.valueClass}`}`} data-testid={item.testId}>
@@ -101,7 +103,7 @@ export function DetailDisclosureScreen({
                 </code>
               )}
               {item.canCopy !== false && (
-                <CopyButtonScreen value={item.value} label={item.copyLabel} accessibleLabel={`Sao chép: ${item.label}`} copyText={copyText} />
+                <CopyButtonScreen value={item.value} label={item.copyLabel} describedBy={`${panelId}-label-${index}`} copyText={copyText} />
               )}
             </span>
           </span>

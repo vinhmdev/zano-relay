@@ -65,7 +65,8 @@ src/generated/config_ui_api.ts        sinh từ hợp đồng; chỉ adapters/ �
 
 Luật giao diện của chủ dự án (12/12/2026): thẻ nói bằng lời trước, không hiện lệnh, đường dẫn, mã hay khoá cấu hình dài ngay
 trên thẻ. Màn hình mới đặt chúng trong `DetailDisclosureScreen` (`kind="collapsed"` dưới một câu, `kind="info"` cạnh một giá
-trị, `quickCopy` khi việc cần làm là sao chép lệnh), không tự viết khối code hay nút sao chép riêng.
+trị, `quickCopy` khi việc cần làm là sao chép lệnh), không tự viết khối code hay nút sao chép riêng. Điều phải thấy trước khi
+làm (như "đừng thay cả file") vẫn để ngoài, ngay dưới bước. Một nhóm thẻ gập lại (**Chưa cài trên máy này**) dùng `<details>`.
 
 Màn hình chỉ biết `models/` (kiểu + giao diện cổng); `bootstrap/` đưa adapter thật vào, test đưa bản giả.
 `npm run check:source` giữ: `src/` không import gì ngoài `apps/config_ui/src` (nhất là `src/`

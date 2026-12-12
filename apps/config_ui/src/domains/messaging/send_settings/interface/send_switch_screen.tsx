@@ -155,8 +155,8 @@ export function SendSwitchScreen({ instance, sendSettingsApi }: SendSwitchScreen
         </div>
       )}
       {problem !== null && (
-        <div class="notice notice--bad small" role="alert" data-testid="send-switch-problem">
-          <p>Không đọc được file cấu hình, nên gửi tin đang bị chặn và chưa đổi được công tắc.</p>
+        <div class="notice notice--bad small" data-testid="send-switch-problem">
+          <p role="alert">Không đọc được file cấu hình, nên gửi tin đang bị chặn và chưa đổi được công tắc.</p>
           <DetailDisclosureScreen summary="Xem lỗi" items={[{ label: "Lỗi", value: problem, isCode: false }, ...fileItems]} />
         </div>
       )}
@@ -176,6 +176,7 @@ export function SendSwitchScreen({ instance, sendSettingsApi }: SendSwitchScreen
               { label: "Khoá trong file cấu hình", value: "send.enabled", canCopy: false },
               ...(settings.cli_command !== undefined ? [{ label: "Đổi bằng lệnh (chạy trong Terminal)", value: settings.cli_command, copyLabel: "Sao chép lệnh" }] : []),
             ]}
+            summary="Chi tiết công tắc"
             testId="send-switch-details"
           />
         </div>

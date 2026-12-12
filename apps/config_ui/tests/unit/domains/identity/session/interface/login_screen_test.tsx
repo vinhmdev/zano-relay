@@ -114,9 +114,12 @@ describe("LoginScreen (ADR-0007 §11)", () => {
     expect(statusText()).toBe("Đăng nhập thành công");
     await advance(0);
     // the daemon must read the new session: restarted at once, and the page says so; launchd's label and pid are in Chi tiết (QA F4)
-    expect(screen.getByRole("status").querySelector("p")?.textContent).toBe("Đã khởi động lại tiến trình nền, đang chạy với phiên mới.");
-    expect(screen.getByRole("status").querySelector(".disclosure__panel")?.textContent).toContain("local.zano-relay.daemon");
-    expect(screen.getByRole("status").querySelector(".disclosure__panel")?.textContent).toContain("4242");
+    // only the sentence is live: the details beside it are not announced again when opened (review b9d0863 #10)
+    expect(screen.getByRole("status").textContent).toBe("Đã khởi động lại tiến trình nền, đang chạy với phiên mới.");
+    const details = screen.getByRole("status").closest(".notice")?.querySelector(".disclosure__panel");
+    expect(details?.textContent).toContain("local.zano-relay.daemon");
+    expect(details?.textContent).toContain("4242");
+    expect(screen.getByRole("button", { name: "Chi tiết khởi động lại" })).toBeTruthy();
     expect(requests.filter((request) => request.url === "/api/v1/instances/default/daemon/restart")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Khởi động lại tiến trình nền" })).toBeNull();
   });

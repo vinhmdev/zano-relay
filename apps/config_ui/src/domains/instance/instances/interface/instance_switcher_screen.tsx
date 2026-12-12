@@ -41,7 +41,7 @@ export function InstanceSwitcherScreen({ instances, selectedName, onSelect }: In
   return (
     <div class="switcher">
       <label class="switcher__label">
-        <span class="switcher__caption">Tài khoản Zalo</span>
+        <span class="switcher__caption">Instance (mỗi instance một tài khoản Zalo)</span>
         <select
           class="switcher__select"
           value={selectedName ?? ""}
@@ -70,7 +70,7 @@ export function InstanceSwitcherScreen({ instances, selectedName, onSelect }: In
               kind="info"
               summary="Chi tiết tài khoản"
               items={[
-                { label: "Tên tài khoản trên máy (instance)", value: selected.name },
+                { label: "Tên instance", value: selected.name },
                 { label: "Mã tài khoản Zalo", value: selected.account.zalo_uid },
               ]}
             />
@@ -79,10 +79,10 @@ export function InstanceSwitcherScreen({ instances, selectedName, onSelect }: In
       )}
       {broken.length > 0 && (
         <div class="switcher__broken">
-          <span>{broken.length} tài khoản không mở được (lỗi cấu hình).</span>
+          <span>{broken.length} instance không mở được (lỗi cấu hình).</span>
           <DetailDisclosureScreen
             summary="Xem lỗi"
-            items={broken.map((item) => ({ label: `Tài khoản “${item.name}”`, value: item.error ?? "Lỗi cấu hình.", isCode: false }))}
+            items={broken.map((item) => ({ label: `Instance “${item.name}”`, value: item.error ?? "Lỗi cấu hình.", isCode: false }))}
           />
         </div>
       )}

@@ -59,7 +59,7 @@ function TargetCard({ target }: { target: PingTarget }) {
               lastTest.error !== null && lastTest.error !== undefined ? ` · ${lastTest.error}` : ""
             }`}
       </p>
-      <DetailDisclosureScreen items={items} />
+      <DetailDisclosureScreen summary="Chi tiết nơi nhận" items={items} />
     </article>
   );
 }

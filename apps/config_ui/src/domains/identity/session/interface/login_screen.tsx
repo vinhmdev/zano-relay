@@ -393,9 +393,12 @@ export function LoginScreen({ instance, loginApi, pollIntervalMs = 2000, onSessi
               </div>
             )}
             {restartResult?.kind === "requested" && (
-              <div class="notice notice--ok stack" role="status">
-                <p>{restartText(restartResult.result)}</p>
-                {restartItems(restartResult.result).length > 0 && <DetailDisclosureScreen items={restartItems(restartResult.result)} />}
+              <div class="notice notice--ok stack">
+                {/* only the sentence is live; the details beside it are not read out again when opened (review b9d0863 #10) */}
+                <p role="status">{restartText(restartResult.result)}</p>
+                {restartItems(restartResult.result).length > 0 && (
+                  <DetailDisclosureScreen summary="Chi tiết khởi động lại" items={restartItems(restartResult.result)} />
+                )}
               </div>
             )}
             {restartResult?.kind === "error" && (

@@ -23,9 +23,9 @@ describe("InstanceStatusScreen (ADR-0007 §12.2)", () => {
     // the launchd label is technical: behind the card's Chi tiết, with its own copy button (owner rule 12/12/2026)
     const label = await screen.findByText("local.zano-relay.daemon");
     expect(label.closest("[hidden]")).not.toBeNull();
-    fireEvent.click(within(screen.getByTestId("daemon-details")).getByRole("button", { name: "Chi tiết" }));
+    fireEvent.click(within(screen.getByTestId("daemon-details")).getByRole("button", { name: "Chi tiết tiến trình nền" }));
     expect(label.closest("[hidden]")).toBeNull();
-    expect(screen.getByRole("button", { name: "Sao chép: Tên dịch vụ trong launchd" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sao chép", description: "Tên dịch vụ trong launchd" })).toBeTruthy();
     expect(screen.getByText("Đang nhận tin", { selector: "dt" }).parentElement?.querySelector("dd")?.textContent).toBe("Tiến trình nền");
     expect((await screen.findByText("Đang tắt")).getAttribute("data-testid")).toBe("send-switch-state");
     expect(document.querySelector(".card")?.getAttribute("data-testid")).toBe("send-switch-card");
@@ -116,7 +116,7 @@ describe("InstanceStatusScreen (ADR-0007 §12.2)", () => {
     };
     const label = "local.zano-relay.daemon";
     expect(await show({ launchd_label: label, state: "not_installed", is_label_used_elsewhere: true })).toBe(
-      "Tên dịch vụ của tài khoản này đang thuộc một bản cài khác trên máy (cấu hình hoặc thư mục dữ liệu khác), nên trang không đụng tới nó.",
+      "Tên dịch vụ của instance này đang thuộc một bản cài khác trên máy (cấu hình hoặc thư mục dữ liệu khác), nên trang không đụng tới nó.",
     );
     // the command to look at that job is in Chi tiết, ready to copy, never in the sentence
     expect(screen.getByTestId("daemon-details").textContent).toContain("launchctl print gui/$(id -u)/local.zano-relay.daemon");

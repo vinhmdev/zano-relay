@@ -20,13 +20,14 @@ describe("DetailDisclosureScreen (owner rule 12/12/2026: long code and paths one
     expect(panel?.hidden).toBe(true);
     expect(panel?.textContent).toContain(PATH);
     // hidden content is out of the accessibility tree: no copy button to tab to while closed
-    expect(screen.queryByRole("button", { name: "Sao chép: File cấu hình" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sao chép" })).toBeNull();
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(panel?.hidden).toBe(false);
     expect(within(panel as HTMLElement).getByText("Đổi trong file này.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Sao chép: File cấu hình" })).toBeTruthy();
+    // the name is the visible words (WCAG 2.5.3); what is copied is its description
+    expect(screen.getByRole("button", { name: "Sao chép", description: "File cấu hình" })).toBeTruthy();
 
     fireEvent.click(toggle);
     expect(panel?.hidden).toBe(true);
@@ -36,7 +37,7 @@ describe("DetailDisclosureScreen (owner rule 12/12/2026: long code and paths one
     render(<DetailDisclosureScreen items={[{ label: "Lệnh", value: COMMAND }]} />);
     const toggle = screen.getByRole("button", { name: "Chi tiết" });
     fireEvent.click(toggle);
-    const copy = screen.getByRole("button", { name: "Sao chép: Lệnh" });
+    const copy = screen.getByRole("button", { name: "Sao chép", description: "Lệnh" });
     copy.focus();
     fireEvent.keyDown(copy, { key: "Escape" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
@@ -56,10 +57,9 @@ describe("DetailDisclosureScreen (owner rule 12/12/2026: long code and paths one
     );
     fireEvent.click(screen.getByRole("button", { name: "Chi tiết" }));
     expect(screen.getAllByRole("button", { name: /^Sao chép/ })).toHaveLength(1);
-    const copy = screen.getByRole("button", { name: "Sao chép: File cấu hình" });
-    expect(copy.textContent).toBe("Sao chép đường dẫn");
+    const copy = screen.getByRole("button", { name: "Sao chép đường dẫn", description: "File cấu hình" });
     fireEvent.click(copy);
-    expect(await screen.findByText("Đã sao chép", { selector: "button" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Đã sao chép", description: "File cấu hình" })).toBe(copy);
     expect(copyText.mock.calls).toEqual([[PATH]]);
     expect(screen.getByRole("status").textContent).toBe("Đã sao chép");
   });
@@ -82,11 +82,20 @@ describe("DetailDisclosureScreen (owner rule 12/12/2026: long code and paths one
     expect(screen.getByRole("button", { name: "Xem lệnh" }).getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("a refused copy says so in words and how to copy by hand", async () => {
+  it("a refused quick copy says so in words, and opens the panel so the text can be selected by hand", async () => {
     const copyText = vi.fn((_text: string) => Promise.reject(new Error("denied")));
-    render(<DetailDisclosureScreen quickCopy={{ value: COMMAND, label: "Sao chép lệnh" }} copyText={copyText} />);
+    render(
+      <DetailDisclosureScreen
+        summary="Xem lệnh"
+        quickCopy={{ value: COMMAND, label: "Sao chép lệnh" }}
+        items={[{ label: "Lệnh", value: COMMAND, canCopy: false }]}
+        copyText={copyText}
+      />,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Sao chép lệnh" }));
-    expect((await screen.findByText(/Trình duyệt không cho sao chép/)).textContent).toContain("Cmd+C");
+    expect((await screen.findByText(/Trình duyệt không cho sao chép/)).textContent).toContain("chọn chữ trong khung bên dưới rồi bấm Cmd+C");
+    expect(screen.getByRole("button", { name: "Xem lệnh" }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(COMMAND).closest("[hidden]")).toBeNull();
     expect(screen.getByRole("button", { name: "Sao chép lệnh" })).toBeTruthy();
   });
 

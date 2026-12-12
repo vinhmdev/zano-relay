@@ -218,7 +218,7 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
         {instances === null && state.instancesError.value === null && <p class="muted">Đang tải danh sách tài khoản…</p>}
         {instances !== null && instance === null && (
           <div class="notice notice--warn stack">
-            <p>Không mở được tài khoản Zalo nào trên máy này. Chạy một lệnh trong Terminal để xem lỗi của từng tài khoản.</p>
+            <p>Không mở được instance nào trên máy này. Chạy một lệnh trong Terminal để xem lỗi của từng instance.</p>
             <DetailDisclosureScreen
               summary="Xem lệnh"
               quickCopy={{ value: "npx github:vinhmdev/zano-relay instances", label: "Sao chép lệnh" }}
