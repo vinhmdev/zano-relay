@@ -226,18 +226,20 @@ code {
 }
 
 /* ---------- tabs ---------- */
+/* phones: one line, each tab as wide as its label plus an even share of the rest (QA F4: equal columns broke
+   "Tổng quan" and "Đăng nhập" onto two lines at 390 px); below 360 px there is no room for one line, so labels wrap */
 .tabs {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: var(--space-1);
+  display: flex;
+  gap: 2px;
   padding: var(--space-1);
   background: var(--color-surface-muted);
   border-radius: var(--radius-md);
 }
 
 .tabs__item {
+  flex: 1 1 auto;
   min-height: 40px;
-  padding: var(--space-2) 2px;
+  padding: var(--space-2) var(--space-1);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -246,7 +248,16 @@ code {
   font-size: 0.86rem;
   font-weight: 600;
   line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
+}
+
+@media (max-width: 359px) {
+  .tabs__item {
+    flex-basis: 0;
+    padding-inline: 2px;
+    white-space: normal;
+  }
 }
 
 .tabs__item:hover {
@@ -261,14 +272,14 @@ code {
 
 @media (min-width: 720px) {
   .tabs {
-    display: flex;
+    gap: var(--space-1);
     width: max-content;
   }
 
   .tabs__item {
+    flex: none;
     padding: var(--space-2) var(--space-4);
     font-size: 1rem;
-    white-space: nowrap;
   }
 }
 

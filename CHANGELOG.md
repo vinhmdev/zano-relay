@@ -46,7 +46,8 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 - Trang cấu hình nói bằng lời trước. Lệnh, đường dẫn file, mã tài khoản Zalo, tên dịch vụ launchd và khoá cấu hình nằm
   sau nút **Chi tiết** hoặc nút tròn có chữ i, mỗi giá trị có nút **Sao chép** riêng. Ở mục **Kết nối**, mỗi ứng dụng chỉ
   còn một nút **Sao chép lệnh** hoặc **Sao chép nội dung**; kết nối HTTP chuyển vào **Tuỳ chọn nâng cao**, liên kết tải
-  ứng dụng chưa cài thành chữ nhỏ.
+  ứng dụng chưa cài thành chữ nhỏ. Trên điện thoại (rộng từ 360 px), năm mục của trang nằm gọn một dòng, không còn
+  "Tổng quan" và "Đăng nhập" bị ngắt làm hai dòng.
 - Các công cụ gửi luôn có với agent (trừ server chỉ đọc). Khi gửi tin đang tắt, mỗi lần gọi bị từ chối kèm lời báo chủ
   tài khoản bật ở đâu, và được ghi vào nhật ký gửi. Agent đang chạy bản cũ cần khởi động lại một lần.
 - `get_sync_status` không còn trả `send.enabled`: không công cụ MCP nào đọc hay đổi công tắc gửi tin.
