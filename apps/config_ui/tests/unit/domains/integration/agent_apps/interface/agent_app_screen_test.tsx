@@ -23,7 +23,7 @@ const card = (name: string): HTMLElement => screen.getByRole("article", { name }
 describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
   afterEach(() => cleanup());
 
-  it("one card per app: installed ones say Đã cài with no install link; absent ones are tucked away with a prominent download link", async () => {
+  it("one card per app: installed ones say Đã cài with no install link; absent ones are tucked away with a small download link", async () => {
     renderScreen();
     expect(await screen.findByRole("heading", { name: "Claude Code" })).toBeTruthy();
     const claude = card("Claude Code");
@@ -44,15 +44,19 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
     expect((await within(cursor).findByTestId("snippet-cursor")).textContent).toContain('"command": "npx"');
   });
 
-  it("a command is labelled Chạy lệnh này trong Terminal, is the short npx form, and Sao chép copies it exactly", async () => {
+  it("a command is labelled Chạy lệnh trong Terminal, is the short npx form behind Xem lệnh, and Sao chép lệnh copies it exactly", async () => {
     const { copyText } = renderScreen();
     await screen.findByRole("heading", { name: "Claude Code" });
     const claude = card("Claude Code");
     const shown = await within(claude).findByTestId("snippet-claude_code");
     expect(shown.textContent).toBe(CLAUDE_REPLACE);
-    expect(within(claude).getByText("Chạy lệnh này trong Terminal")).toBeTruthy();
-    expect(within(claude).getAllByRole("button", { name: "Sao chép" })).toHaveLength(1);
-    fireEvent.click(within(claude).getByRole("button", { name: "Sao chép" }));
+    expect(within(claude).getByText("Chạy lệnh trong Terminal")).toBeTruthy();
+    // the command itself is one click away (owner rule 12/12/2026): hidden until Xem lệnh
+    expect(shown.closest("[hidden]")).not.toBeNull();
+    fireEvent.click(within(claude).getByRole("button", { name: "Xem lệnh" }));
+    expect(shown.closest("[hidden]")).toBeNull();
+    expect(within(claude).getAllByRole("button", { name: "Sao chép lệnh" })).toHaveLength(1);
+    fireEvent.click(within(claude).getByRole("button", { name: "Sao chép lệnh" }));
     await within(claude).findByRole("button", { name: "Đã sao chép" });
     expect(copyText.mock.calls).toEqual([[shown.textContent]]);
     expect(shown.textContent).not.toMatch(/cli\.js|_npx|</);
@@ -85,26 +89,30 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
     ]);
   });
 
-  it("once at the top: a pre-warm command that fetches Zano-relay into npx's cache, labelled Chạy lệnh này trong Terminal, one copy button", async () => {
+  it("once at the top: a pre-warm command that fetches Zano-relay into npx's cache, said in words first, one copy button", async () => {
     const { copyText } = renderScreen();
     const shown = await screen.findByTestId("snippet-prewarm");
     expect(shown.textContent).toBe("npx -y github:vinhmdev/zano-relay --help");
     const block = shown.closest(".prewarm") as HTMLElement;
-    expect(block.textContent).toContain("Chạy lệnh này trong Terminal");
-    expect(block.textContent).toContain("Chạy một lần trước khi kết nối và sau mỗi lần cập nhật Zano-relay: lần đầu cần mạng và có thể mất vài phút.");
+    expect(block.textContent).toContain("Trước lần kết nối đầu tiên: chạy lệnh trong Terminal");
+    expect(block.textContent).toContain("Chạy lại sau mỗi lần cập nhật Zano-relay. Lần đầu cần mạng và có thể mất vài phút.");
     expect(document.body.textContent).not.toContain("20 giây");
     expect(screen.getAllByTestId("snippet-prewarm")).toHaveLength(1);
-    fireEvent.click(within(block).getByRole("button", { name: "Sao chép" }));
+    fireEvent.click(within(block).getByRole("button", { name: "Sao chép lệnh" }));
     await within(block).findByRole("button", { name: "Đã sao chép" });
     expect(copyText.mock.calls).toEqual([["npx -y github:vinhmdev/zano-relay --help"]]);
   });
 
-  it("file content is labelled Dán vào file with the full path and how to merge into an existing file", async () => {
+  it("file content is labelled Dán vào file with the file's name; the full path (with its own copy button) and how to merge are in Xem nội dung", async () => {
     renderScreen();
     await screen.findByRole("heading", { name: "Claude Code" });
     const vscode = card("VS Code (Copilot agent)");
     await within(vscode).findByTestId("snippet-vscode");
-    expect(vscode.textContent).toContain("Dán vào file /Users/u/Library/Application Support/Code/User/mcp.json");
+    expect(within(vscode).getByText("Dán vào file mcp.json")).toBeTruthy();
+    expect(vscode.textContent).not.toContain("Dán vào file /Users");
+    fireEvent.click(within(vscode).getByRole("button", { name: "Xem nội dung" }));
+    expect(within(vscode).getByRole("button", { name: "Sao chép: File cần dán vào" })).toBeTruthy();
+    expect(vscode.querySelector(".snippet__path")?.textContent).toBe("/Users/u/Library/Application Support/Code/User/mcp.json");
     expect(vscode.textContent).toContain('File đã có "servers"');
     expect(vscode.textContent).toContain('nếu đã có "zano-relay" thì thay mục cũ, đừng thêm mục thứ hai');
     expect(vscode.textContent).toContain("Sau đó: Reload Window.");
@@ -115,7 +123,7 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
     await screen.findByRole("heading", { name: "Claude Code" });
     const shown = await within(card("Claude Code")).findByTestId("snippet-claude_code");
     expect(shown.textContent).toBe("claude mcp remove --scope user zano-relay-cong-viec && claude mcp add --scope user zano-relay-cong-viec -- npx -y github:vinhmdev/zano-relay --instance cong-viec mcp");
-    expect(screen.getByText(/dành cho instance “cong-viec”/)).toBeTruthy();
+    expect(screen.getByText(/dành cho tài khoản “cong-viec”/)).toBeTruthy();
   });
 
   it("Orca: no command until a bot is chosen; the chosen bot is in the copied command, never a placeholder", async () => {
@@ -123,14 +131,14 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
     await screen.findByRole("heading", { name: "Orca" });
     const orca = card("Orca");
     expect(await within(orca).findByTestId("orca-bot-needed")).toBeTruthy();
-    expect(within(orca).queryByRole("button", { name: "Sao chép" })).toBeNull();
+    expect(within(orca).queryByRole("button", { name: "Sao chép lệnh" })).toBeNull();
     expect(requests.some((request) => request.url.includes("/agent-apps/orca/snippet"))).toBe(false);
 
     fireEvent.change(within(orca).getByLabelText("Bot nhận công cụ"), { target: { value: "Google Workspace" } });
     const shown = await within(orca).findByTestId("snippet-orca");
     expect(shown.textContent).toBe(`orca bot tools add '${SHORT_LAUNCHER}' --name zano-relay --bot 'Google Workspace'`);
-    expect(within(orca).getByText("Chạy lệnh này trong Terminal")).toBeTruthy();
-    fireEvent.click(within(orca).getByRole("button", { name: "Sao chép" }));
+    expect(within(orca).getByText("Chạy lệnh trong Terminal")).toBeTruthy();
+    fireEvent.click(within(orca).getByRole("button", { name: "Sao chép lệnh" }));
     await within(orca).findByRole("button", { name: "Đã sao chép" });
     expect(copyText.mock.calls).toEqual([[shown.textContent]]);
     expect(String(copyText.mock.calls[0]?.[0])).not.toMatch(/<|tên-bot/);
@@ -183,15 +191,18 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
     const { copyText, requests } = renderScreen();
     await screen.findByRole("heading", { name: "Claude Code" });
     const claude = card("Claude Code");
+    await within(claude).findByTestId("snippet-claude_code");
+    fireEvent.click(within(claude).getByRole("button", { name: "Tuỳ chọn nâng cao" }));
     fireEvent.change(within(claude).getByLabelText("Kiểu kết nối"), { target: { value: "http" } });
     await waitFor(() => expect(within(claude).getByTestId("snippet-claude_code").textContent).toContain(MOCK_HTTP_TOKEN_MASKED));
     expect(within(claude).getByTestId("snippet-command-claude_code").textContent).toBe("npx github:vinhmdev/zano-relay agent-app snippet claude_code --transport http");
-    expect(within(claude).getAllByRole("button", { name: "Sao chép" })).toHaveLength(1);
-    expect(claude.textContent).toContain("Rồi chạy lệnh này trong Terminal");
-    expect(claude.textContent).toContain("Token bị che. Lấy bản đủ: chạy lệnh ở trên.");
-    expect([...within(claude).getAllByRole("option")].map((option) => option.textContent)).toEqual(["Mặc định (khuyên dùng)", "Nâng cao: HTTP (cần daemon)"]);
+    expect(within(claude).getAllByRole("button", { name: /^Sao chép/ })).toHaveLength(1);
+    expect(claude.textContent).toContain("Chạy lệnh trong Terminal để in cấu hình đầy đủ (kèm mã bí mật)");
+    expect(claude.textContent).toContain("Rồi chạy lệnh mà bước trên in ra, cũng trong Terminal");
+    expect(within(claude).getByRole("button", { name: "Xem mẫu (mã bí mật đã che)" })).toBeTruthy();
+    expect([...within(claude).getAllByRole("option")].map((option) => option.textContent)).toEqual(["Mặc định (khuyên dùng)", "Qua tiến trình nền (HTTP)"]);
 
-    fireEvent.click(within(claude).getByRole("button", { name: "Sao chép" }));
+    fireEvent.click(within(claude).getByRole("button", { name: "Sao chép lệnh" }));
     await within(claude).findByRole("button", { name: "Đã sao chép" });
     expect(copyText.mock.calls).toEqual([["npx github:vinhmdev/zano-relay agent-app snippet claude_code --transport http"]]);
     expect(document.body.textContent).not.toContain(MOCK_HTTP_TOKEN);
@@ -206,7 +217,8 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
     fireEvent.click(within(codex).getByRole("button", { name: "Xem cách kết nối" }));
     const shown = await within(codex).findByTestId("snippet-codex");
     expect(shown.textContent).toContain('command = "npx"');
-    expect(codex.textContent).toContain("Dán vào file /Users/u/.codex/config.toml");
+    expect(within(codex).getByText("Dán vào file config.toml")).toBeTruthy();
+    expect(codex.textContent).toContain("/Users/u/.codex/config.toml");
     expect(within(codex).queryByLabelText("Kiểu kết nối")).toBeNull();
   });
 });

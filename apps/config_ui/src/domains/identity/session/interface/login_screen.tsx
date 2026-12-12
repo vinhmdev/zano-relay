@@ -4,6 +4,8 @@ import { DateTimeFormatService } from "../../../../shared/format/date_time_forma
 import { LoginStateFormatService } from "../../../../shared/format/login_state_format_service.ts";
 import type { DaemonRestartResult, LoginApi, LoginState, LoginStatus, LogoutResult, SessionCheckState, SessionFileState } from "../models/login_state_model.ts";
 import { LOGIN_TERMINAL_STATUSES } from "../models/login_state_model.ts";
+import { DetailDisclosureScreen } from "../../../../shared/interface/detail_disclosure_screen.tsx";
+import type { DetailItem } from "../../../../shared/interface/detail_disclosure_screen.tsx";
 
 export interface LoginScreenProps {
   instance: string;
@@ -43,9 +45,19 @@ function sessionBadge(state: LoginState): { label: string; tone: string } {
 }
 
 function restartText(result: DaemonRestartResult): string {
-  const label = result.launchd_label ?? "tiến trình nền";
-  if (result.running === true) return `Đã khởi động lại ${label}: đang chạy${typeof result.pid === "number" ? ` (pid ${result.pid})` : ""}.`;
-  return `Đã yêu cầu launchd khởi động lại ${label} (mã ${result.exit_code ?? "?"}); tiến trình đang khởi động, xem trang Tổng quan sau vài giây.`;
+  if (result.running === true) return "Đã khởi động lại tiến trình nền, đang chạy với phiên mới.";
+  return "Đã yêu cầu khởi động lại tiến trình nền; nó đang khởi động, xem Tổng quan sau vài giây.";
+}
+
+/** The launchd label, pid and exit code of a restart: technical, behind Chi tiết (owner rule 12/12/2026). */
+function restartItems(result: DaemonRestartResult): DetailItem[] {
+  return [
+    ...(result.launchd_label !== null && result.launchd_label !== undefined ? [{ label: "Tên dịch vụ trong launchd", value: result.launchd_label }] : []),
+    ...(typeof result.pid === "number" ? [{ label: "Mã tiến trình (pid)", value: String(result.pid), canCopy: false }] : []),
+    ...(result.running !== true && result.exit_code !== null && result.exit_code !== undefined
+      ? [{ label: "Mã kết quả của launchctl", value: String(result.exit_code), canCopy: false }]
+      : []),
+  ];
 }
 
 const STATUS_LABELS: Record<LoginStatus, string> = {
@@ -306,7 +318,9 @@ export function LoginScreen({ instance, loginApi, pollIntervalMs = 2000, onSessi
             <dt>Tài khoản</dt>
             <dd>
               {account?.display_name ?? "—"}
-              {account?.zalo_uid !== undefined && <span class="block muted mono small wrap">{account.zalo_uid}</span>}
+              {account?.zalo_uid !== undefined && (
+                <DetailDisclosureScreen kind="info" summary="Mã tài khoản Zalo" items={[{ label: "Mã tài khoản Zalo", value: account.zalo_uid }]} />
+              )}
             </dd>
           </div>
         </dl>
@@ -361,7 +375,7 @@ export function LoginScreen({ instance, loginApi, pollIntervalMs = 2000, onSessi
         {loginStatus === "succeeded" && (
           <div class="stack">
             <p class="notice notice--ok">
-              Đăng nhập thành công{typeof account?.display_name === "string" ? ` với tài khoản ${account.display_name}` : account?.zalo_uid !== undefined ? ` (uid ${account.zalo_uid})` : ""}.
+              Đăng nhập thành công{typeof account?.display_name === "string" ? ` với tài khoản ${account.display_name}` : ""}.
             </p>
             {!canRestart && (
               <p class="muted small" data-testid="listener-autostart-note">
@@ -379,9 +393,10 @@ export function LoginScreen({ instance, loginApi, pollIntervalMs = 2000, onSessi
               </div>
             )}
             {restartResult?.kind === "requested" && (
-              <p class="notice notice--ok" role="status">
-                {restartText(restartResult.result)}
-              </p>
+              <div class="notice notice--ok stack" role="status">
+                <p>{restartText(restartResult.result)}</p>
+                {restartItems(restartResult.result).length > 0 && <DetailDisclosureScreen items={restartItems(restartResult.result)} />}
+              </div>
             )}
             {restartResult?.kind === "error" && (
               <p class="notice notice--bad" role="alert">

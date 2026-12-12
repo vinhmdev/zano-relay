@@ -209,13 +209,20 @@ code {
 }
 
 .switcher__broken {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
   font-size: 0.87rem;
   color: var(--color-bad);
 }
 
-.switcher__broken ul {
-  padding-left: var(--space-4);
-  color: var(--color-text);
+.switcher__broken .disclosure {
+  flex-basis: auto;
+}
+
+.switcher__broken .disclosure--open {
+  flex-basis: 100%;
 }
 
 /* ---------- tabs ---------- */
@@ -532,6 +539,17 @@ code {
   border-color: var(--color-accent);
 }
 
+.link {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.link:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
 a.button {
   display: inline-flex;
   align-items: center;
@@ -742,10 +760,15 @@ a.button {
   color: var(--color-text-muted);
 }
 
+/* every count of a run, one per line, in Chi tiết */
+.summary--all {
+  display: grid;
+  gap: 2px;
+}
+
 /* ---------- connections ---------- */
 .app-card__head,
-.entries__line,
-.snippet__bar {
+.entries__line {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -778,7 +801,7 @@ a.button {
   }
 }
 
-/* the file path on its own line; it wraps after a "/" (its pieces are .snippet__token) */
+/* the file path in Chi tiết; it wraps after a "/" (its pieces are .snippet__token) */
 .snippet__path {
   display: block;
   font-weight: 400;
@@ -793,23 +816,6 @@ a.button {
   max-width: 100%;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-}
-
-.snippet__box {
-  min-width: 0;
-  background: var(--color-surface-muted);
-  border-radius: var(--radius-sm);
-}
-
-.snippet__bar {
-  flex-wrap: nowrap;
-  padding: var(--space-2) var(--space-2) 0 var(--space-3);
-}
-
-.snippet__format {
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--color-text-muted);
 }
 
 .field--row {
@@ -852,17 +858,6 @@ a.button {
 
 .snippet__code--preview {
   color: var(--color-text-muted);
-}
-
-.snippet__code {
-  margin: 0;
-  max-height: 360px;
-  overflow: auto;
-  padding: var(--space-2) var(--space-3) var(--space-3);
-  white-space: pre-wrap;
-  word-break: normal;
-  overflow-wrap: break-word;
-  font-size: 0.82rem;
 }
 
 .absent {
@@ -928,4 +923,172 @@ a.button {
 .draft__context-self {
   padding-left: var(--space-4);
   border-left: 2px solid var(--color-border);
+}
+
+/* ---------- details kept out of sight (shared/interface/detail_disclosure_screen.tsx) ---------- */
+/*
+ * Owner rule 12/12/2026: plain words first; commands, paths, ids and config keys sit behind a "Chi tiết" toggle or an
+ * (i) button, each with its own Sao chép button. Only phrasing elements, so it fits in a sentence, a <dd> or a <p>.
+ */
+.disclosure {
+  display: inline;
+}
+
+.disclosure--collapsed {
+  display: block;
+}
+
+.disclosure__bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  vertical-align: middle;
+}
+
+.disclosure__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  font-size: 0.87rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.disclosure__toggle::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 6px solid currentColor;
+  transition: transform 0.12s ease;
+}
+
+.disclosure__toggle[aria-expanded="true"]::before {
+  transform: rotate(90deg);
+}
+
+.disclosure__toggle:hover {
+  text-decoration: underline;
+}
+
+.disclosure__info {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-left: var(--space-1);
+  padding: 0;
+  border: 1px solid var(--color-text-muted);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: 700 12px/1 Georgia, "Times New Roman", serif;
+  font-style: italic;
+  cursor: pointer;
+  vertical-align: text-bottom;
+}
+
+.disclosure__info:hover,
+.disclosure__info[aria-expanded="true"] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.disclosure__toggle:focus-visible,
+.disclosure__info:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.disclosure__info:focus-visible {
+  border-radius: 50%;
+}
+
+.disclosure__panel {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-muted);
+  font-size: 0.87rem;
+  font-weight: 400;
+  color: var(--color-text);
+  text-align: left;
+}
+
+.disclosure__panel[hidden] {
+  display: none;
+}
+
+.disclosure__hint {
+  display: block;
+  color: var(--color-text-muted);
+}
+
+.disclosure__item {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.disclosure__label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.disclosure__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.disclosure__value,
+.disclosure__text {
+  flex: 1 1 16em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.disclosure__value {
+  max-height: 320px;
+  overflow: auto;
+  padding: var(--space-1) var(--space-2);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+
+.copy {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+/* the live region stays in the page (a hidden one is not announced); it takes room only when it says something */
+.copy__status:not(:empty) {
+  margin-left: var(--space-2);
+}
+
+/* an (i) panel sits in a narrow place (a <dd>, the header): tighter, so a Zalo id fits on one line */
+.disclosure--info .disclosure__panel {
+  padding: var(--space-2);
+}
+
+.disclosure--info .disclosure__value {
+  padding: 2px var(--space-1);
+  font-size: 0.8rem;
 }

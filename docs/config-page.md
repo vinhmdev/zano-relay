@@ -26,6 +26,12 @@ Ví dụ:
 npx github:vinhmdev/zano-relay --instance cong-viec web --port 8790 --no-open
 ```
 
+## Chi tiết kỹ thuật
+
+Mỗi thẻ nói việc cần biết bằng lời trước. Lệnh, đường dẫn file, mã tài khoản Zalo, tên dịch vụ launchd và khoá trong
+`config.yaml` nằm sau nút **Chi tiết** (hoặc **Xem lệnh**, **Xem nội dung**) hay nút tròn có chữ i. Bấm để xem; mỗi giá trị
+có nút **Sao chép** riêng. Bấm lần nữa hoặc phím Esc để đóng.
+
 ## Tổng quan
 
 Mục **Tổng quan** cho biết trạng thái nghe tin nền, phiên đăng nhập, sự cố đang mở, lần đồng bộ cuối, webhook và số nháp đang chờ.
@@ -91,8 +97,11 @@ Trang bị tắt giữa lúc đang gửi thì sau 10 phút nháp hiện **Gửi 
 
 Mục **Kết nối** có hai phần:
 
-- **Ứng dụng agent**: ứng dụng nào trên máy đã có Zano-relay, đoạn cấu hình MCP để dán, nút **Sao chép**. Với kết nối
-  HTTP, trang luôn che token; lấy đoạn cấu hình đầy đủ bằng lệnh in ra terminal:
+- **Ứng dụng agent**: ứng dụng nào trên máy đã có Zano-relay, và với mỗi ứng dụng một bước: chạy một lệnh trong
+  Terminal, hoặc dán vào file nào. Bấm **Sao chép lệnh** hay **Sao chép nội dung**, rồi làm đúng dòng in đậm phía trên
+  nút. **Xem lệnh** và **Xem nội dung** cho đọc trước, kèm đường dẫn đầy đủ của file. Ứng dụng chưa cài nằm trong
+  **Chưa cài trên máy này**, kèm liên kết tải. Kết nối HTTP nằm trong **Tuỳ chọn nâng cao**; với kiểu này trang luôn che
+  token, nên bước đầu là lệnh in đoạn cấu hình đầy đủ ra terminal:
 
   ```bash
   npx github:vinhmdev/zano-relay agent-app snippet ỨNG-DỤNG --transport http

@@ -34,17 +34,18 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     const post = requests.find((request) => request.method === "POST");
     expect(post?.url).toBe("/api/v1/instances/default/sync-runs");
     expect(post?.body).toEqual({ scope: "groups" });
-    expect(screen.getByTestId("sync-run-status").textContent).toBe("Lần #501: đang chạy");
+    expect(screen.getByTestId("sync-run-status").textContent).toBe("Đang chạy");
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Đang đồng bộ…" }).disabled).toBe(true);
 
     await advanceFakeClock(RUN_MS + POLL_MS);
-    expect(screen.getByTestId("sync-run-status").textContent).toBe("Lần #501: xong");
+    expect(screen.getByTestId("sync-run-status").textContent).toBe("Xong");
     const runPolls = () => requests.filter((request) => request.url.endsWith("/sync-runs/501")).length;
     const pollsAtDone = runPolls();
     await advanceFakeClock(5 * POLL_MS);
     expect(runPolls()).toBe(pollsAtDone);
     expect(requests.filter((request) => request.url.endsWith("/sync")).length).toBe(2);
-    expect(screen.getAllByText("#501 · đồng bộ")).toHaveLength(1);
+    // the finished run is listed once in Các lần đồng bộ gần đây; its number is only in Chi tiết
+    expect([...document.querySelectorAll(".runs > .runs__item")].filter((item) => item.textContent?.includes("Mã lần chạy: #501"))).toHaveLength(1);
   });
 
   it("asks the owner to confirm on the phone while a phone sync runs", async () => {
@@ -52,7 +53,7 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     await advanceFakeClock(0);
     fireEvent.click(screen.getByRole("button", { name: "Kéo lịch sử từ điện thoại" }));
     await advanceFakeClock(0);
-    expect(screen.getByText("đang chờ tiến trình nền nhận")).toBeTruthy();
+    expect(screen.getByText("Đang chờ tiến trình nền nhận")).toBeTruthy();
     expect(screen.getByText("Hãy mở Zalo trên điện thoại và bấm xác nhận để gửi lịch sử.")).toBeTruthy();
     await advanceFakeClock(2 * PHONE_STEP_MS + POLL_MS);
     expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toContain("tin mới: 1.287");
@@ -239,7 +240,7 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     await advanceFakeClock(0);
     const posted = fixture.requests.find((request) => request.method === "POST" && request.url.endsWith("/phone-sync-requests"));
     expect(posted?.body).toEqual({ since: "30d" });
-    expect(screen.getByText("đang chờ tiến trình nền nhận")).toBeTruthy();
+    expect(screen.getByText("Đang chờ tiến trình nền nhận")).toBeTruthy();
     const range = /^Khoảng: 30 ngày \(từ \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}\)$/;
     expect(screen.getByTestId("phone-sync-range").textContent).toMatch(range);
 
@@ -271,17 +272,19 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     expect(items.map((text) => /#\d+/.exec(text)?.[0])).toEqual(["#412", "#411", "#410", "#409", "#408", "#66"]);
     const item = (id: string) => items.find((text) => text.includes(id)) ?? "";
 
-    expect(item("#410")).toContain("#410 · đồng bộ từ điện thoại");
+    expect(item("#410")).toContain("Đồng bộ từ điện thoại");
+    expect(item("#410")).toContain("Mã lần chạy: #410");
     expect(item("#410")).toContain(`Khoảng: 7 ngày (từ ${at(now - 4 * HOUR - 7 * 24 * HOUR - 20_000)})`);
-    expect(item("#408")).toContain("#408 · đồng bộ từ điện thoại");
+    expect(item("#408")).toContain("Đồng bộ từ điện thoại");
     expect(item("#408")).toContain("Khoảng: toàn bộ lịch sử");
     // the run's request (#68) failed with the same reason: shown with its run, not as a second line
     expect(item("#408")).toContain("Điện thoại đã từ chối yêu cầu.");
     expect(items.filter((text) => text.includes("Điện thoại đã từ chối yêu cầu."))).toHaveLength(1);
     expect(items.some((text) => text.includes("#68"))).toBe(false);
     // a request that never started a run is listed on its own, with its range and reason
-    expect(item("#66")).toContain("yêu cầu #66 · kéo từ điện thoại");
-    expect(item("#66")).toContain("lỗi");
+    expect(item("#66")).toContain("Kéo từ điện thoại");
+    expect(item("#66")).toContain("Mã yêu cầu: #66");
+    expect(item("#66")).toContain("Lỗi");
     expect(item("#66")).toContain(`Khoảng: 30 ngày (từ ${at(now - 30 * HOUR - 30 * 24 * HOUR)})`);
     expect(item("#66")).toContain("tiến trình nền không nhận yêu cầu trong 60 giây");
     // other runs carry no range
@@ -334,7 +337,8 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Kéo lịch sử từ điện thoại" }));
     await advanceFakeClock(2 * PHONE_STEP_MS + POLL_MS);
 
-    const items = screen.getAllByRole("listitem").map((item) => item.textContent ?? "");
+    // the main counts are shown; every count (API calls, reconnects…) is in Chi tiết, hidden until opened
+    const items = screen.getAllByRole("listitem", { hidden: true }).map((item) => item.textContent ?? "");
     for (const expected of ["bạn bè: 214", "thành viên nhóm: 1.342", "lời gọi API: 57", "tin mới: 642", "lần kết nối lại: 2", "hội thoại từ điện thoại: 46"]) {
       expect(items).toContain(expected);
     }

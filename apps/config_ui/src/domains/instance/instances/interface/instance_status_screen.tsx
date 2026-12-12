@@ -4,7 +4,9 @@ import { DateTimeFormatService } from "../../../../shared/format/date_time_forma
 import { LoginStateFormatService } from "../../../../shared/format/login_state_format_service.ts";
 import type { InstanceApi, InstanceStatus } from "../models/instance_status_model.ts";
 import type { SessionCheckState, SessionFileState } from "../models/instance_summary_model.ts";
-import { DAEMON_LABELS } from "./instance_switcher_screen.tsx";
+import { DetailDisclosureScreen } from "../../../../shared/interface/detail_disclosure_screen.tsx";
+import type { DetailItem } from "../../../../shared/interface/detail_disclosure_screen.tsx";
+import { DAEMON_LABELS, DAEMON_TONES } from "./instance_switcher_screen.tsx";
 import { ListenerStatusScreen, type ListenerApi } from "../../../sync/listener/index.ts";
 import { SendSwitchScreen, type SendSettingsApi } from "../../../messaging/send_settings/index.ts";
 
@@ -23,11 +25,17 @@ export interface InstanceStatusScreenProps {
   sendSettingsApi?: SendSettingsApi;
 }
 
+/** Who holds the one connection that receives new messages, in words (the lease of ADR-0002). */
 const LEASE_LABELS: Record<"daemon" | "listen" | "phone_sync", string> = {
-  daemon: "tiến trình nền",
-  listen: "lệnh listen",
-  phone_sync: "đồng bộ từ điện thoại",
+  daemon: "Tiến trình nền",
+  listen: "Lệnh nghe tin trong Terminal",
+  phone_sync: "Việc kéo lịch sử từ điện thoại",
 };
+
+/** "Đang chạy" for a pill from "đang chạy" in a sentence. */
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
 
 const SESSION_LABELS: Record<SessionFileState, string> = {
   // only the file: never "Đã đăng nhập" from it alone (QA F4)
@@ -112,15 +120,22 @@ export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onOpe
   }
 
   const daemonState = status.daemon.state ?? "unknown";
-  // why "chưa cài" / "không rõ" when launchd does have a job with this label, as the CLI says it (QA f61147f finding 4)
-  const daemonReason =
-    daemonState === "not_installed" && status.daemon.is_label_used_elsewhere === true
-      ? "Nhãn launchd này đang được một bản cài khác dùng (config hoặc thư mục dữ liệu khác, vd. HOME khác), nên không phải của instance này, "
-        // installing boots out whatever job holds the label: never offered as the fix here (QA 51b7e43 finding 2)
-        + `và trang không đụng tới job đó. Xem: launchctl print gui/$(id -u)/${status.daemon.launchd_label ?? "<nhãn>"}.`
-      : daemonState === "unknown" && status.daemon.is_job_unreadable === true
-        ? "Không đọc được nhãn launchd này chạy config nào (launchctl print lỗi hoặc thiếu tham số), nên không khởi động lại nó từ trang này."
-        : null;
+  // why "chưa cài" / "không rõ" when launchd does have a job with this label, as the CLI says it (QA f61147f finding 4);
+  // the label and the launchctl command are technical, so they sit behind Chi tiết (owner rule 12/12/2026)
+  const launchdLabel = status.daemon.launchd_label ?? null;
+  const isLabelUsedElsewhere = daemonState === "not_installed" && status.daemon.is_label_used_elsewhere === true;
+  const daemonReason = isLabelUsedElsewhere
+    ? // installing boots out whatever job holds the label: never offered as the fix here (QA 51b7e43 finding 2)
+      "Tên dịch vụ của tài khoản này đang thuộc một bản cài khác trên máy (cấu hình hoặc thư mục dữ liệu khác), nên trang không đụng tới nó."
+    : daemonState === "unknown" && status.daemon.is_job_unreadable === true
+      ? "Không đọc được dịch vụ này đang chạy cấu hình nào, nên trang không khởi động lại nó."
+      : null;
+  const daemonItems: DetailItem[] = [
+    ...(launchdLabel !== null ? [{ label: "Tên dịch vụ trong launchd", value: launchdLabel }] : []),
+    ...(isLabelUsedElsewhere && launchdLabel !== null
+      ? [{ label: "Lệnh xem dịch vụ đó (chạy trong Terminal)", value: `launchctl print gui/$(id -u)/${launchdLabel}`, copyLabel: "Sao chép lệnh" }]
+      : []),
+  ];
   const streak = status.session.login_unavailable_streak ?? 0;
   const incidentSince = status.session.open_incident_since ?? null;
   const incident = status.session.incident ?? null;
@@ -166,29 +181,25 @@ export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onOpe
           <h3 class="card__title">Tiến trình nền</h3>
           <dl class="facts">
             <Fact label="Trạng thái">
-              <span class={`pill pill--${daemonState === "running" ? "ok" : daemonState === "stopped" ? "bad" : "neutral"}`}>
-                {DAEMON_LABELS[daemonState]}
-              </span>
+              <span class={`pill pill--${DAEMON_TONES[daemonState]}`}>{capitalize(DAEMON_LABELS[daemonState])}</span>
               {daemonReason !== null && (
                 <span class="block muted small" data-testid="daemon-reason">
                   {daemonReason}
                 </span>
               )}
             </Fact>
-            <Fact label="Nhãn launchd">
-              <span class="mono wrap">{status.daemon.launchd_label ?? "—"}</span>
-            </Fact>
-            <Fact label="Giữ kết nối nghe">
+            <Fact label="Đang nhận tin">
               {status.daemon.lease_holder === null || status.daemon.lease_holder === undefined
-                ? "không ai"
+                ? "Không ai"
                 : LEASE_LABELS[status.daemon.lease_holder]}
             </Fact>
-            <Fact label="Nhịp gần nhất">
+            <Fact label="Còn hoạt động">
               {status.daemon.lease_heartbeat_age_ms === null || status.daemon.lease_heartbeat_age_ms === undefined
                 ? "—"
                 : `${DateTimeFormatService.formatDuration(status.daemon.lease_heartbeat_age_ms)} trước`}
             </Fact>
           </dl>
+          {daemonItems.length > 0 && <DetailDisclosureScreen items={daemonItems} testId="daemon-details" />}
         </div>
 
         <div class="card">
@@ -201,7 +212,9 @@ export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onOpe
             </Fact>
             <Fact label="Tài khoản">
               {status.account?.display_name ?? "—"}
-              {status.account?.zalo_uid !== undefined && <span class="block muted mono small wrap">{status.account.zalo_uid}</span>}
+              {status.account?.zalo_uid !== undefined && (
+                <DetailDisclosureScreen kind="info" summary="Mã tài khoản Zalo" items={[{ label: "Mã tài khoản Zalo", value: status.account.zalo_uid }]} />
+              )}
             </Fact>
             <Fact label={isSoftIncident ? "Sự cố" : "Sự cố mất phiên"}>
               <span data-testid="incident-row">
@@ -229,7 +242,7 @@ export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onOpe
         <div class="card">
           <h3 class="card__title">Báo tin (webhook)</h3>
           <dl class="facts">
-            <Fact label="Cấu hình">{webhook?.is_configured === true ? "đã có nơi nhận" : "chưa có"}</Fact>
+            <Fact label="Nơi nhận">{webhook?.is_configured === true ? "Đã có" : "Chưa có"}</Fact>
             <Fact label="Đang chờ gửi">{webhook?.pending_delivery_count ?? 0}</Fact>
             <Fact label="Gửi lỗi">
               <span class={(webhook?.failed_delivery_count ?? 0) > 0 ? "text-bad" : ""}>{webhook?.failed_delivery_count ?? 0}</span>
@@ -244,7 +257,7 @@ export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onOpe
               <span class={`pill pill--${pendingDraftCount > 0 ? "warn" : "neutral"}`}>{pendingDraftCount}</span>
             </Fact>
           </dl>
-          <p class="muted small">Agent tạo nháp qua MCP; chủ tài khoản gửi, sửa hoặc bỏ ở mục Nháp.</p>
+          <p class="muted small">Câu trả lời agent đề xuất; chủ tài khoản gửi, sửa hoặc bỏ ở mục Nháp.</p>
           {onOpenDrafts !== undefined && (
             <div class="actions">
               <button type="button" class="button button--small" onClick={onOpenDrafts}>

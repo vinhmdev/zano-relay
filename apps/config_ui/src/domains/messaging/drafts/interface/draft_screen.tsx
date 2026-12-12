@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { ApiRequestError } from "../../../../core/http/api_client_adapter.ts";
 import { DateTimeFormatService } from "../../../../shared/format/date_time_format_service.ts";
+import { DetailDisclosureScreen } from "../../../../shared/interface/detail_disclosure_screen.tsx";
 import type { Draft, DraftApi, DraftContextMessage, DraftListView, DraftSendResult } from "../models/draft_model.ts";
 
 export interface DraftScreenProps {
@@ -33,7 +34,7 @@ function resultNotice(result: DraftSendResult): Notice {
   const target = result.draft.target_label ?? "hội thoại";
   const reason = result.reason ?? "";
   if (result.status === "sent") return { tone: "ok", text: `Đã gửi tới ${target}.` };
-  if (result.status === "dry_run") return { tone: "info", text: `Chạy thử, chưa gửi thật tới ${target}: send.dry_run đang bật trong config. Nháp vẫn chờ.` };
+  if (result.status === "dry_run") return { tone: "info", text: `Đang chạy thử nên chưa gửi thật tới ${target}. Nháp vẫn chờ.` };
   if (result.status === "refused") return { tone: "warn", text: `Chưa gửi tới ${target}: ${reason}. Nháp vẫn chờ, gửi lại sau.` };
   return { tone: "bad", text: `Gửi tới ${target} bị lỗi: ${reason}. Tin có thể đã tới; xem hội thoại trong Zalo trước khi gửi lại.` };
 }
@@ -345,8 +346,11 @@ export function DraftScreen({ instance, draftApi, onChanged }: DraftScreenProps)
         </button>
       </div>
       <p class="muted small">
-        Agent đề xuất câu trả lời qua MCP. Chỉ chủ tài khoản gửi, sửa hoặc bỏ nháp ở đây; agent không tự gửi được. Gửi ở đây không cần
-        bật gửi tin qua MCP, nhưng vẫn tính vào giới hạn số tin và theo chế độ chạy thử (send.dry_run).
+        Agent đề xuất câu trả lời; chỉ chủ tài khoản gửi, sửa hoặc bỏ nháp ở đây, agent không tự gửi được.
+        <DetailDisclosureScreen kind="info" summary="Gửi nháp và công tắc gửi tin">
+          Gửi ở đây không cần bật công tắc Cho phép gửi tin qua Zalo, nhưng vẫn tính vào giới hạn số tin. Khi đang chạy thử (send.dry_run trong file
+          cấu hình), tin không đi thật.
+        </DetailDisclosureScreen>
       </p>
       <div class="segmented" role="tablist" aria-label="Loại nháp">
         {VIEW_TABS.map((item) => (

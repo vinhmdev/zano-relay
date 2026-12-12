@@ -3,6 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import type {
   AgentApp,
   AgentAppApi,
+  AgentAppEntry,
   AgentAppEntryStatus,
   AgentAppId,
   AgentAppSnippet,
@@ -10,6 +11,10 @@ import type {
   OrcaBotList,
 } from "../models/agent_app_model.ts";
 import { AGENT_APP_IDS } from "../models/agent_app_model.ts";
+import { copyTextToClipboard } from "../../../../shared/interface/copy_button_screen.tsx";
+import type { CopyText } from "../../../../shared/interface/copy_button_screen.tsx";
+import { DetailDisclosureScreen } from "../../../../shared/interface/detail_disclosure_screen.tsx";
+import type { DetailItem } from "../../../../shared/interface/detail_disclosure_screen.tsx";
 
 export interface AgentAppScreenProps {
   instance: string;
@@ -17,8 +22,6 @@ export interface AgentAppScreenProps {
   /** Writes to the clipboard; defaults to navigator.clipboard. */
   copyText?: (text: string) => Promise<void>;
 }
-
-type CopyText = (text: string) => Promise<void>;
 
 const ENTRY_STATUS_LABELS: Record<AgentAppEntryStatus, string> = {
   missing: "chưa kết nối",
@@ -46,7 +49,8 @@ const PROBLEM_LABELS: Record<NonNullable<AgentApp["problem"]>, string> = {
 /** Apps whose snippet exists only for stdio (the server answers 422 for http). */
 const STDIO_ONLY_APPS: readonly AgentAppId[] = ["codex", "orca"];
 
-const RUN_COMMAND_LABEL = "Chạy lệnh này trong Terminal";
+/** What to do with a command, said before it; the command itself is one click away (owner rule 12/12/2026). */
+const RUN_COMMAND_LABEL = "Chạy lệnh trong Terminal";
 /**
  * Downloads and builds Zano-relay into npx's cache and exits 0, so the first start from an app does not time out:
  * on an empty cache that took 20 s here and over 4 minutes on QA's network (QA f374c9d); the `mcp` launcher then
@@ -73,10 +77,9 @@ function toAppId(value: string): AgentAppId | null {
   return (AGENT_APP_IDS as readonly string[]).includes(value) ? (value as AgentAppId) : null;
 }
 
-function defaultCopyText(text: string): Promise<void> {
-  const clipboard = globalThis.navigator?.clipboard;
-  if (clipboard === undefined) return Promise.reject(new Error("Trình duyệt không cho phép sao chép."));
-  return clipboard.writeText(text);
+/** "mcp.json" from "/Users/u/Library/Application Support/Code/User/mcp.json": the name says which file, the path is in Chi tiết. */
+function fileNameOf(filePath: string): string {
+  return filePath.split("/").filter((part) => part !== "").pop() ?? filePath;
 }
 
 /**
@@ -109,24 +112,14 @@ function WrappedText({ text, splitAt }: { text: string; splitAt: "code" | "slash
 }
 
 /**
- * What to do with the snippet, said once above it: run it, or paste it into this exact file (path on its own line).
- * `isNextStep`: the second step after a command ("Rồi dán vào file …"), so the verb is not capitalised mid-sentence.
+ * What to do with the snippet, in plain words: run a command, or paste into a file named by its file name (the full
+ * path is in Chi tiết). `isNextStep`: the step after the command that prints the whole snippet.
  */
-function SnippetActionLabel({ snippet, isNextStep = false }: { snippet: AgentAppSnippet; isNextStep?: boolean }) {
-  const lead = (verb: string): string => (isNextStep ? `Rồi ${verb.charAt(0).toLowerCase()}${verb.slice(1)}` : verb);
-  if (snippet.action === "run_command") return <p class="snippet__label">{lead(RUN_COMMAND_LABEL)}</p>;
-  if (snippet.file_path === null) return <p class="snippet__label">{lead("Dán vào file cấu hình MCP của ứng dụng")}</p>;
-  return (
-    <p class="snippet__label">
-      {lead("Dán vào file")}{" "}
-      <span class="snippet__path mono">
-        <WrappedText text={snippet.file_path} splitAt="slash" />
-      </span>
-    </p>
-  );
+function actionLabel(snippet: AgentAppSnippet, isNextStep = false): string {
+  if (snippet.action === "run_command") return isNextStep ? "Rồi chạy lệnh mà bước trên in ra, cũng trong Terminal" : RUN_COMMAND_LABEL;
+  const target = snippet.file_path === null ? "file cấu hình MCP của ứng dụng" : `file ${fileNameOf(snippet.file_path)}`;
+  return isNextStep ? `Rồi dán đoạn mà bước trên in ra vào ${target}` : `Dán vào ${target}`;
 }
-
-const FORMAT_LABELS: Record<AgentAppSnippet["format"], string> = { shell: "Lệnh", json: "JSON", toml: "TOML" };
 
 /** How to merge into a file that may already hold servers, or an older Zano-relay entry; null for a command. */
 function pasteNote(snippet: AgentAppSnippet): string | null {
@@ -137,61 +130,75 @@ function pasteNote(snippet: AgentAppSnippet): string | null {
   return `Chưa có file: tạo mới với nội dung này. File đã có "${key}": chép mục "${entry}" vào đó; nếu đã có "${entry}" thì thay mục cũ, đừng thêm mục thứ hai.`;
 }
 
-type CopyState = { kind: "idle" } | { kind: "copying" } | { kind: "copied" } | { kind: "error"; message: string };
+/** The file to paste into, as a Chi tiết item with its own Sao chép button; none for a command. */
+function fileItems(snippet: AgentAppSnippet): DetailItem[] {
+  if (snippet.action !== "paste_into_file" || snippet.file_path === null) return [];
+  return [
+    {
+      label: "File cần dán vào",
+      value: snippet.file_path,
+      copyLabel: "Sao chép đường dẫn",
+      display: <WrappedText text={snippet.file_path} splitAt="slash" />,
+      valueClass: "snippet__path",
+    },
+  ];
+}
 
-/** One snippet: what to do with it, the text (wrapped, never a horizontal scroll), and its own Sao chép button. */
+/**
+ * One step: the plain instruction, a Sao chép button for the whole text, and the text itself behind "Xem lệnh" /
+ * "Xem nội dung" (with the file path and how to merge into an existing file). Never a wall of code on the card.
+ */
 function SnippetBlock({
   label,
+  hint,
   format,
   text,
   testId,
+  extraItems = [],
   note,
   copyText,
 }: {
   label: ComponentChildren;
+  hint?: string;
   format: AgentAppSnippet["format"];
   text: string;
   testId: string;
+  extraItems?: DetailItem[];
   note?: string | null;
   copyText: CopyText;
 }) {
-  const [copyState, setCopyState] = useState<CopyState>({ kind: "idle" });
-  useEffect(() => setCopyState({ kind: "idle" }), [text]);
-  const copy = (): void => {
-    setCopyState({ kind: "copying" });
-    copyText(text).then(
-      () => setCopyState({ kind: "copied" }),
-      (failure: unknown) => setCopyState({ kind: "error", message: messageOf(failure) }),
-    );
-  };
+  const isCommand = format === "shell";
   return (
     <div class="snippet">
-      {label}
-      <div class="snippet__box">
-        <div class="snippet__bar">
-          <span class="snippet__format">{FORMAT_LABELS[format]}</span>
-          <button type="button" class="button button--small" disabled={copyState.kind === "copying"} onClick={copy}>
-            {copyState.kind === "copied" ? "Đã sao chép" : copyState.kind === "copying" ? "Đang sao chép…" : "Sao chép"}
-          </button>
-        </div>
-        <pre class="snippet__code" data-testid={testId}>
-          <WrappedText text={text} splitAt="code" />
-        </pre>
-      </div>
-      {note !== undefined && note !== null && <p class="muted small">{note}</p>}
-      {copyState.kind === "error" && (
-        <p class="notice notice--bad small" role="alert">
-          {copyState.message}
-        </p>
-      )}
+      <p class="snippet__label">
+        {label}
+        {hint !== undefined && <span class="snippet__hint">{hint}</span>}
+      </p>
+      <DetailDisclosureScreen
+        summary={isCommand ? "Xem lệnh" : "Xem nội dung"}
+        quickCopy={{ value: text, label: isCommand ? "Sao chép lệnh" : "Sao chép nội dung" }}
+        items={[
+          ...extraItems,
+          {
+            label: isCommand ? "Lệnh" : format === "toml" ? "Nội dung (TOML)" : "Nội dung (JSON)",
+            value: text,
+            canCopy: false,
+            display: <WrappedText text={text} splitAt="code" />,
+            testId,
+          },
+        ]}
+        copyText={copyText}
+      >
+        {note ?? undefined}
+      </DetailDisclosureScreen>
     </div>
   );
 }
 
 /**
- * The snippet for one app and instance. stdio carries no secret: one block, copied as shown. http has the token masked
- * and no endpoint returns it (ADR-0007 §9): the copyable block is the terminal command that prints the whole snippet,
- * and the masked text is a preview without a copy button.
+ * The snippet for one app and instance. stdio carries no secret: one step, copied as shown. http has the token masked
+ * and no endpoint returns it (ADR-0007 §9): step one is the terminal command that prints the whole snippet, step two
+ * says what to do with what it prints; the masked text is only a preview, without a copy button.
  */
 function SnippetPanel({
   appId,
@@ -226,14 +233,15 @@ function SnippetPanel({
   const canUseHttp = !STDIO_ONLY_APPS.includes(appId);
   return (
     <div class="connect">
-      {snippet === null && error === null && <p class="muted small">Đang lấy đoạn cấu hình…</p>}
+      {snippet === null && error === null && <p class="muted small">Đang lấy cách kết nối…</p>}
       {error !== null && <p class="notice notice--bad small">{error}</p>}
       {snippet !== null && snippet.is_complete && (
         <SnippetBlock
-          label={<SnippetActionLabel snippet={snippet} />}
+          label={actionLabel(snippet)}
           format={snippet.format}
           text={snippet.text_masked}
           testId={`snippet-${appId}`}
+          extraItems={fileItems(snippet)}
           note={pasteNote(snippet)}
           copyText={copyText}
         />
@@ -241,35 +249,48 @@ function SnippetPanel({
       {snippet !== null && !snippet.is_complete && (
         <>
           <SnippetBlock
-            label={<p class="snippet__label">{RUN_COMMAND_LABEL} để in đoạn cấu hình đầy đủ (kèm token)</p>}
+            label={`${RUN_COMMAND_LABEL} để in cấu hình đầy đủ (kèm mã bí mật)`}
             format="shell"
             text={snippet.full_snippet_command}
             testId={`snippet-command-${appId}`}
             copyText={copyText}
           />
           <div class="snippet">
-            <SnippetActionLabel snippet={snippet} isNextStep />
-            <div class="snippet__box">
-              <pre class="snippet__code snippet__code--preview" data-testid={`snippet-${appId}`}>
-                <WrappedText text={snippet.text_masked} splitAt="code" />
-              </pre>
-            </div>
-            <p class="muted small">Token bị che. Lấy bản đủ: chạy lệnh ở trên.</p>
+            <p class="snippet__label">{actionLabel(snippet, true)}</p>
+            <DetailDisclosureScreen
+              summary="Xem mẫu (mã bí mật đã che)"
+              items={[
+                ...fileItems(snippet),
+                {
+                  label: "Mẫu, không dùng để dán",
+                  value: snippet.text_masked,
+                  canCopy: false,
+                  display: <WrappedText text={snippet.text_masked} splitAt="code" />,
+                  valueClass: "snippet__code--preview",
+                  testId: `snippet-${appId}`,
+                },
+              ]}
+              copyText={copyText}
+            >
+              {pasteNote(snippet) ?? undefined}
+            </DetailDisclosureScreen>
           </div>
         </>
       )}
       {canUseHttp && (
-        <label class="field field--row">
-          <span class="field__label">Kiểu kết nối</span>
-          <select
-            class="field__input"
-            value={transport}
-            onChange={(event) => setTransport(event.currentTarget.value === "http" ? "http" : "stdio")}
-          >
-            <option value="stdio">Mặc định (khuyên dùng)</option>
-            <option value="http">Nâng cao: HTTP (cần daemon)</option>
-          </select>
-        </label>
+        <DetailDisclosureScreen summary="Tuỳ chọn nâng cao" isInitiallyOpen={transport === "http"}>
+          <label class="field field--row">
+            <span class="field__label">Kiểu kết nối</span>
+            <select
+              class="field__input"
+              value={transport}
+              onChange={(event) => setTransport(event.currentTarget.value === "http" ? "http" : "stdio")}
+            >
+              <option value="stdio">Mặc định (khuyên dùng)</option>
+              <option value="http">Qua tiến trình nền (HTTP)</option>
+            </select>
+          </label>
+        </DetailDisclosureScreen>
       )}
     </div>
   );
@@ -329,12 +350,12 @@ function OrcaConnect({ instance, agentAppApi, copyText }: { instance: string; ag
       )}
       {!hasList && (
         <p class="muted small">
-          {botList.is_list_available ? "Orca chưa có bot nào; tạo bot trong Orca rồi gõ tên ở đây." : "Không lấy được danh sách bot; gõ đúng tên bot trong Orca (lệnh orca bot list)."}
+          {botList.is_list_available ? "Orca chưa có bot nào; tạo bot trong Orca rồi gõ tên ở đây." : "Không lấy được danh sách bot; gõ đúng tên bot như trong Orca."}
         </p>
       )}
       {bot === "" ? (
         <p class="muted small" data-testid="orca-bot-needed">
-          Chọn bot để hiện lệnh.
+          Chọn bot để lấy lệnh.
         </p>
       ) : (
         <SnippetPanel appId="orca" instance={instance} bot={bot} agentAppApi={agentAppApi} copyText={copyText} />
@@ -343,12 +364,25 @@ function OrcaConnect({ instance, agentAppApi, copyText }: { instance: string; ag
   );
 }
 
+/** Which account an entry serves, in words: the selected one, another named one, or one Zano-relay cannot tell. */
+function entryLabel(entry: AgentAppEntry, instance: string): string {
+  if (entry.instance === null) return "Mục Zano-relay khác";
+  return entry.instance === instance ? "Tài khoản đang chọn" : `Tài khoản “${entry.instance}”`;
+}
+
 function AppCard({ app, instance, agentAppApi, copyText }: { app: AgentApp; instance: string; agentAppApi: AgentAppApi; copyText: CopyText }) {
   const [isConnectOpen, setIsConnectOpen] = useState(app.is_installed);
   const appId = toAppId(app.app_id);
   const isOther = app.app_id === "other";
   const entries = [...app.entries].sort((left, right) => Number(right.instance === instance) - Number(left.instance === instance));
   const installUrl = app.install_url ?? null;
+  // the names the entries carry in the app's config, and that file: technical, so behind Chi tiết (owner rule 12/12/2026)
+  const technicalItems: DetailItem[] = [
+    ...(app.config_path !== null && app.config_path !== undefined ? [{ label: "File cấu hình của ứng dụng", value: app.config_path, copyLabel: "Sao chép đường dẫn" }] : []),
+    ...entries
+      .filter((entry) => entry.entry_name !== undefined)
+      .map((entry) => ({ label: `Tên mục: ${entryLabel(entry, instance).toLowerCase()}`, value: entry.entry_name ?? "", canCopy: false })),
+  ];
   return (
     <article class="card app-card" aria-label={app.name}>
       <header class="app-card__head">
@@ -356,11 +390,12 @@ function AppCard({ app, instance, agentAppApi, copyText }: { app: AgentApp; inst
         {!isOther && <span class={`pill pill--${app.is_installed ? "ok" : "neutral"}`}>{app.is_installed ? "Đã cài" : "Chưa cài"}</span>}
       </header>
       {!app.is_installed && installUrl !== null && (
-        <div class="actions">
-          <a class="button button--primary" href={installUrl} target="_blank" rel="noopener noreferrer">
+        <p class="muted small">
+          Chưa có trên máy này.{" "}
+          <a class="link" href={installUrl} target="_blank" rel="noopener noreferrer">
             Tải {app.name}
           </a>
-        </div>
+        </p>
       )}
       {app.problem !== null && app.problem !== undefined && <p class="notice notice--bad small">{PROBLEM_LABELS[app.problem]}</p>}
       {entries.length > 0 && (
@@ -368,16 +403,10 @@ function AppCard({ app, instance, agentAppApi, copyText }: { app: AgentApp; inst
           {entries.map((entry, index) => (
             <li key={`${entry.entry_name ?? "entry"}-${index}`} class="entries__item">
               <div class="entries__line">
-                <span class="mono wrap">{entry.entry_name ?? "—"}</span>
+                <span>{entryLabel(entry, instance)}</span>
                 <span class={`pill pill--${ENTRY_STATUS_TONES[entry.status]}`}>{ENTRY_STATUS_LABELS[entry.status]}</span>
               </div>
-              {((entry.instance !== null && entry.instance !== instance) || (entry.detail !== null && entry.detail !== undefined)) && (
-                <div class="muted small wrap">
-                  {entry.instance !== null && entry.instance !== instance ? `instance ${entry.instance}` : ""}
-                  {entry.instance !== null && entry.instance !== instance && entry.detail ? " · " : ""}
-                  {entry.detail ?? ""}
-                </div>
-              )}
+              {entry.detail !== null && entry.detail !== undefined && entry.detail !== "" && <p class="muted small wrap">{entry.detail}</p>}
             </li>
           ))}
         </ul>
@@ -397,12 +426,13 @@ function AppCard({ app, instance, agentAppApi, copyText }: { app: AgentApp; inst
           {app.restart_note !== undefined && app.restart_note !== "" && <p class="muted small">Sau đó: {app.restart_note}</p>}
         </>
       )}
+      {technicalItems.length > 0 && <DetailDisclosureScreen summary="Chi tiết kỹ thuật" items={technicalItems} copyText={copyText} />}
     </article>
   );
 }
 
 /** Kết nối: one card per agent app, each snippet labelled with exactly what to do with it (ADR-0007 §9, read-only). */
-export function AgentAppScreen({ instance, agentAppApi, copyText = defaultCopyText }: AgentAppScreenProps) {
+export function AgentAppScreen({ instance, agentAppApi, copyText = copyTextToClipboard }: AgentAppScreenProps) {
   const [apps, setApps] = useState<AgentApp[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -434,17 +464,13 @@ export function AgentAppScreen({ instance, agentAppApi, copyText = defaultCopyTe
     <section class="subscreen">
       <h2 class="screen__title">Ứng dụng agent</h2>
       <p class="muted small">
-        Bấm Sao chép rồi làm đúng dòng in đậm phía trên đoạn đó.
-        {instance !== "default" && ` Các đoạn dưới đây dành cho instance “${instance}”.`}
+        Mỗi ứng dụng một bước: bấm nút Sao chép, rồi làm đúng dòng in đậm ở trên nút.
+        {instance !== "default" && ` Cách kết nối dưới đây dành cho tài khoản “${instance}”.`}
       </p>
       <div class="prewarm">
         <SnippetBlock
-          label={
-            <p class="snippet__label">
-              {RUN_COMMAND_LABEL}
-              <span class="snippet__hint">Chạy một lần trước khi kết nối và sau mỗi lần cập nhật Zano-relay: lần đầu cần mạng và có thể mất vài phút.</span>
-            </p>
-          }
+          label={`Trước lần kết nối đầu tiên: ${RUN_COMMAND_LABEL.charAt(0).toLowerCase()}${RUN_COMMAND_LABEL.slice(1)}`}
+          hint="Chạy lại sau mỗi lần cập nhật Zano-relay. Lần đầu cần mạng và có thể mất vài phút."
           format="shell"
           text={PREWARM_COMMAND}
           testId="snippet-prewarm"

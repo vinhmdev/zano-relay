@@ -1,4 +1,5 @@
 import { LoginStateFormatService } from "../../../../shared/format/login_state_format_service.ts";
+import { DetailDisclosureScreen } from "../../../../shared/interface/detail_disclosure_screen.tsx";
 import type { DaemonState, InstanceSummary } from "../models/instance_summary_model.ts";
 
 export interface InstanceSwitcherScreenProps {
@@ -15,7 +16,7 @@ export const DAEMON_LABELS: Record<DaemonState, string> = {
   unknown: "không rõ",
 };
 
-const DAEMON_TONES: Record<DaemonState, string> = {
+export const DAEMON_TONES: Record<DaemonState, string> = {
   running: "ok",
   waiting: "warn",
   stopped: "bad",
@@ -40,7 +41,7 @@ export function InstanceSwitcherScreen({ instances, selectedName, onSelect }: In
   return (
     <div class="switcher">
       <label class="switcher__label">
-        <span class="switcher__caption">Tài khoản Zalo (instance)</span>
+        <span class="switcher__caption">Tài khoản Zalo</span>
         <select
           class="switcher__select"
           value={selectedName ?? ""}
@@ -55,7 +56,6 @@ export function InstanceSwitcherScreen({ instances, selectedName, onSelect }: In
       </label>
       {selected !== null && (
         <div class="switcher__meta">
-          {selected.account?.zalo_uid !== undefined && <span class="mono muted">uid {selected.account.zalo_uid}</span>}
           <span class={`dot dot--${DAEMON_TONES[daemonState]}`} title={`Tiến trình nền: ${DAEMON_LABELS[daemonState]}`}>
             Tiến trình nền: {DAEMON_LABELS[daemonState]}
           </span>
@@ -64,20 +64,27 @@ export function InstanceSwitcherScreen({ instances, selectedName, onSelect }: In
               {selected.login_state.text}
             </span>
           )}
-          <span class={`pill pill--${pendingDraftCount > 0 ? "warn" : "neutral"}`}>Nháp chờ duyệt: {pendingDraftCount}</span>
+          {pendingDraftCount > 0 && <span class="pill pill--warn">Nháp chờ duyệt: {pendingDraftCount}</span>}
+          {selected.account?.zalo_uid !== undefined && (
+            <DetailDisclosureScreen
+              kind="info"
+              summary="Chi tiết tài khoản"
+              items={[
+                { label: "Tên tài khoản trên máy (instance)", value: selected.name },
+                { label: "Mã tài khoản Zalo", value: selected.account.zalo_uid },
+              ]}
+            />
+          )}
         </div>
       )}
       {broken.length > 0 && (
-        <details class="switcher__broken">
-          <summary>{broken.length} instance không mở được</summary>
-          <ul>
-            {broken.map((item) => (
-              <li key={item.name}>
-                <strong>{item.name}</strong>: {item.error ?? "lỗi cấu hình"}
-              </li>
-            ))}
-          </ul>
-        </details>
+        <div class="switcher__broken">
+          <span>{broken.length} tài khoản không mở được (lỗi cấu hình).</span>
+          <DetailDisclosureScreen
+            summary="Xem lỗi"
+            items={broken.map((item) => ({ label: `Tài khoản “${item.name}”`, value: item.error ?? "Lỗi cấu hình.", isCode: false }))}
+          />
+        </div>
       )}
     </div>
   );

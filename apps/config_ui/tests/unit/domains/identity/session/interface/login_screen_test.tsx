@@ -113,8 +113,10 @@ describe("LoginScreen (ADR-0007 §11)", () => {
     await advance(2 * STEP_MS + POLL_MS);
     expect(statusText()).toBe("Đăng nhập thành công");
     await advance(0);
-    // the daemon must read the new session: restarted at once, and the page says what launchd answered (QA F4)
-    expect(screen.getByRole("status").textContent).toBe("Đã khởi động lại local.zano-relay.daemon: đang chạy (pid 4242).");
+    // the daemon must read the new session: restarted at once, and the page says so; launchd's label and pid are in Chi tiết (QA F4)
+    expect(screen.getByRole("status").querySelector("p")?.textContent).toBe("Đã khởi động lại tiến trình nền, đang chạy với phiên mới.");
+    expect(screen.getByRole("status").querySelector(".disclosure__panel")?.textContent).toContain("local.zano-relay.daemon");
+    expect(screen.getByRole("status").querySelector(".disclosure__panel")?.textContent).toContain("4242");
     expect(requests.filter((request) => request.url === "/api/v1/instances/default/daemon/restart")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Khởi động lại tiến trình nền" })).toBeNull();
   });
@@ -197,7 +199,7 @@ describe("LoginScreen (ADR-0007 §11)", () => {
     expect(loginApi.getLoginState).toHaveBeenCalledTimes(1);
   });
 
-  it("a new account without a display name yet shows its uid, never 'null'", async () => {
+  it("a new account without a display name yet: never 'null', its uid one click away behind (i)", async () => {
     vi.useRealTimers();
     const state: LoginState = {
       session_state: "saved", account: { zalo_uid: "7001000000000000001", display_name: null },
@@ -208,7 +210,12 @@ describe("LoginScreen (ADR-0007 §11)", () => {
       getQrDataUrl: () => Promise.reject(new Error("no QR")), restartDaemon: () => Promise.resolve({}), logout: vi.fn(),
     };
     render(<LoginScreen instance="default" loginApi={api} pollIntervalMs={POLL_MS} />);
-    expect((await screen.findByText(/Đăng nhập thành công \(uid 7001000000000000001\)/)).textContent).not.toContain("null");
+    expect((await screen.findByText("Đăng nhập thành công.")).textContent).not.toContain("null");
+    const uid = screen.getByText("7001000000000000001");
+    expect(uid.closest("[hidden]")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Mã tài khoản Zalo" }));
+    expect(uid.closest("[hidden]")).toBeNull();
+    expect(document.body.textContent).not.toContain("null");
   });
 
   it("Đăng xuất asks once, then stops the background listener and deletes the session; the stored messages stay (ADR-0008)", async () => {

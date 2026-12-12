@@ -19,6 +19,7 @@ import { SendSettingsApiAdapter } from "../domains/messaging/send_settings/index
 import { AgentAppApiAdapter, AgentAppScreen } from "../domains/integration/agent_apps/index.ts";
 import { PingTargetApiAdapter, PingTargetScreen } from "../domains/notification/ping_targets/index.ts";
 import { DraftApiAdapter, DraftScreen } from "../domains/messaging/drafts/index.ts";
+import { DetailDisclosureScreen } from "../shared/interface/detail_disclosure_screen.tsx";
 
 /** `on`: the `web` process answers. `stopped`: Tắt trang was pressed here. `gone`: it stopped answering (Ctrl+C). */
 type UiState = "on" | "stopped" | "gone";
@@ -216,9 +217,14 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
         {state.instancesError.value !== null && <p class="notice notice--bad">{state.instancesError.value}</p>}
         {instances === null && state.instancesError.value === null && <p class="muted">Đang tải danh sách tài khoản…</p>}
         {instances !== null && instance === null && (
-          <p class="notice notice--warn">
-            Không có instance nào mở được. Chạy <code>npx github:vinhmdev/zano-relay instances</code> để xem lỗi.
-          </p>
+          <div class="notice notice--warn stack">
+            <p>Không mở được tài khoản Zalo nào trên máy này. Chạy một lệnh trong Terminal để xem lỗi của từng tài khoản.</p>
+            <DetailDisclosureScreen
+              summary="Xem lệnh"
+              quickCopy={{ value: "npx github:vinhmdev/zano-relay instances", label: "Sao chép lệnh" }}
+              items={[{ label: "Lệnh xem lỗi (chạy trong Terminal)", value: "npx github:vinhmdev/zano-relay instances", canCopy: false }]}
+            />
+          </div>
         )}
         {instance !== null && tab === "overview" && (
           <InstanceStatusScreen
@@ -247,9 +253,7 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
         )}
       </main>
       <footer class="app__footer muted small">
-        <p>
-          Trang chạy trên máy này. Tắt bằng nút dưới đây hoặc Ctrl+C trong terminal đã chạy <code>npx github:vinhmdev/zano-relay web</code>.
-        </p>
+        <p>Trang chạy trên máy này. Tắt bằng nút dưới đây, hoặc Ctrl+C trong cửa sổ Terminal đã mở trang.</p>
         <UiShutdownScreen
           uiProcess={wiring.uiProcess}
           onStopped={() => {

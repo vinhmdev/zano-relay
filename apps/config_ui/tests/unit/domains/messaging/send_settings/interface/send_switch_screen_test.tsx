@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/preact";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/preact";
 import { afterEach, describe, expect, it } from "vitest";
 import { SendSettingsApiAdapter } from "../../../../../../src/domains/messaging/send_settings/adapters/send_settings_api_adapter.ts";
 import type { SendSettings, SendSettingsApi } from "../../../../../../src/domains/messaging/send_settings/models/send_settings_model.ts";
@@ -23,8 +23,15 @@ describe("SendSwitchScreen (ADR-0010)", () => {
     expect(screen.getByTestId("send-switch-state").textContent).toBe("Đang tắt");
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(screen.getByTestId("send-switch-meaning").textContent).toContain("Agent không gửi được gì");
-    expect(screen.getByText(/Có hiệu lực ngay với mọi agent đang chạy, không cần khởi động lại/)).toBeTruthy();
-    expect(screen.getByText("npx github:vinhmdev/zano-relay config send on|off")).toBeTruthy();
+    expect(screen.getByText(/có hiệu lực ngay với mọi agent đang chạy, không cần khởi động lại/)).toBeTruthy();
+    // the file and the CLI command are technical: behind Chi tiết, each with its own copy button (owner rule 12/12/2026)
+    const command = screen.getByText("npx github:vinhmdev/zano-relay config send on|off");
+    expect(command.closest("[hidden]")).not.toBeNull();
+    fireEvent.click(within(screen.getByTestId("send-switch-details")).getByRole("button", { name: "Chi tiết" }));
+    expect(command.closest("[hidden]")).toBeNull();
+    expect(screen.getByRole("button", { name: "Sao chép: File cấu hình" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sao chép: Đổi bằng lệnh (chạy trong Terminal)" })).toBeTruthy();
+    expect(screen.getByTestId("send-switch-card").querySelector(".disclosure__panel")?.textContent).toContain("~/.config/zano-relay/config.yaml");
   });
 
   it("turning on asks on the card first; Huỷ sends nothing; Bật gửi tin sends PUT { is_send_enabled: true } and shows it on", async () => {
@@ -32,7 +39,7 @@ describe("SendSwitchScreen (ADR-0010)", () => {
     render(<SendSwitchScreen instance={MOCK_INSTANCE.primary} sendSettingsApi={new SendSettingsApiAdapter(apiClient)} />);
     await screen.findByTestId("send-switch-meaning");
     fireEvent.click(screen.getByRole("switch"));
-    expect(screen.getByTestId("send-switch-confirm").textContent).toContain("Agent sẽ gửi được tin thay bạn tới 2 hội thoại");
+    expect(screen.getByTestId("send-switch-confirm").textContent).toContain("Agent sẽ gửi được tin thay chủ tài khoản tới 2 hội thoại được phép");
     expect(document.activeElement, "focus moves to the question").toBe(screen.getByRole("button", { name: "Bật gửi tin" }));
     fireEvent.click(screen.getByRole("button", { name: "Huỷ" }));
     expect(screen.queryByTestId("send-switch-confirm")).toBeNull();
@@ -69,7 +76,11 @@ describe("SendSwitchScreen (ADR-0010)", () => {
     };
     render(<SendSwitchScreen instance="default" sendSettingsApi={api} />);
     expect((await screen.findByTestId("send-switch-dry-run")).textContent).toContain("chưa có tin nào đi thật");
-    expect(screen.getByTestId("send-switch-empty-allowlist").textContent).toContain("send.allowlist đang trống");
+    expect(screen.getByTestId("send-switch-empty-allowlist").textContent).toContain("Chưa có hội thoại nào được phép gửi");
+    // the config keys are in the hint behind the toggle, not in the sentence
+    expect(screen.getByText("Chưa có hội thoại nào được phép gửi, nên agent chưa gửi được tới ai.").textContent).not.toContain("send.");
+    expect(screen.getByRole("button", { name: "Cách thêm hội thoại" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cách gửi thật" })).toBeTruthy();
   });
 
   it("a config.yaml that cannot be read: the switch is disabled and the problem is shown; a refused write is shown as an error", async () => {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { DateTimeFormatService } from "../../../../shared/format/date_time_format_service.ts";
 import { PhoneSyncRangeService } from "../services/phone_sync_range_service.ts";
+import { DetailDisclosureScreen } from "../../../../shared/interface/detail_disclosure_screen.tsx";
 import type {
   PhoneSyncRange,
   PhoneSyncRequest,
@@ -56,8 +57,8 @@ const PERIODIC_SCOPE_LABELS: Record<PeriodicSyncScope, string> = {
 };
 
 const KIND_LABELS: Record<string, string> = {
-  sync: "đồng bộ",
-  listen: "nghe tin",
+  sync: "Đồng bộ",
+  listen: "Nghe tin",
 };
 
 /**
@@ -117,21 +118,52 @@ const RANGE_KIND_LABELS: Record<PhoneSyncRange["kind"], string> = {
 /** One-tap day counts; any other number can be typed. */
 const DAY_PRESETS: readonly number[] = [7, 30, 90, 365];
 
+/** "Xong" for a pill from "xong" in a sentence. */
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Đã có lỗi không rõ.";
 }
 
-function SummaryList({ summary }: { summary: Record<string, unknown> | null | undefined }) {
-  const counts = summaryCounts(summary);
-  if (counts.length === 0) return null;
+/**
+ * The counts an owner looks for first (new messages, conversations, contacts); the rest (API calls, reconnects,
+ * conversations without an id) are kept for Chi tiết (owner rule 12/12/2026).
+ */
+const SUMMARY_MAIN_KEYS: readonly string[] = [
+  "messagesInserted",
+  "messages_new",
+  "messages",
+  "conversations",
+  "phoneConversations",
+  "phone_conversations",
+  "friends",
+  "groups",
+];
+
+function countLine([key, value]: [string, number]) {
   return (
-    <ul class="summary">
-      {counts.map(([key, value]) => (
-        <li key={key}>
-          {SUMMARY_LABELS[key] ?? key}: {value.toLocaleString("vi-VN")}
-        </li>
-      ))}
-    </ul>
+    <li key={key}>
+      {SUMMARY_LABELS[key] ?? key}: {value.toLocaleString("vi-VN")}
+    </li>
+  );
+}
+
+/** A run's main counts in one line, every count and the run's own number behind "Chi tiết". */
+function SummaryList({ summary, runLabel }: { summary: Record<string, unknown> | null | undefined; runLabel?: string }) {
+  const counts = summaryCounts(summary);
+  if (counts.length === 0 && runLabel === undefined) return null;
+  // a zero on the line says nothing ("hội thoại từ điện thoại: 0" on a plain sync); every count, zeros too, is in Chi tiết
+  const main = counts.filter(([key, value]) => SUMMARY_MAIN_KEYS.includes(key) && value > 0);
+  return (
+    <>
+      {main.length > 0 && <ul class="summary">{main.map(countLine)}</ul>}
+      <DetailDisclosureScreen>
+        {runLabel !== undefined && <p class="muted small">{runLabel}</p>}
+        {counts.length > 0 && <ul class="summary summary--all">{counts.map(countLine)}</ul>}
+      </DetailDisclosureScreen>
+    </>
   );
 }
 
@@ -197,9 +229,9 @@ function RecentRunItem({ run, request }: { run: SyncRun; request: PhoneSyncReque
   return (
     <li class="runs__item">
       <div class="runs__line">
-        <span class={`pill pill--${RUN_STATUS_TONES[run.status]}`}>{RUN_STATUS_LABELS[run.status]}</span>
+        <span class={`pill pill--${RUN_STATUS_TONES[run.status]}`}>{capitalize(RUN_STATUS_LABELS[run.status])}</span>
         <span>
-          #{run.id} · {kind}
+          {kind}
           {run.phone_sync === true ? " từ điện thoại" : ""}
         </span>
         <span class="muted small">
@@ -211,7 +243,7 @@ function RecentRunItem({ run, request }: { run: SyncRun; request: PhoneSyncReque
       </div>
       {range !== null && <p class="muted small">{range}</p>}
       {reason !== null && <p class="text-bad small">{reason}</p>}
-      <SummaryList summary={run.summary} />
+      <SummaryList summary={run.summary} runLabel={`Mã lần chạy: #${run.id}`} />
     </li>
   );
 }
@@ -222,12 +254,13 @@ function FailedPhoneRequestItem({ request }: { request: PhoneSyncRequest }) {
   return (
     <li class="runs__item">
       <div class="runs__line">
-        <span class={`pill pill--${request.status === "cancelled" ? "warn" : "bad"}`}>{PHONE_STATUS_LABELS[request.status]}</span>
-        <span>yêu cầu #{request.id} · kéo từ điện thoại</span>
+        <span class={`pill pill--${request.status === "cancelled" ? "warn" : "bad"}`}>{capitalize(PHONE_STATUS_LABELS[request.status])}</span>
+        <span>Kéo từ điện thoại</span>
         <span class="muted small">{DateTimeFormatService.formatAt(request.requested_at)}</span>
       </div>
       {range !== null && <p class="muted small">{range}</p>}
       {request.reason !== null && request.reason !== undefined && <p class="text-bad small">{request.reason}</p>}
+      <SummaryList summary={null} runLabel={`Mã yêu cầu: #${request.id}`} />
     </li>
   );
 }
@@ -381,7 +414,7 @@ export function SyncScreen({ instance, syncApi, pollIntervalMs = 2000 }: SyncScr
       <div class="grid">
         <div class="card">
           <h3 class="card__title">Đồng bộ ngay</h3>
-          <p class="muted small">Kéo danh bạ, nhóm và tin nhóm gần đây từ máy chủ Zalo. Chạy trong tiến trình trang này.</p>
+          <p class="muted small">Lấy danh bạ, nhóm và tin nhóm gần đây từ Zalo. Tắt trang giữa chừng thì lần đồng bộ này dừng.</p>
           <fieldset class="segmented" disabled={isRunActiveNow || isStartingRun}>
             <legend class="sr-only">Phạm vi đồng bộ</legend>
             {(Object.keys(SCOPE_LABELS) as SyncScope[]).map((value) => (
@@ -399,12 +432,12 @@ export function SyncScreen({ instance, syncApi, pollIntervalMs = 2000 }: SyncScr
           {run.value !== null && (
             <p class="run-status" aria-live="polite">
               <span class={`pill pill--${RUN_STATUS_TONES[run.value.status]}`} data-testid="sync-run-status">
-                Lần #{run.value.id}: {RUN_STATUS_LABELS[run.value.status]}
+                {capitalize(RUN_STATUS_LABELS[run.value.status])}
               </span>
               {run.value.reason !== null && run.value.reason !== undefined && <span class="text-bad"> {run.value.reason}</span>}
             </p>
           )}
-          {run.value !== null && !isRunActiveNow && <SummaryList summary={run.value.summary} />}
+          {run.value !== null && !isRunActiveNow && <SummaryList summary={run.value.summary} runLabel={`Mã lần chạy: #${run.value.id}`} />}
           {(runError ?? run.error) !== null && (
             <p class="notice notice--bad" role="alert">
               {runError ?? run.error}
@@ -488,7 +521,7 @@ export function SyncScreen({ instance, syncApi, pollIntervalMs = 2000 }: SyncScr
             <div class="stack" aria-live="polite">
               <p>
                 <span class={`pill pill--${phone.value.status === "done" ? "ok" : phone.value.status === "error" ? "bad" : "info"}`}>
-                  {PHONE_STATUS_LABELS[phone.value.status]}
+                  {capitalize(PHONE_STATUS_LABELS[phone.value.status])}
                 </span>
               </p>
               {/* the range as it was chosen ("30 ngày (từ …)"), not only its start, also for a pull the background listener runs */}
@@ -510,7 +543,7 @@ export function SyncScreen({ instance, syncApi, pollIntervalMs = 2000 }: SyncScr
                 </div>
               )}
               {phone.value.reason !== null && phone.value.reason !== undefined && <p class="text-bad">{phone.value.reason}</p>}
-              {!isPhoneActiveNow && <SummaryList summary={phone.value.result} />}
+              {!isPhoneActiveNow && <SummaryList summary={phone.value.result} runLabel={`Mã yêu cầu: #${phone.value.id}`} />}
             </div>
           )}
           {(phoneError ?? phone.error) !== null && (

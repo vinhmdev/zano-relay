@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { SendSettings, SendSettingsApi } from "../models/send_settings_model.ts";
+import { DetailDisclosureScreen } from "../../../../shared/interface/detail_disclosure_screen.tsx";
+import type { DetailItem } from "../../../../shared/interface/detail_disclosure_screen.tsx";
 
 export interface SendSwitchScreenProps {
   instance: string;
@@ -73,6 +75,8 @@ export function SendSwitchScreen({ instance, sendSettingsApi }: SendSwitchScreen
   const isOn = settings?.is_send_enabled === true;
   const problem = settings?.config_problem ?? null;
   const allowlistCount = settings?.allowlist_count ?? 0;
+  /** the instance's config.yaml, for every "change it in the file" hint (owner rule 12/12/2026: behind Chi tiết) */
+  const fileItems: DetailItem[] = settings === null ? [] : [{ label: "File cấu hình", value: settings.config.config_file, copyLabel: "Sao chép đường dẫn" }];
   const toggle = (): void => {
     if (settings === null || isSaving) return;
     if (isOn) save(false);
@@ -86,7 +90,7 @@ export function SendSwitchScreen({ instance, sendSettingsApi }: SendSwitchScreen
           <h3 class="card__title" id="send-switch-label">
             Cho phép gửi tin qua Zalo
           </h3>
-          <p class="muted small">Công tắc chung cho mọi agent kết nối qua MCP: gửi tin, gửi ảnh và tệp, thả cảm xúc, thu hồi, đánh dấu đã đọc.</p>
+          <p class="muted small">Một công tắc cho mọi agent đã kết nối: gửi tin, gửi ảnh và tệp, thả cảm xúc, thu hồi, đánh dấu đã đọc.</p>
         </div>
         <div class="send-switch__control">
           <span class={`pill pill--${isOn ? "ok" : "neutral"}`} data-testid="send-switch-state">
@@ -112,15 +116,15 @@ export function SendSwitchScreen({ instance, sendSettingsApi }: SendSwitchScreen
       {settings !== null && problem === null && (
         <p class="small" data-testid="send-switch-meaning">
           {isOn
-            ? `Agent gửi được tới hội thoại trong send.allowlist (${allowlistCount} hội thoại), tối đa ${settings.config.per_minute} tin/phút và ${settings.config.per_hour} tin/giờ.`
-            : "Agent không gửi được gì: mọi công cụ gửi đều bị từ chối và được ghi lại."}
+            ? `Agent gửi được tới ${allowlistCount} hội thoại được phép, tối đa ${settings.config.per_minute} tin mỗi phút và ${settings.config.per_hour} tin mỗi giờ.`
+            : "Agent không gửi được gì: mỗi lần thử gửi đều bị từ chối và được ghi lại."}
         </p>
       )}
 
       {isConfirming && (
         <div class="notice notice--warn stack" role="alertdialog" aria-labelledby="send-switch-confirm" data-testid="send-switch-confirm">
           <p id="send-switch-confirm">
-            <strong>Bật gửi tin qua Zalo?</strong> Agent sẽ gửi được tin thay bạn tới {allowlistCount} hội thoại trong send.allowlist, ngay lập tức,
+            <strong>Bật gửi tin qua Zalo?</strong> Agent sẽ gửi được tin thay chủ tài khoản tới {allowlistCount} hội thoại được phép, ngay lập tức,
             kể cả agent đang chạy.
           </p>
           <div class="actions">
@@ -135,21 +139,26 @@ export function SendSwitchScreen({ instance, sendSettingsApi }: SendSwitchScreen
       )}
 
       {settings !== null && isOn && settings.config.is_dry_run && (
-        <p class="notice notice--warn small" data-testid="send-switch-dry-run">
-          Đang chạy thử (send.dry_run: true): agent gọi gửi nhưng chưa có tin nào đi thật. Muốn gửi thật, đặt send.dry_run: false trong file bên dưới rồi khởi
-          động lại agent.
-        </p>
+        <div class="notice notice--warn small" data-testid="send-switch-dry-run">
+          <p>Đang chạy thử: agent gọi gửi nhưng chưa có tin nào đi thật.</p>
+          <DetailDisclosureScreen summary="Cách gửi thật" items={fileItems}>
+            Trong file cấu hình, đổi send.dry_run thành false, rồi khởi động lại agent.
+          </DetailDisclosureScreen>
+        </div>
       )}
       {settings !== null && isOn && allowlistCount === 0 && (
-        <p class="notice notice--warn small" data-testid="send-switch-empty-allowlist">
-          send.allowlist đang trống nên agent chưa gửi được tới hội thoại nào. Thêm zalo_thread_id vào send.allowlist trong file bên dưới rồi khởi động lại
-          agent.
-        </p>
+        <div class="notice notice--warn small" data-testid="send-switch-empty-allowlist">
+          <p>Chưa có hội thoại nào được phép gửi, nên agent chưa gửi được tới ai.</p>
+          <DetailDisclosureScreen summary="Cách thêm hội thoại" items={fileItems}>
+            Trong file cấu hình, thêm mã hội thoại (zalo_thread_id) vào send.allowlist, rồi khởi động lại agent.
+          </DetailDisclosureScreen>
+        </div>
       )}
       {problem !== null && (
-        <p class="notice notice--bad small" role="alert" data-testid="send-switch-problem">
-          Không đọc được file cấu hình nên gửi tin đang bị chặn và công tắc chưa đổi được: {problem}
-        </p>
+        <div class="notice notice--bad small" role="alert" data-testid="send-switch-problem">
+          <p>Không đọc được file cấu hình, nên gửi tin đang bị chặn và chưa đổi được công tắc.</p>
+          <DetailDisclosureScreen summary="Xem lỗi" items={[{ label: "Lỗi", value: problem, isCode: false }, ...fileItems]} />
+        </div>
       )}
       {error !== null && <p class="notice notice--bad">{error}</p>}
       {saveError !== null && (
@@ -159,16 +168,17 @@ export function SendSwitchScreen({ instance, sendSettingsApi }: SendSwitchScreen
       )}
 
       {settings !== null && (
-        <p class="muted small">
-          Có hiệu lực ngay với mọi agent đang chạy, không cần khởi động lại. Lưu ở send.enabled trong{" "}
-          <span class="mono wrap">{settings.config.config_file}</span>
-          {settings.cli_command !== undefined && (
-            <>
-              ; đổi từ dòng lệnh: <code class="wrap">{settings.cli_command}</code>
-            </>
-          )}
-          .
-        </p>
+        <div class="muted small">
+          <p>Đổi là có hiệu lực ngay với mọi agent đang chạy, không cần khởi động lại.</p>
+          <DetailDisclosureScreen
+            items={[
+              ...fileItems,
+              { label: "Khoá trong file cấu hình", value: "send.enabled", canCopy: false },
+              ...(settings.cli_command !== undefined ? [{ label: "Đổi bằng lệnh (chạy trong Terminal)", value: settings.cli_command, copyLabel: "Sao chép lệnh" }] : []),
+            ]}
+            testId="send-switch-details"
+          />
+        </div>
       )}
     </div>
   );

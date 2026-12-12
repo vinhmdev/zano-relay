@@ -27,9 +27,10 @@ describe("AppModule: a plain URL, no ticket and no token (ADR-0007 §3 as amende
       "GET /api/v1/instances/default/status",
     ]);
     for (const request of requests) expect(request.headers.authorization).toBeUndefined();
-    // the footer names the command an npx user has, never a make target
+    // the footer says how to stop the page in words, no command (owner rule 12/12/2026), never a make target
     const footer = document.querySelector("footer")?.textContent ?? "";
-    expect(footer).toContain("Ctrl+C trong terminal đã chạy npx github:vinhmdev/zano-relay web.");
+    expect(footer).toContain("Ctrl+C trong cửa sổ Terminal đã mở trang.");
+    expect(footer).not.toContain("npx");
     expect(footer).not.toMatch(/\bmake\b/);
   });
 
@@ -80,7 +81,7 @@ describe("AppModule: a plain URL, no ticket and no token (ADR-0007 §3 as amende
     expect(within(off).getByRole("heading").textContent).toBe("Đã tắt trang cấu hình");
     expect(off.textContent).toContain("Đã tắt theo nút Tắt trang.");
     // the page does not know whether the daemon runs: it only says the daemon is not affected (QA f61147f finding 2)
-    expect(off.textContent).toContain("Tiến trình nền (daemon) không bị ảnh hưởng.");
+    expect(off.textContent).toContain("Tiến trình nền không bị ảnh hưởng.");
     expect(off.textContent).not.toMatch(/vẫn chạy/);
     expect(off.textContent).toContain("npx github:vinhmdev/zano-relay web");
     expect(off.textContent).not.toMatch(/\bmake\b/);
@@ -109,7 +110,7 @@ describe("AppModule: a plain URL, no ticket and no token (ADR-0007 §3 as amende
     const off = await screen.findByRole("alert", {}, { timeout: 3_000 });
     expect(within(off).getByRole("heading").textContent).toBe("Đã tắt trang cấu hình");
     expect(off.textContent).not.toContain("theo nút");
-    expect(off.textContent).toContain("Tiến trình nền (daemon) không bị ảnh hưởng.");
+    expect(off.textContent).toContain("Tiến trình nền không bị ảnh hưởng.");
     expect(off.textContent).not.toMatch(/vẫn chạy/);
   });
 });
@@ -288,7 +289,8 @@ describe("AppModule: the switcher follows the login state (QA F4)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Khởi động lại tiến trình nền" }));
     await advanceFakeClock(0);
-    expect(screen.getByRole("status").textContent).toBe("Đã khởi động lại local.zano-relay.bi-dang-xuat: đang chạy (pid 4242).");
+    expect(screen.getByRole("status").querySelector("p")?.textContent).toBe("Đã khởi động lại tiến trình nền, đang chạy với phiên mới.");
+    expect(screen.getByRole("status").textContent).toContain("local.zano-relay.bi-dang-xuat");
     expect(pillText()).toBe("Đang chạy, đã kết nối");
   });
 

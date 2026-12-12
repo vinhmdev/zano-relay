@@ -1,5 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { DateTimeFormatService } from "../../../../shared/format/date_time_format_service.ts";
+import { DetailDisclosureScreen } from "../../../../shared/interface/detail_disclosure_screen.tsx";
+import type { DetailItem } from "../../../../shared/interface/detail_disclosure_screen.tsx";
 import type { PingEvent, PingTarget, PingTargetApi, PingTargetList, UpcomingPingKind } from "../models/ping_target_model.ts";
 
 export interface PingTargetScreenProps {
@@ -31,16 +33,21 @@ function messageOf(error: unknown): string {
 function TargetCard({ target }: { target: PingTarget }) {
   const lastTest = target.last_test ?? null;
   const failed = target.failed_delivery_count ?? 0;
+  const hasHttpStatus = lastTest !== null && lastTest.http_status !== null && lastTest.http_status !== undefined;
+  // the masked URL and the HTTP status are technical: behind Chi tiết (owner rule 12/12/2026)
+  const items: DetailItem[] = [
+    { label: "Địa chỉ nhận (đã che phần bí mật)", value: target.url_masked, canCopy: false },
+    ...(lastTest !== null && hasHttpStatus ? [{ label: "Mã trả lời lần thử gần nhất (HTTP)", value: String(lastTest.http_status), canCopy: false }] : []),
+  ];
   return (
     <article class="card">
       <header class="app-card__head">
         <h3 class="card__title">{target.label}</h3>
-        <span class={`pill pill--${target.is_enabled ? "ok" : "neutral"}`}>{target.is_enabled ? "đang bật" : "đang tắt"}</span>
+        <span class={`pill pill--${target.is_enabled ? "ok" : "neutral"}`}>{target.is_enabled ? "Đang bật" : "Đang tắt"}</span>
       </header>
       <p class="small">
-        <span class="pill pill--info">{KIND_LABELS[target.kind]}</span> <span class="mono wrap">{target.url_masked}</span>
+        <span class="pill pill--info">{KIND_LABELS[target.kind]}</span> <span class="muted">Báo khi có: {target.events.map((event) => EVENT_LABELS[event]).join(", ") || "—"}</span>
       </p>
-      <p class="muted small">Loại tin: {target.events.map((event) => EVENT_LABELS[event]).join(", ") || "—"}</p>
       <p class="small">
         Đang chờ gửi: {target.pending_delivery_count ?? 0} · <span class={failed > 0 ? "text-bad" : ""}>Gửi lỗi: {failed}</span>
       </p>
@@ -49,9 +56,10 @@ function TargetCard({ target }: { target: PingTarget }) {
         {lastTest === null
           ? "chưa thử"
           : `${DateTimeFormatService.formatAt(lastTest.tested_at)} · ${lastTest.is_ok ? "được" : "lỗi"}${
-              lastTest.http_status !== null && lastTest.http_status !== undefined ? ` (HTTP ${lastTest.http_status})` : ""
-            }${lastTest.error !== null && lastTest.error !== undefined ? ` · ${lastTest.error}` : ""}`}
+              lastTest.error !== null && lastTest.error !== undefined ? ` · ${lastTest.error}` : ""
+            }`}
       </p>
+      <DetailDisclosureScreen items={items} />
     </article>
   );
 }
@@ -76,7 +84,8 @@ export function PingTargetScreen({ instance, pingTargetApi }: PingTargetScreenPr
     <section class="subscreen">
       <h2 class="screen__title">Báo tin (webhook)</h2>
       <p class="muted small">
-        URL nơi nhận là bí mật: trang chỉ hiện tên máy chủ và 4 ký tự cuối. Thêm, sửa và nút Thử sẽ có ở bản sau.
+        Nơi nhận báo tin khi có tin mới, mất đăng nhập hoặc nháp đang chờ. Địa chỉ nhận là bí mật nên trang chỉ hiện một phần. Thêm, sửa và thử gửi sẽ có
+        ở bản sau.
       </p>
       {list === null ? (
         error === null ? <p class="muted">Đang tải…</p> : <p class="notice notice--bad">{error}</p>

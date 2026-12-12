@@ -7,12 +7,14 @@ import { createApiClientFixture } from "../../../../../support/api_client_fixtur
 describe("PingTargetScreen (ADR-0007 §10, read-only)", () => {
   afterEach(() => cleanup());
 
-  it("shows each target with its masked URL and the later kinds as disabled cards", async () => {
+  it("shows each target in words, its masked URL and HTTP status behind Chi tiết, and the later kinds as disabled cards", async () => {
     const { apiClient } = createApiClientFixture();
     render(<PingTargetScreen instance="default" pingTargetApi={new PingTargetApiAdapter(apiClient)} />);
-    expect(await screen.findByText("https://hooks.orca.example/…7f3c")).toBeTruthy();
+    const url = await screen.findByText("https://hooks.orca.example/…7f3c");
+    expect(url.closest("[hidden]")).not.toBeNull();
     const lastTests = screen.getAllByText("Lần thử gần nhất:", { exact: false }).map((node) => node.textContent);
-    expect(lastTests[0]).toContain("được (HTTP 202)");
+    expect(lastTests[0]).toMatch(/· được$/);
+    expect(url.closest(".card")?.textContent).toContain("Mã trả lời lần thử gần nhất (HTTP)202");
     expect(lastTests[1]).toContain("lỗi · Hết 10 giây chờ");
     expect(screen.getByText("Kênh Claude Code").closest("[aria-disabled='true']")).not.toBeNull();
   });

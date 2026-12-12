@@ -52,6 +52,8 @@ npm --prefix apps/config_ui run check         # kiểu API sinh ra còn khớp +
 src/bootstrap/app_module.tsx          gốc ghép nối: adapter → màn hình, instance và tab đang chọn (nhớ trong localStorage)
 src/core/http/api_client_adapter.ts   gọi /api/v1 (lệnh ghi luôn là JSON), lỗi theo hợp đồng, máy chủ tắt → màn hình đã tắt
 src/shared/format/date_time_format_service.ts  hiển thị thời gian tiếng Việt
+src/shared/interface/                 DetailDisclosureScreen (nút Chi tiết hoặc (i) che lệnh, đường dẫn, mã) và CopyButtonScreen
+                                      (nút Sao chép): mọi màn hình dùng chung, không hiện code hay đường dẫn dài trên thẻ
 src/domains/identity/session/         Đăng nhập (QR, trạng thái, tạo mã mới, khởi động lại tiến trình nền)
 src/domains/instance/instances/       bộ chọn instance (mở trước instance `web` được chạy cho), Tổng quan
 src/domains/instance/ui_process/      nút Tắt trang, màn hình "Đã tắt trang cấu hình"
@@ -60,6 +62,10 @@ src/domains/integration/agent_apps/   Kết nối MCP (chỉ xem; token không b
 src/domains/notification/ping_targets/  Báo tin (chỉ xem, URL đã che)
 src/generated/config_ui_api.ts        sinh từ hợp đồng; chỉ adapters/ được import
 ```
+
+Luật giao diện của chủ dự án (12/12/2026): thẻ nói bằng lời trước, không hiện lệnh, đường dẫn, mã hay khoá cấu hình dài ngay
+trên thẻ. Màn hình mới đặt chúng trong `DetailDisclosureScreen` (`kind="collapsed"` dưới một câu, `kind="info"` cạnh một giá
+trị, `quickCopy` khi việc cần làm là sao chép lệnh), không tự viết khối code hay nút sao chép riêng.
 
 Màn hình chỉ biết `models/` (kiểu + giao diện cổng); `bootstrap/` đưa adapter thật vào, test đưa bản giả.
 `npm run check:source` giữ: `src/` không import gì ngoài `apps/config_ui/src` (nhất là `src/`

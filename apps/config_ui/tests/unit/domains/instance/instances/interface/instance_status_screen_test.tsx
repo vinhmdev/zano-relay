@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/preact";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/preact";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InstanceApiAdapter } from "../../../../../../src/domains/instance/instances/adapters/instance_api_adapter.ts";
 import type { InstanceApi, InstanceStatus } from "../../../../../../src/domains/instance/instances/models/instance_status_model.ts";
@@ -20,8 +20,13 @@ describe("InstanceStatusScreen (ADR-0007 §12.2)", () => {
         sendSettingsApi={new SendSettingsApiAdapter(apiClient)}
       />,
     );
-    expect(await screen.findByText("local.zano-relay.daemon")).toBeTruthy();
-    expect(screen.getByText("tiến trình nền")).toBeTruthy();
+    // the launchd label is technical: behind the card's Chi tiết, with its own copy button (owner rule 12/12/2026)
+    const label = await screen.findByText("local.zano-relay.daemon");
+    expect(label.closest("[hidden]")).not.toBeNull();
+    fireEvent.click(within(screen.getByTestId("daemon-details")).getByRole("button", { name: "Chi tiết" }));
+    expect(label.closest("[hidden]")).toBeNull();
+    expect(screen.getByRole("button", { name: "Sao chép: Tên dịch vụ trong launchd" })).toBeTruthy();
+    expect(screen.getByText("Đang nhận tin", { selector: "dt" }).parentElement?.querySelector("dd")?.textContent).toBe("Tiến trình nền");
     expect((await screen.findByText("Đang tắt")).getAttribute("data-testid")).toBe("send-switch-state");
     expect(document.querySelector(".card")?.getAttribute("data-testid")).toBe("send-switch-card");
     expect(screen.queryByText("Gửi qua MCP")).toBeNull();
@@ -34,7 +39,7 @@ describe("InstanceStatusScreen (ADR-0007 §12.2)", () => {
     render(<InstanceStatusScreen instance={MOCK_INSTANCE.primary} instanceApi={new InstanceApiAdapter(apiClient)} onOpenDrafts={onOpenDrafts} />);
     const card = (await screen.findByText("Đang chờ duyệt")).closest(".card");
     expect(card?.textContent).toContain("Đang chờ duyệt2");
-    expect(card?.textContent).toContain("Agent tạo nháp qua MCP; chủ tài khoản gửi, sửa hoặc bỏ ở mục Nháp.");
+    expect(card?.textContent).toContain("Câu trả lời agent đề xuất; chủ tài khoản gửi, sửa hoặc bỏ ở mục Nháp.");
     fireEvent.click(screen.getByRole("button", { name: "Mở Nháp" }));
     expect(onOpenDrafts).toHaveBeenCalledTimes(1);
   });
@@ -106,17 +111,19 @@ describe("InstanceStatusScreen (ADR-0007 §12.2)", () => {
       cleanup();
       const api: InstanceApi = { listInstances: () => Promise.resolve({ instances: [], startInstance: null }), getInstanceStatus: () => Promise.resolve(statusWith(daemon)) };
       render(<InstanceStatusScreen instance="default" instanceApi={api} />);
-      await screen.findByText("Tiến trình nền");
+      await screen.findByText("Tiến trình nền", { selector: "h3" });
       return screen.queryByTestId("daemon-reason")?.textContent ?? null;
     };
     const label = "local.zano-relay.daemon";
     expect(await show({ launchd_label: label, state: "not_installed", is_label_used_elsewhere: true })).toBe(
-      "Nhãn launchd này đang được một bản cài khác dùng (config hoặc thư mục dữ liệu khác, vd. HOME khác), nên không phải của instance này, "
-        + "và trang không đụng tới job đó. Xem: launchctl print gui/$(id -u)/local.zano-relay.daemon.",
+      "Tên dịch vụ của tài khoản này đang thuộc một bản cài khác trên máy (cấu hình hoặc thư mục dữ liệu khác), nên trang không đụng tới nó.",
     );
+    // the command to look at that job is in Chi tiết, ready to copy, never in the sentence
+    expect(screen.getByTestId("daemon-details").textContent).toContain("launchctl print gui/$(id -u)/local.zano-relay.daemon");
     expect(await show({ launchd_label: label, state: "unknown", is_job_unreadable: true })).toBe(
-      "Không đọc được nhãn launchd này chạy config nào (launchctl print lỗi hoặc thiếu tham số), nên không khởi động lại nó từ trang này.",
+      "Không đọc được dịch vụ này đang chạy cấu hình nào, nên trang không khởi động lại nó.",
     );
+    expect(screen.getByTestId("daemon-details").textContent).not.toContain("launchctl print");
     expect(await show({ launchd_label: label, state: "not_installed", is_label_used_elsewhere: false })).toBeNull();
     expect(await show({ launchd_label: label, state: "running" })).toBeNull();
   });
