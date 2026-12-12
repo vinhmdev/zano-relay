@@ -226,11 +226,12 @@ code {
 }
 
 /* ---------- tabs ---------- */
-/* phones: each tab as wide as its label plus an even share of the rest, so the five labels fit on one line from about
-   360 px (equal columns broke "Tổng quan" and "Đăng nhập" onto two lines at 390 px); a label wraps only when the row
-   has no room, for example with larger text, so the row never pushes the page sideways */
+/* each tab as wide as its label plus an even share of the rest, so on phones the five labels fit on one line from
+   about 360 px (equal columns broke "Tổng quan" and "Đăng nhập" onto two lines at 390 px); when they do not fit
+   (narrower screens, larger text or zoom) whole tabs move to a second row instead of pushing the page sideways */
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   padding: var(--space-1);
   background: var(--color-surface-muted);
@@ -266,6 +267,7 @@ code {
   .tabs {
     gap: var(--space-1);
     width: max-content;
+    max-width: 100%;
   }
 
   .tabs__item {
@@ -608,7 +610,7 @@ a.button {
 }
 
 /* phones: tabs are 2 px apart, so the ring hugs the tab and does not cover its neighbour */
-@media (max-width: 719px) {
+@media not all and (min-width: 720px) {
   .tabs__item:focus-visible {
     outline-offset: -1px;
   }
