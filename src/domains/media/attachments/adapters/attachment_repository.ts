@@ -61,9 +61,14 @@ export class AttachmentRepository {
   }
 
   /** Newest first; `kinds` limits to those attachment kinds. */
-  listAttachments(opts: { conversationId?: number | null; messageId?: number | null; kinds?: readonly string[] | null; since?: number | null; until?: number | null; limit: number; offset: number }): StoredAttachment[] {
+  listAttachments(opts: {
+    conversationId?: number | null; messageId?: number | null; kinds?: readonly string[] | null; since?: number | null; until?: number | null; limit: number; offset: number;
+    /** conversations hidden from agents ("Ẩn khỏi agent"): their attachments are left out */
+    hiddenConversationIds?: readonly number[];
+  }): StoredAttachment[] {
     const conds: string[] = [];
     const args: Array<string | number> = [];
+    if (opts.hiddenConversationIds?.length) { conds.push("m.conversation_id NOT IN (SELECT value FROM json_each(?))"); args.push(JSON.stringify(opts.hiddenConversationIds)); }
     if (opts.conversationId) { conds.push("m.conversation_id = ?"); args.push(opts.conversationId); }
     if (opts.messageId) { conds.push("a.message_id = ?"); args.push(opts.messageId); }
     if (opts.since) { conds.push("m.sent_at >= ?"); args.push(opts.since); }

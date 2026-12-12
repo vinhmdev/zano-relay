@@ -27,7 +27,7 @@ Quy tắc chung của các công cụ đọc:
 - Các công cụ chạy lâu (`sync_now`, `catch_up_messages`, `sync_from_phone`) chờ tối đa `wait_seconds` (mặc định 25, tối
   đa 55). Quá thời gian thì trả `status: "running"` và vẫn chạy tiếp; xem kết quả bằng `get_sync_status`.
 - `get_sync_status` trả `listener_lease` (tiến trình đang giữ listener), `sync_states` (mốc đồng bộ từng phạm vi),
-  `webhook` (hàng chờ webhook, URL đã che), và cho mỗi hội thoại lần đồng bộ cuối, tin cũ nhất và mới nhất đã lưu theo
+  `webhook` (hàng chờ webhook, URL đã che), `send` (chạy thử, giới hạn, và `send_modes`: các chế độ gửi nghĩa là gì), và cho mỗi hội thoại lần đồng bộ cuối, tin cũ nhất và mới nhất đã lưu theo
   từng nguồn.
 
 ## Tệp đính kèm
@@ -57,6 +57,13 @@ Cách bật và giới hạn: [Bật gửi tin](send-messages.md).
 
 - Công tắc **Cho phép gửi tin qua Zalo** (`send.enabled`) được đọc lại ở mỗi lần gọi. Khi công tắc tắt, mọi lần gọi bị từ
   chối kèm cách chủ tài khoản bật, và được ghi vào `send_attempts`. Không công cụ nào đọc hay đổi công tắc.
+- Chế độ của hội thoại cũng được đọc lại ở mỗi lần gọi ([Đặt quyền gửi cho từng hội thoại](send-permissions.md)). Ở
+  hội thoại **Chỉ nháp** (`draft_only`, mặc định), `send_message` bị từ chối kèm lời bảo gọi `create_draft`; các công cụ
+  gửi khác bị từ chối. Ở hội thoại **Chặn** (`blocked`), mọi công cụ gửi và `create_draft` bị từ chối.
+- Trong nhóm, `send_message` phải có `in_response_to`: `message_id` của tin người khác gửi trong nhóm đó trong 24 giờ qua.
+  Nhóm **Chỉ khi được tag** (`mention_only`) chỉ nhận tin có tag chủ tài khoản (@All không tính). Nhóm
+  **Khi cần trả lời** (`needs_answer`) nhận tin không tag, nhưng khi đó chỉ `create_draft` được, `send_message` bị từ chối.
+- Không công cụ nào ghi vào "Cloud của tôi" (hội thoại của chính tài khoản).
 - `undo_message` thu hồi tin của chính tài khoản với mọi người.
 - `send_image` nhận JPEG, PNG, WebP, GIF.
 - `send_file` chỉ chạy trong daemon khi listener đang kết nối. Zalo không xác nhận trong 2 phút thì công cụ báo `failed`
@@ -69,7 +76,7 @@ Agent đọc Zalo qua các công cụ đọc, không mở thẳng file SQLite. H
 
 | Việc | Công cụ | Ghi chú |
 |---|---|---|
-| Danh sách hội thoại | `list_conversations` | Người và nhóm, `last_message_at`, mới nhất trước. Kho tin không lưu trạng thái đã đọc hay chưa đọc |
+| Danh sách hội thoại | `list_conversations` | Người và nhóm, `last_message_at`, mới nhất trước, kèm `send_mode` và (nhóm) `group_trigger`. Kho tin không lưu trạng thái đã đọc hay chưa đọc |
 | Đọc một hội thoại | `get_messages` | Từ tin mới nhất lùi dần, lọc `since`/`until`. Đọc từ cũ tới mới thì dùng `list_messages_in_range` với `conversation` |
 | Tìm tin | `search_messages` | Xem các dòng dưới bảng |
 | Một người | `list_contacts`, `get_contact` | `list_contacts` tìm theo tên hiển thị, tên Zalo hay username. `get_contact` kèm các nhóm người đó đang ở và vai trò (tối đa 50, tổng ở `group_count`) |
@@ -133,10 +140,9 @@ Quy tắc chung của ba công cụ:
 - Chỉ có những gì đã lưu: không có daemon chạy thì tin sau `newest_message_at` có thể chưa về. Tóm tắt nên dẫn
   `get_archive_coverage` để nói rõ phạm vi. `periodic_sync.enabled: true` chỉ là cấu hình; đồng bộ định kỳ có đang
   chạy hay không là `periodic_sync.is_active` (cũng có trong `get_sync_status`).
-- Allowlist và quyền gửi không lọc công cụ đọc: mọi hội thoại đã lưu đều đọc được, như `get_messages` và
-  `search_messages` từ trước tới nay. `send.allowlist` và `send.enabled` chỉ quyết định công cụ gửi. Chế độ Cho phép /
-  Chỉ nháp / Chặn từng hội thoại mới là đề xuất ([ADR-0007](decisions/ADR-0007-local-config-ui-and-send-policy.md) §6),
-  chưa có trong mã; theo đề xuất đó, Chặn chặn gửi và báo tin, không ẩn tin khỏi công cụ đọc.
+- Chế độ gửi không lọc công cụ đọc: hội thoại **Chặn** vẫn đọc được. Hội thoại chủ tài khoản đánh dấu
+  **Ẩn khỏi agent** (`is_hidden_from_mcp`) thì mọi công cụ coi như không có: không có trong danh sách, kết quả tìm,
+  khoảng tin, thống kê, tệp đính kèm, nháp; gọi thẳng theo tên hay id thì báo không tìm thấy. Danh bạ vẫn hiện người đó.
 
 ## Nháp
 
@@ -152,7 +158,9 @@ Công cụ nháp dùng được cả khi công tắc gửi tin tắt, vì nháp 
 - `mentions` chỉ dùng trong nhóm. Mỗi mục là tên hoặc Zalo uid của một thành viên, và `text` phải chứa `@` liền trước mục đó.
 - Nháp `pending` hết hạn sau 24 giờ.
 - Mỗi hội thoại tối đa 3 nháp đang chờ; mỗi tài khoản tối đa 60 nháp mới mỗi giờ. Nội dung tối đa 4.000 ký tự, chỉ chữ.
-- Không tạo nháp cho "Cloud của tôi" (hội thoại của chính tài khoản).
+- Không tạo nháp cho "Cloud của tôi" (hội thoại của chính tài khoản) và cho hội thoại **Chặn**.
+- Trong nhóm, `in_response_to` là bắt buộc, theo cùng luật như `send_message` ở mục Gửi, trừ một điều: nhóm
+  **Khi cần trả lời** nhận tạo nháp trả lời tin không tag chủ tài khoản.
 - `version` tăng mỗi lần nháp đổi. `edit_draft` với `version` cũ bị từ chối (`conflict`): đọc lại bằng `list_drafts`.
 - `list_drafts` có cả trong chế độ chỉ đọc.
 

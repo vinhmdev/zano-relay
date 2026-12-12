@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Zano-relay config UI API
-  version: 0.7.0
+  version: 0.8.0
   description: |
     Local HTTP API served by `zano-relay web` on 127.0.0.1 for the on-demand config page. ADR-0007. Phase A is built
     (x-phase: a): instances, status, login, daemon restart, sync, phone sync, agent-app detection and snippets, ping
@@ -63,6 +63,15 @@ info:
     owner sends is origin owner_ui: it is sent while the send switch (`send.enabled`) is off and to conversations outside
     `send.allowlist`, and still counts against the rate limits and obeys `send.dry_run`. InstanceStatus
     `pending_draft_count` is real and `is_draft_feature_ready` is true; InstanceSummary `pending_draft_count` too.
+
+    0.8.0 (send modes, 2026-12-12, ADR-0007 "Send modes, as built"): the Quyền gửi routes are built (x-phase: a):
+    GET /conversations, PUT and DELETE /conversations/{conversation_id}/policy and GET /policy-changes. SendSettings is
+    `source: database`: the defaults come from the database (1-1 draft_only; groups draft_only with mention_only until
+    the owner changes them) with their `version`; `config.is_allowlist_ignored` is real. SendSettingsUpdate takes the
+    switch and/or the defaults (with `version`). ConversationPolicyRow gains `is_hidden_from_mcp` ("Ẩn khỏi agent"),
+    `is_trigger_explicit` and `is_owner_cloud`; ConversationPolicyUpdate takes `version` (null when the conversation had no
+    row), `mode` (null = back to the default), `group_trigger` and `is_hidden_from_mcp`; a change to blocked answers with
+    `discarded_draft_count`. PolicyChange `subject` `send_settings` is renamed `send_policy_defaults`.
 servers:
   - url: http://127.0.0.1:{port}/api/v1
     variables:
@@ -470,7 +479,7 @@ paths:
         "422": { $ref: "#/components/responses/Error" }
 
   /instances/{instance}/conversations:
-    x-phase: b
+    x-phase: a
     parameters: [{ $ref: "#/components/parameters/Instance" }]
     get:
       tags: [send-policy]
@@ -479,7 +488,8 @@ paths:
         - { name: query, in: query, schema: { type: string, maxLength: 100 } }
         - { name: thread_type, in: query, schema: { $ref: "#/components/schemas/ThreadType" } }
         - { name: mode, in: query, schema: { $ref: "#/components/schemas/SendMode" } }
-        - { name: is_explicit, in: query, schema: { type: boolean }, description: "true = only conversations with their own policy row" }
+        - { name: is_explicit, in: query, schema: { type: boolean }, description: "true = only conversations with their own mode" }
+        - { name: is_hidden_from_mcp, in: query, schema: { type: boolean }, description: "true = only conversations hidden from agents" }
         - { $ref: "#/components/parameters/Cursor" }
         - { $ref: "#/components/parameters/Limit" }
       responses:
@@ -494,11 +504,12 @@ paths:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/ConversationPolicyRow" }
+                  total: { type: integer, description: "conversations matching the filters" }
                   next_cursor: { type: [string, "null"] }
         "403": { $ref: "#/components/responses/Error" }
 
   /instances/{instance}/conversations/{conversation_id}/policy:
-    x-phase: b
+    x-phase: a
     parameters:
       - { $ref: "#/components/parameters/Instance" }
       - { name: conversation_id, in: path, required: true, schema: { type: integer }, description: "local id in this instance; stored by zalo_thread_id" }
@@ -521,16 +532,17 @@ paths:
         "422": { $ref: "#/components/responses/Error" }
     delete:
       tags: [send-policy]
-      summary: Remove the conversation's own row; it falls back to the default for its type
+      summary: Remove the conversation's own row; it falls back to the default for its type and is shown to agents again
       parameters:
         - { name: version, in: query, required: true, schema: { type: integer } }
       responses:
         "204": { description: Removed }
         "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
   /instances/{instance}/policy-changes:
-    x-phase: b
+    x-phase: a
     parameters: [{ $ref: "#/components/parameters/Instance" }]
     get:
       tags: [send-policy]
@@ -1234,9 +1246,8 @@ components:
           type: string
           enum: [config, database]
           description: |
-            phase A addition. `config` until per-conversation modes move into the database (ADR-0007 §4): version 0,
-            defaults blocked / mention_only (a conversation outside send.allowlist cannot be sent to), updated_at and
-            updated_by null; only `is_send_enabled` can be changed.
+            phase A addition. `database` since 0.8.0: the defaults and `version` come from the database (the built-in
+            defaults, version 0, before any account logged in). `config` was the value before per-conversation modes.
         allowlist_count: { type: integer, description: "phase A addition, source config only: entries in send.allowlist" }
         version: { type: integer }
         is_send_enabled:
@@ -1270,10 +1281,10 @@ components:
     SendSettingsUpdate:
       type: object
       additionalProperties: false
-      required: [is_send_enabled]
       description: >-
-        Phase A accepts `is_send_enabled` (required) and an optional `version` 0; the mode fields are phase B (422
-        until then). With source config the switch is a plain on/off: the last write wins.
+        The send switch (`is_send_enabled`, config.yaml: a plain on/off, the last write wins) and/or the defaults for
+        conversations without their own mode (database: `version` required, 409 version_conflict on a mismatch). At least
+        one field; 422 when none.
       properties:
         version: { type: integer }
         is_send_enabled: { type: boolean }
@@ -1283,7 +1294,7 @@ components:
 
     ConversationPolicyRow:
       type: object
-      required: [conversation_id, thread_type, zalo_thread_id, name, mode, is_explicit]
+      required: [conversation_id, thread_type, zalo_thread_id, name, mode, is_explicit, is_hidden_from_mcp]
       properties:
         conversation_id: { type: integer }
         thread_type: { $ref: "#/components/schemas/ThreadType" }
@@ -1292,24 +1303,34 @@ components:
         last_message_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }] }
         mode: { $ref: "#/components/schemas/SendMode" }
         group_trigger: { oneOf: [{ $ref: "#/components/schemas/GroupTrigger" }, { type: "null" }] }
-        is_explicit: { type: boolean, description: "false = the default for its type applies" }
-        version: { type: [integer, "null"], description: "null when is_explicit is false" }
+        is_explicit: { type: boolean, description: "false = the default mode for its type applies" }
+        is_trigger_explicit: { type: boolean, description: "groups: false = the default group trigger applies" }
+        is_hidden_from_mcp:
+          type: boolean
+          description: >-
+            "Ẩn khỏi agent": every MCP read tool, search, list and ping treats the conversation as missing; writes and drafts
+            are refused as not found. Independent of the mode.
+        is_owner_cloud: { type: boolean, description: "the owner's own \"Cloud của tôi\": agents never write there, whatever its mode" }
+        version: { type: [integer, "null"], description: "the conversation's own row; null when it has none (send null back to create it)" }
         pending_draft_count: { type: integer }
+        discarded_draft_count: { type: integer, description: "PUT answer only: pending drafts discarded because the mode became blocked" }
 
     ConversationPolicyUpdate:
       type: object
-      required: [mode]
+      required: [version]
       additionalProperties: false
+      description: A field left out keeps its value; at least one of mode, group_trigger, is_hidden_from_mcp.
       properties:
-        version: { type: [integer, "null"], description: "null to create the row" }
-        mode: { $ref: "#/components/schemas/SendMode" }
-        group_trigger: { oneOf: [{ $ref: "#/components/schemas/GroupTrigger" }, { type: "null" }], description: "groups only; null for 1-1" }
+        version: { type: [integer, "null"], description: "the row's version as read; null when the conversation had no row" }
+        mode: { oneOf: [{ $ref: "#/components/schemas/SendMode" }, { type: "null" }], description: "null = back to the default for its type" }
+        group_trigger: { oneOf: [{ $ref: "#/components/schemas/GroupTrigger" }, { type: "null" }], description: "groups only (422 on a 1-1); null = the default trigger" }
+        is_hidden_from_mcp: { type: boolean }
 
     PolicyChange:
       type: object
       properties:
         id: { type: integer }
-        subject: { type: string, enum: [send_settings, conversation_policy] }
+        subject: { type: string, enum: [send_policy_defaults, conversation_policy] }
         thread_type: { oneOf: [{ $ref: "#/components/schemas/ThreadType" }, { type: "null" }] }
         zalo_thread_id: { type: [string, "null"] }
         target_label: { type: [string, "null"] }

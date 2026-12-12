@@ -130,6 +130,16 @@ export const MSG = {
     mentions: [{ uid: STRANGER, pos: 0, len: 9, type: 0 }],
   }),
   groupFromStranger: () => groupMsg("8000000000102", { uidFrom: STRANGER, dName: "Lê Khách", content: "Dạ vâng ạ", ts: String(T0 + 660_000) }),
+  /** a group message that tags the owner: in a mention_only group it pings agents and anchors a reply (not seeded by default) */
+  groupTagsOwner: () => groupMsg("8000000000103", {
+    uidFrom: FRIEND_A, content: "@Chủ Tài Khoản tối nay anh về mấy giờ?", ts: String(T0 + 720_000),
+    mentions: [{ uid: OWN_ID, pos: 0, len: 14, type: 0 }],
+  }),
+  /** @All (uid "-1") does not count as tagging the owner (owner answer Q5) (not seeded by default) */
+  groupTagsAll: () => groupMsg("8000000000104", {
+    uidFrom: STRANGER, dName: "Lê Khách", content: "@All mai nghỉ nhé", ts: String(T0 + 780_000),
+    mentions: [{ uid: "-1", pos: 0, len: 4, type: 1 }],
+  }),
 };
 
 export function reaction(eventId: string, targets: string[], icon = "/-heart", from = FRIEND_A, isGroup = false, threadId = FRIEND_A): ZaloReaction {

@@ -6,6 +6,7 @@ import { SecretRedactionService } from "../../../../core/logging/secret_redactio
 import { ListAccountsUseCase } from "../../../identity/account/index.ts";
 import type { SessionLostReason } from "../../../identity/session/index.ts";
 import { ConversationRepository } from "../../../messaging/conversations/index.ts";
+import { GetSendPolicyUseCase, SendPolicyRuleService } from "../../../messaging/send_policies/index.ts";
 import type { NewMessage } from "../../../sync/ingest/index.ts";
 import { NotificationBatchRepository } from "../adapters/notification_batch_repository.ts";
 import { WebhookDeliveryRepository } from "../adapters/webhook_delivery_repository.ts";
@@ -329,8 +330,10 @@ export class RunWebhookUseCase {
         const b = this.batches.getBatch(open.conversationId);
         if (!b || b.pendingCount === 0) return;
         const c = this.conversations.getConversation(b.conversationId);
-        if (c) {
-          const payload = NotificationRuleService.messagesNotification(b, { zaloThreadId: c.zaloThreadId, threadType: c.threadType, name: c.name }, t);
+        // the mode is read again when the batch closes: a conversation blocked or hidden meanwhile sends nothing (ADR-0007 §8.1)
+        const policy = c ? new GetSendPolicyUseCase(this.db).execute({ accountId: c.accountId, threadType: c.threadType, zaloThreadId: c.zaloThreadId }) : null;
+        if (c && policy && SendPolicyRuleService.isPingable(policy, b.mentionsSelf, false)) {
+          const payload = NotificationRuleService.messagesNotification(b, { zaloThreadId: c.zaloThreadId, threadType: c.threadType, name: c.name }, policy, t);
           this.deliveries.enqueue({ payload, accountId: b.accountId, conversationId: b.conversationId });
         }
         this.batches.closeBatch(b.conversationId);

@@ -33,7 +33,7 @@ export function outboundFor(db: Db, now: () => number, send: Partial<ResolvedCon
     // a config file that does not exist: an agent's write would be refused (fail closed); the owner's never reads it
     configFile: "/nonexistent/zano-relay-draft-test/config.yaml", turnOnHint: { page: "web", cli: "config send on" },
     log: LoggerAdapter.silentLogger, now, zalo: async () => client, pacer: () => ({ wait: async () => {} }),
-    allowed: () => ({ zaloThreadIds: new Set<string>() }), listenerReady: () => false,
+    listenerReady: () => false,
   });
   return { outbound, client };
 }

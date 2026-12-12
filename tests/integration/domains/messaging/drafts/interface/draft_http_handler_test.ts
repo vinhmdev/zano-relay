@@ -7,7 +7,7 @@ import { DatabaseAdapter, type Db } from "../../../../../../src/core/database/da
 import { LoggerAdapter } from "../../../../../../src/core/logging/logger_adapter.ts";
 import { MigrationAdapter } from "../../../../../../src/core/database/migration_adapter.ts";
 import { CreateDraftUseCase } from "../../../../../../src/domains/messaging/drafts/usecases/create_draft_usecase.ts";
-import { MessageMapper } from "../../../../../../src/domains/messaging/messages/index.ts";
+import { GetMessageUseCase, MessageMapper } from "../../../../../../src/domains/messaging/messages/index.ts";
 import { IngestPayloadUseCase } from "../../../../../../src/domains/sync/ingest/index.ts";
 import { FRIEND_A, GROUP_ID, groupMsg, OWN_ID } from "../../../../../fixtures/zalo_payload_fixture.ts";
 import { count, one } from "../../../../../support/database_fixture.ts";
@@ -55,11 +55,15 @@ async function seed(): Promise<{ accountId: number; draftIds: number[] }> {
   const db = DatabaseAdapter.openDatabase(DB_FILE);
   try {
     MigrationAdapter.migrate(db);
-    const accountId = await seedArchive(db);
+    // a group message from a minute ago that tags the owner: in a mention_only group (the default) it anchors a draft
+    const tag = groupMsg("8000000000199", { uidFrom: FRIEND_A, content: "@Chủ Tài Khoản tối nay về không?", ts: String(Date.now() - 60_000), mentions: [{ uid: OWN_ID, pos: 0, len: 14, type: 0 }] });
+    const accountId = await seedArchive(db, [tag]);
     const create = new CreateDraftUseCase(db);
     const base = { mentions: [], quote: null, inResponseTo: null, reason: "agent: trả lời lời mời", clientLabel: "test-agent" };
+    const anchor = new GetMessageUseCase(db).execute("8000000000199");
+    if (anchor.status !== "found") throw new Error("no anchor");
     const a = create.execute({ ...base, conversation: conversationOf(db, FRIEND_A), text: "Hẹn 7h nhé" });
-    const b = create.execute({ ...base, conversation: conversationOf(db, GROUP_ID), text: "Dạ con về ạ" });
+    const b = create.execute({ ...base, conversation: conversationOf(db, GROUP_ID), text: "Dạ con về ạ", inResponseTo: anchor.value });
     const c = create.execute({ ...base, conversation: conversationOf(db, FRIEND_A), text: "Thêm một nháp" });
     return { accountId, draftIds: [a.id, b.id, c.id] };
   } finally {
@@ -85,7 +89,7 @@ const withDb = <T>(fn: (db: Db) => T): T => {
   }
 };
 
-test("Nháp on the page: count on status and instances, list and detail, the owner sends (switch off, outside the allowlist), edits, discards; versions, staleness and limits hold", async () => {
+test("Nháp on the page: count on status and instances, list and detail, the owner sends (switch off, draft_only), edits, discards; versions, staleness and limits hold", async () => {
   const { accountId, draftIds } = await seed();
   const [a = 0, b = 0, c = 0] = draftIds;
   const client = new FakeZaloClient();

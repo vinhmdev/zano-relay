@@ -71,6 +71,9 @@ erDiagram
     messages |o--o{ drafts : "trích dẫn / trả lời"
     drafts |o--o{ send_attempts : "gửi qua (draft_id)"
     accounts ||--o{ allowlist_bindings : "ràng buộc tên"
+    accounts ||--o| send_policy_defaults : "chế độ mặc định"
+    accounts ||--o{ conversation_policies : "chế độ từng hội thoại"
+    accounts ||--o{ send_policy_changes : "lịch sử quyền gửi"
     accounts ||--o| listener_leases : "một listener"
     accounts ||--o{ phone_sync_requests : "yêu cầu kéo từ điện thoại"
     messages ||--o{ media_files : "đã tải"
@@ -205,6 +208,33 @@ erDiagram
         INTEGER account_id FK
         TEXT thread_type
         TEXT zalo_thread_id
+    }
+    send_policy_defaults {
+        INTEGER account_id PK
+        TEXT default_user_mode
+        TEXT default_group_mode
+        TEXT default_group_trigger
+        TEXT allowlist_import_hash
+        INTEGER version
+    }
+    conversation_policies {
+        INTEGER id PK
+        INTEGER account_id FK
+        TEXT thread_type "UK(account_id, thread_type, zalo_thread_id)"
+        TEXT zalo_thread_id
+        TEXT mode "NULL = theo mặc định"
+        TEXT group_trigger
+        INTEGER is_hidden_from_mcp
+        INTEGER version
+    }
+    send_policy_changes {
+        INTEGER id PK
+        INTEGER account_id FK
+        TEXT subject
+        TEXT zalo_thread_id
+        TEXT before_json
+        TEXT after_json
+        TEXT changed_by
     }
     notification_batches {
         INTEGER conversation_id PK
@@ -363,7 +393,7 @@ heartbeat được đánh dấu `error` (stale).
 
 ### `send_attempts` — nhật ký mọi lần ghi lên Zalo
 Một dòng cho mỗi lần gọi `send_message`, `send_image`, `send_file`, `react_to_message`, `undo_message`, `mark_conversation_read` (cột `action` mang đúng tên công cụ, từ migration 0003), dù kết quả là
-gì: `pending` (đang gọi Zalo) → `sent` / `failed`, hoặc `dry_run` / `refused` (ngoài allowlist, quá giới hạn, không phải
+gì: `pending` (đang gọi Zalo) → `sent` / `failed`, hoặc `dry_run` / `refused` (chế độ hội thoại không cho, quá giới hạn, không phải
 tin của mình…). `reason` ghi lý do. `request_json` là tham số đã che: với tệp chỉ lưu tên, kích thước, sha256, không lưu
 nội dung. Giới hạn `send.per_minute` / `send.per_hour` đếm các dòng `pending` + `sent` + `failed` của tài khoản
 trong mọi tiến trình dùng chung DB (đếm và chèn trong cùng `BEGIN IMMEDIATE`). Từ migration 0011, `origin` ghi ai yêu
@@ -378,13 +408,35 @@ chối hoặc chạy thử trả nháp về `pending`. Nháp còn `sending` 10 p
 đọc là `failed` và được ghi lại ở lần `create_draft` kế tiếp. `discarded` kèm `discard_reason` (`owner`, `agent`) và
 `discard_note`. Nháp `pending` có `expires_at` đã qua được đọc là `expired` (không ghi lúc đọc); lần `create_draft` kế tiếp mới ghi
 `expired`. `version` tăng mỗi lần đổi, lệnh ghi kèm `version` cũ bị từ chối. `short_code` (3 ký tự) duy nhất trong các
-nháp đang mở. Các cột `approved`, `cloud_*`, `send_after`, `decided_via` `owner_zalo` dành cho luồng duyệt trong "Cloud
+nháp đang mở. `trigger_kind` ghi vì sao có nháp: `direct` (chat 1-1), `mention` (tin trong nhóm tag chủ tài khoản),
+`needs_answer` (tin trong nhóm không tag, nhóm đặt **Khi cần trả lời**). Các cột `approved`, `cloud_*`, `send_after`, `decided_via` `owner_zalo` dành cho luồng duyệt trong "Cloud
 của tôi", chưa dùng.
 
 ### `allowlist_bindings` — mục tên của `send.allowlist` đã ghi cố định
 Khoá `entry` (mục như viết trong config). Lần đầu một mục tên được dùng, nếu đúng một hội thoại có tên đó thì
 `thread_type` + `zalo_thread_id` của nó được ghi vào đây (kèm `bound_name`, `bound_at`); từ đó mọi tiến trình, mọi phiên
 agent dùng dòng này, không so tên nữa. Chủ máy xem bằng `zano-relay allowlist`, xoá bằng `allowlist --reset`.
+
+Từ migration 0012, `send.allowlist` được nhập một lần thành chế độ Cho phép (bảng `conversation_policies`); bảng này
+chỉ còn để tra mục tên cũ đã khớp hội thoại nào.
+
+### `send_policy_defaults` — chế độ mặc định của tài khoản (migration 0012)
+Một dòng mỗi tài khoản, tạo ở lần nhập `send.allowlist` ([ADR-0007](decisions/ADR-0007-local-config-ui-and-send-policy.md)
+§4). `default_user_mode` (chat 1-1) và `default_group_mode` (nhóm) là `auto_send`, `draft_only` hoặc `blocked`, mặc định
+`draft_only`; `default_group_trigger` là `mention_only` (mặc định) hoặc `needs_answer`. `allowlist_import_hash` là sha256
+các mục đã nhập: allowlist trong config khác mã này thì log cảnh báo một lần mỗi tiến trình và không đọc. `version` tăng
+mỗi lần đổi, lệnh ghi kèm `version` cũ bị từ chối.
+
+### `conversation_policies` — chế độ gửi riêng của một hội thoại (migration 0012)
+Khoá theo `account_id` + `thread_type` + `zalo_thread_id`, không theo `conversation_id` hay tên. `mode` và
+`group_trigger` NULL nghĩa là theo mặc định của tài khoản; một dòng có thể chỉ để đặt `is_hidden_from_mcp` = 1 (**Ẩn khỏi
+agent**: không công cụ MCP nào đọc được hội thoại này, webhook không báo). `updated_by` là `import`, `owner_ui` hoặc
+`cli`; agent không đổi được.
+
+### `send_policy_changes` — lịch sử đổi quyền gửi (migration 0012)
+Chỉ thêm, không sửa. Mỗi lần đổi mặc định (`subject` = `send_policy_defaults`) hay chế độ một hội thoại
+(`conversation_policy`) ghi giá trị trước (`before_json`), sau (`after_json`), tên hội thoại lúc đổi (`target_label`),
+ai đổi và lúc nào.
 
 ### `listener_leases` — ai đang giữ listener
 Zalo chỉ cho một websocket web mỗi tài khoản. Tiến trình giữ dòng này (`holder_kind` = `listen`, `daemon` hoặc

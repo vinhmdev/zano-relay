@@ -15,7 +15,9 @@ import { CliContextAdapter, type CliDeps } from "../shared/cli/cli_context_adapt
 import { ConnectSessionUseCase, LoginUnavailableError, LoginWithQrUseCase, PersistSessionUseCase, SessionExpiredError, SessionHandler } from "../domains/identity/session/index.ts";
 import { ExportHandler } from "../domains/messaging/export/index.ts";
 import { MessageSearchHandler } from "../domains/messaging/messages/index.ts";
-import { AllowlistHandler, SendSettingsHandler } from "../domains/messaging/outbound/index.ts";
+import { AllowlistHandler, ImportAllowlistUseCase, SendSettingsHandler } from "../domains/messaging/outbound/index.ts";
+import { SendPolicyHandler } from "../domains/messaging/send_policies/index.ts";
+import { DiscardBlockedDraftsUseCase } from "../domains/messaging/drafts/index.ts";
 import { RunWebhookUseCase, WebhookHandler } from "../domains/notification/webhook/index.ts";
 import { StatsHandler } from "../domains/reporting/stats/index.ts";
 import { AccountSyncHandler, type PhoneSyncByDaemon } from "../domains/sync/account_sync/index.ts";
@@ -293,6 +295,10 @@ function buildProgram(deps: CliDeps = defaultDeps): Command {
   MessageSearchHandler.register(program, deps);
   AllowlistHandler.register(program, deps);
   SendSettingsHandler.register(program, deps);
+  SendPolicyHandler.register(program, deps, {
+    ensureImported: (db, config, log) => new ImportAllowlistUseCase(db, log, config.send.allowlist).executeAll(),
+    onBlocked: (db, key) => DiscardBlockedDraftsUseCase.execute(db, key),
+  });
   WebhookHandler.register(program, deps);
   InstanceModule.register(program, deps);
   UiModule.register(program, deps);

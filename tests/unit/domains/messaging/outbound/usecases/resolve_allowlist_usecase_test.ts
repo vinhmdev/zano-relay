@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { LoggerAdapter } from "../../../../../../src/core/logging/logger_adapter.ts";
 import { ResolveAllowlistUseCase } from "../../../../../../src/domains/messaging/outbound/usecases/resolve_allowlist_usecase.ts";
 import { ResetAllowlistBindingUseCase } from "../../../../../../src/domains/messaging/outbound/usecases/reset_allowlist_binding_usecase.ts";
-import { ListAllowlistBindingsUseCase } from "../../../../../../src/domains/messaging/outbound/index.ts";
+import { ListAllowlistBindingsUseCase } from "../../../../../../src/domains/messaging/outbound/usecases/list_allowlist_bindings_usecase.ts";
 import { memoryDb, one } from "../../../../../support/database_fixture.ts";
 import { seedArchive } from "../../../../../support/mcp_fixture.ts";
 

@@ -8,10 +8,11 @@ import { GetDraftUseCase } from "../../../../../../src/domains/messaging/drafts/
 import { DraftConflictError, DraftRefusedError } from "../../../../../../src/domains/messaging/drafts/models/draft_model.ts";
 import { GetMessageUseCase, MessageMapper, type StoredMessage } from "../../../../../../src/domains/messaging/messages/index.ts";
 import { IngestPayloadUseCase } from "../../../../../../src/domains/sync/ingest/index.ts";
-import { FRIEND_A, FRIEND_B, GROUP_ID, OWN_ID, userMsg } from "../../../../../fixtures/zalo_payload_fixture.ts";
+import { FRIEND_A, FRIEND_B, GROUP_ID, MSG, OWN_ID, userMsg } from "../../../../../fixtures/zalo_payload_fixture.ts";
 import { count, memoryDb, one } from "../../../../../support/database_fixture.ts";
 import { conversationOf, draftClock } from "../../../../../support/draft_fixture.ts";
 import { seedArchive } from "../../../../../support/mcp_fixture.ts";
+import { setPolicy } from "../../../../../support/send_policy_fixture.ts";
 
 const message = (db: ReturnType<typeof memoryDb>, msgId: string): StoredMessage => {
   const r = new GetMessageUseCase(db).execute(msgId);
@@ -21,7 +22,7 @@ const message = (db: ReturnType<typeof memoryDb>, msgId: string): StoredMessage 
 
 async function setup() {
   const db = memoryDb();
-  await seedArchive(db);
+  await seedArchive(db, [MSG.groupTagsOwner(), MSG.groupTagsAll()]);
   const clock = draftClock();
   let seed = 0;
   // a deterministic "random" so short codes are reproducible
@@ -71,8 +72,38 @@ test("refused: the owner's own Cloud, mentions in a 1-1 chat or missing from the
   s.db.prepare("UPDATE messages SET raw_json = '{}' WHERE id = ?").run(quoted.id);
   assert.throws(() => s.create.execute({ ...s.base, conversation: friend, text: "ừ", quote: quoted }), /chỉ trích dẫn được tin nhắn nhận qua listener/);
   // a group draft with a mention whose @token is in the text is fine
-  const ok = s.create.execute({ ...s.base, conversation: group, text: "@Lê Khách tối nay 7h nhé", mentions: ["Lê Khách"] });
+  const ok = s.create.execute({ ...s.base, conversation: group, text: "@Lê Khách tối nay 7h nhé", mentions: ["Lê Khách"], inResponseTo: message(s.db, "8000000000103") });
   assert.deepEqual(ok.mentions, ["Lê Khách"]);
+  assert.equal(ok.triggerKind, "mention", "the owner was tagged");
+});
+
+test("send modes (ADR-0007 §6): a group needs in_response_to; mention_only takes only a tag of the owner (@All does not count); needs_answer drafts without one; Chặn refuses", async () => {
+  const s = await setup();
+  const friend = conversationOf(s.db, FRIEND_A);
+  const group = conversationOf(s.db, GROUP_ID);
+  const refusedWith = (input: Parameters<CreateDraftUseCase["execute"]>[0], re: RegExp, why: string): void => {
+    assert.throws(() => s.create.execute(input), (e: unknown) => e instanceof DraftRefusedError && re.test(e.message), why);
+  };
+  // the built-in defaults: 1-1 and groups draft_only, groups mention_only
+  assert.equal(s.create.execute({ ...s.base, conversation: friend, text: "ok" }).triggerKind, "direct", "a 1-1 draft needs no anchor");
+  refusedWith({ ...s.base, conversation: group, text: "x" }, /cần in_response_to/, "a group draft without an anchor");
+  refusedWith({ ...s.base, conversation: group, text: "x", inResponseTo: message(s.db, "8000000000102") }, /chỉ cho agent trả lời tin nhắn có tag chủ tài khoản/, "no tag");
+  refusedWith({ ...s.base, conversation: group, text: "x", inResponseTo: message(s.db, "8000000000104") }, /@All không tính/, "@All is not a tag of the owner");
+  assert.equal(s.create.execute({ ...s.base, conversation: group, text: "7h", inResponseTo: message(s.db, "8000000000103") }).triggerKind, "mention");
+  // an anchor older than 24 h is refused in a group
+  s.clock.advance(24 * 3_600_000);
+  refusedWith({ ...s.base, conversation: group, text: "x", inResponseTo: message(s.db, "8000000000103") }, /cũ hơn 24 giờ/, "stale anchor");
+  s.clock.advance(-24 * 3_600_000);
+  // needs_answer: any other person's message anchors a draft
+  setPolicy(s.db, group, { groupTrigger: "needs_answer" });
+  assert.equal(s.create.execute({ ...s.base, conversation: group, text: "dạ", inResponseTo: message(s.db, "8000000000102") }).triggerKind, "needs_answer");
+  // Chặn: no draft at all, 1-1 or group
+  setPolicy(s.db, friend, { mode: "blocked" });
+  refusedWith({ ...s.base, conversation: friend, text: "x" }, /chế độ Chặn/, "blocked 1-1");
+  // Cho phép still allows a draft
+  setPolicy(s.db, friend, { mode: "auto_send" });
+  assert.equal(s.create.execute({ ...s.base, conversation: friend, text: "ok" }).status, "pending");
+  assert.deepEqual(s.db.prepare("SELECT trigger_kind FROM drafts ORDER BY id").all().map((r) => (r as { trigger_kind: string }).trigger_kind), ["direct", "mention", "needs_answer", "direct"]);
 });
 
 test("at most 3 pending drafts per conversation and 60 new drafts per hour; an expired draft frees its place and reads as expired", async () => {
@@ -109,7 +140,7 @@ test("at most 3 pending drafts per conversation and 60 new drafts per hour; an e
 test("edit and discard by version: the agent revises a pending draft, a stale version or a closed draft is a conflict; the owner's discard keeps the note", async () => {
   const s = await setup();
   const group = conversationOf(s.db, GROUP_ID);
-  const d = s.create.execute({ ...s.base, conversation: group, text: "@Lê Khách 7h nhé", mentions: ["Lê Khách"] });
+  const d = s.create.execute({ ...s.base, conversation: group, text: "@Lê Khách 7h nhé", mentions: ["Lê Khách"], inResponseTo: message(s.db, "8000000000103") });
   const edit = new EditDraftUseCase(s.db, s.clock.now);
   assert.throws(() => edit.execute(d.id, 2, "x"), (e: unknown) => e instanceof DraftConflictError && /version 1, không phải 2/.test(e.message));
   // an edit runs the send's mention rule too: "@Lê Khách" glued to more letters is not the mention any more, so it is dropped

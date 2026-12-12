@@ -9,11 +9,14 @@ import type { ConversationActivity } from "../models/conversation_activity_model
  * Conversations of the instance's account with at least one message sent in [since, until), most recently active first, each with its conversation
  * (null only if the row vanished meanwhile); reads the database only.
  */
-function execute(db: Db, since: number, until: number, threadType: ThreadType | null): Array<{ activity: ConversationActivity; conversation: Conversation | null }> {
+function execute(
+  db: Db, since: number, until: number, threadType: ThreadType | null, hidden: ReadonlySet<number> = new Set(),
+): Array<{ activity: ConversationActivity; conversation: Conversation | null }> {
   const accountId = rangeAccountId(db, null);
   if (accountId === null) return [];
   const conversations = new ConversationRepository(db);
   return new MessageRepository(db).countMessagesByConversation(accountId, since, until, threadType)
+    .filter((activity) => !hidden.has(activity.conversationId))
     .map((activity) => ({ activity, conversation: conversations.getConversation(activity.conversationId) }));
 }
 

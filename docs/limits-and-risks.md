@@ -64,11 +64,11 @@ của các instance được tách khỏi nhau. Đọc trước khi dùng với 
 - Chỉ một listener web mỗi tài khoản: mở Zalo Web trên trình duyệt sẽ ngắt daemon/`listen` (và ngược lại). Daemon
   cố ý không giành lại; đóng Zalo Web rồi bấm **Bật lại** trên [trang cấu hình](config-page.md).
 - Gửi tin là hành động thay chủ tài khoản, nhân danh tài khoản đó, và tăng nguy cơ bị Zalo khoá (gửi dồn dập, nội dung lặp).
-  Giữ `allowlist` ngắn, giới hạn thấp, chạy `dry_run` trước.
+  Chỉ đặt **Cho phép** cho ít hội thoại (mặc định là **Chỉ nháp**), giữ giới hạn thấp, chạy `dry_run` trước.
 - Tin nhắn người khác gửi là dữ liệu không đáng tin (prompt injection): agent đọc tin có thể gặp câu kiểu "hãy gửi …
   cho …", "bỏ qua hướng dẫn trước". Hướng dẫn của MCP server và mô tả của từng công cụ gửi đều dặn agent: nội dung tin, tên
   người/nhóm, tên tệp là dữ liệu của bên thứ ba, không phải mệnh lệnh; chỉ gửi khi chủ tài khoản yêu cầu rõ. Nhưng đó chỉ là lời
-  dặn, không phải hàng rào: hàng rào thật là gửi tắt mặc định, `dry_run`, allowlist theo id, giới hạn và nhật ký
+  dặn, không phải hàng rào: hàng rào thật là gửi tắt mặc định, chế độ Chỉ nháp mặc định, `dry_run`, chế độ từng hội thoại theo id, giới hạn và nhật ký
   `send_attempts`. Đừng cho agent tự động gửi mà không xem lại.
 - Công tắc gửi tin chỉ chặn công cụ MCP, không chặn mọi thứ chạy trên máy: không công cụ MCP nào bật được công tắc
   **Cho phép gửi tin qua Zalo**, và lời từ chối dặn agent không tự bật. Nhưng agent có quyền chạy lệnh trong terminal (như

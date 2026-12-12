@@ -52,17 +52,21 @@ function draftError(err: unknown): CallToolResult {
  * only `list_drafts`. There is deliberately no `send_draft`: approval exists only in the owner's channels.
  */
 function register(server: McpServer, ctx: McpToolContext): void {
+  // conversations the owner hid from agents ("Ẩn khỏi agent") are treated as missing by every read
+  const hidden = (): ReadonlySet<number> => ctx.hiddenConversationIds?.() ?? new Set<number>();
   const clientLabel = (): string | null => server.server.getClientVersion()?.name ?? null;
   const conversationOf = (ref: string): { value: Conversation } | { error: CallToolResult } =>
-    resolved(new ResolveConversationUseCase(ctx.db).execute(ref), "hội thoại", ref, describeConversation);
+    resolved(new ResolveConversationUseCase(ctx.db, hidden()).execute(ref), "hội thoại", ref, describeConversation);
   const messageOf = (ref: string): { value: StoredMessage } | { error: CallToolResult } =>
-    resolved(new GetMessageUseCase(ctx.db).execute(ref), "tin nhắn", ref, describeMessage);
+    resolved(new GetMessageUseCase(ctx.db, hidden()).execute(ref), "tin nhắn", ref, describeMessage);
 
   server.registerTool("create_draft", {
     title: "Draft a reply for the owner to review",
     description: "Tạo nháp trả lời. Stores a text reply for one conversation as a draft the owner reviews; use it where you should not, or "
       + "cannot, send directly. A pending draft expires after 24 h; at most 3 pending drafts per conversation and 60 new drafts per hour. "
       + "`mentions` (groups only): each entry is a member's name or Zalo uid, and the text must contain \"@<entry>\". "
+      + "Refused in a conversation the owner set to Chặn (blocked). In a group `in_response_to` is required (an incoming message of the "
+      + "last 24 h); a mention_only group accepts only messages that tag the owner (@All does not count). "
       + "Call list_drafts later to see whether it was sent as is, sent edited, or discarded." + NOTHING_SENT,
     inputSchema: {
       conversation: z.string().min(1).describe("conversation_id, zalo_thread_id or name"),
@@ -70,7 +74,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
       reason: z.string().min(1).max(500).describe("why this reply, for the owner (one or two sentences)"),
       mentions: z.array(z.string().min(1)).max(20).default([]).describe("group members to mention: name or Zalo uid"),
       quote: z.string().optional().describe("message_id to reply to (quoted)"),
-      in_response_to: z.string().optional().describe("message_id of the incoming message this draft answers"),
+      in_response_to: z.string().optional().describe("message_id of the incoming message this draft answers (required in groups)"),
     },
     annotations: DRAFT_WRITE,
   }, (args) => {
@@ -122,7 +126,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     const position = decodeCursor(args.cursor, ["id"], scope);
     const views = new ListDraftsUseCase(ctx.db, () => ctx.now()).execute({
       view: args.status ? null : args.view, statuses: args.status ? [args.status] : null, conversationId,
-      afterId: position ? Number(position.id) : null, limit: args.limit + 1,
+      afterId: position ? Number(position.id) : null, limit: args.limit + 1, hiddenConversationIds: [...hidden()],
     });
     const page = views.slice(0, args.limit);
     const last = page.at(-1);
@@ -140,6 +144,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     },
     annotations: DRAFT_EDIT,
   }, (args) => {
+    if (!new ListDraftsUseCase(ctx.db, () => ctx.now()).get(args.draft_id, hidden())) return fail(`không có nháp ${args.draft_id}`, { not_found: true });
     try {
       const draft = new EditDraftUseCase(ctx.db, () => ctx.now()).execute(args.draft_id, args.version, args.text);
       return ok({ draft: describeDraft(new ListDraftsUseCase(ctx.db, () => ctx.now()).view(draft)) });
@@ -158,6 +163,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     },
     annotations: DRAFT_DISCARD,
   }, (args) => {
+    if (!new ListDraftsUseCase(ctx.db, () => ctx.now()).get(args.draft_id, hidden())) return fail(`không có nháp ${args.draft_id}`, { not_found: true });
     try {
       const draft = new DiscardDraftUseCase(ctx.db, () => ctx.now()).execute(args.draft_id, { who: "agent", version: null, note: args.reason ?? null });
       return ok({ draft: describeDraft(new ListDraftsUseCase(ctx.db, () => ctx.now()).view(draft)) });

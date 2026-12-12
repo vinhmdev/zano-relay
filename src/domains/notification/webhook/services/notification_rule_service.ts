@@ -108,6 +108,7 @@ const sessionLostDeliveryId = (incidentId: number): string => `zalo.session_lost
 function messagesNotification(
   b: NotificationBatch,
   c: { zaloThreadId: string; threadType: MessagesNotification["conversation_type"]; name: string },
+  policy: { mode: MessagesNotification["send_mode"]; groupTrigger: MessagesNotification["group_trigger"] },
   now: number,
 ): MessagesNotification {
   const first = b.firstMessageId ?? 0;
@@ -124,6 +125,8 @@ function messagesNotification(
     last_message_id: last,
     last_sent_at: ToolResultService.timestamp(b.lastSentAt),
     mentions_self: b.mentionsSelf,
+    send_mode: policy.mode,
+    group_trigger: policy.groupTrigger,
     sent_at: ToolResultService.timestamp(now)?.iso ?? new Date(now).toISOString(),
     delivery_id: messagesDeliveryId(b.conversationId, first, last),
   };

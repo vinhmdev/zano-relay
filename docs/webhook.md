@@ -60,6 +60,9 @@ notify:
     - "7001000000000000101"
 ```
 
+Chế độ gửi của từng hội thoại cũng lọc thông báo: hội thoại Chặn hay Ẩn khỏi agent không được báo, và nhóm mặc định
+chỉ được báo khi có người tag chủ tài khoản. Xem [Cách webhook gửi thông báo](webhook-delivery.md#tin-nào-được-báo).
+
 ## Tắt webhook
 
 Đặt `webhook_url: ""` rồi khởi động lại tiến trình nghe tin nền.

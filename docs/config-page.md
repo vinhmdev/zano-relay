@@ -37,8 +37,9 @@ có nút **Sao chép** riêng. Bấm lần nữa hoặc phím Esc để đóng.
 Mục **Tổng quan** cho biết trạng thái nghe tin nền, phiên đăng nhập, sự cố đang mở, lần đồng bộ cuối, webhook và số nháp đang chờ.
 
 Thẻ đầu tiên là công tắc **Cho phép gửi tin qua Zalo**. Bấm để bật hoặc tắt việc agent gửi tin; khi bật, trang hỏi lại
-một lần và chỉ bật khi bấm **Bật gửi tin**. Công tắc có hiệu lực ngay với mọi agent đang chạy. Thẻ cũng báo khi còn điều
-chặn tin đi thật (đang chạy thử, danh sách hội thoại được gửi còn trống). Chi tiết: [Bật gửi tin](send-messages.md).
+một lần và chỉ bật khi bấm **Bật gửi tin**. Công tắc có hiệu lực ngay với mọi agent đang chạy. Thẻ cũng báo khi đang
+chạy thử. Đường dẫn file cấu hình và lệnh đổi công tắc nằm sau nút **Chi tiết công tắc**.
+Chi tiết: [Bật gửi tin](send-messages.md).
 
 Thẻ **Nghe tin mới** cho biết máy có đang nghe tin và tin cuối nhận lúc nào. Thẻ báo dừng hoặc chưa cài thì bấm
 **Bật lại**. Trang không có nút dừng nghe tin; muốn dừng thì đăng xuất. Chi tiết: [Nghe tin nền](background-listener.md).
@@ -86,12 +87,20 @@ tới mục này.
 4. Kiểm kết quả ở dòng báo phía trên danh sách. Thẻ **Đã xử lý** ghi cách mỗi nháp kết thúc; nháp đã sửa hiện cả câu
    agent viết lẫn câu đã gửi.
 
-Gửi nháp ở đây không cần `send.enabled: true` và không cần hội thoại có trong allowlist, vì chủ tài khoản đã duyệt. Lần
+Gửi nháp ở đây không cần `send.enabled: true` và gửi được ở hội thoại **Chỉ nháp**, vì chủ tài khoản đã duyệt; hội thoại
+**Chặn** thì không gửi được. Lần
 gửi vẫn tính vào `send.per_minute`, `send.per_hour` và theo `send.dry_run`: khi `dry_run: true`, trang báo chạy thử và
 nháp vẫn chờ. Lần gửi bị từ chối (vượt giới hạn, mất phiên) cũng để nháp chờ, gửi lại sau được. Lần gửi lỗi thì nháp
 đóng ở trạng thái **Gửi lỗi**: xem hội thoại trong Zalo trước khi tự gửi lại, vì tin có thể đã tới.
 
 Trang bị tắt giữa lúc đang gửi thì sau 10 phút nháp hiện **Gửi lỗi**. Nháp đang chờ quá 24 giờ thì hết hạn. Hai tab cùng gửi một nháp thì nháp chỉ được gửi một lần; tab sau báo nháp đã đổi.
+
+## Quyền gửi
+
+Mục **Quyền gửi** liệt kê mọi hội thoại với chế độ của nó: **Cho phép**, **Chỉ nháp** hoặc **Chặn**, với nhóm thêm
+**Chỉ khi được tag** hoặc **Khi cần trả lời**, và ô **Ẩn khỏi agent**. Đổi một ô thì trang lưu ngay. Thẻ trên cùng đặt chế
+độ mặc định cho hội thoại chưa đặt riêng. **Lịch sử** ghi mọi lần đổi. Cách dùng và ý nghĩa từng chế độ:
+[Đặt quyền gửi cho từng hội thoại](send-permissions.md).
 
 ## Kết nối
 

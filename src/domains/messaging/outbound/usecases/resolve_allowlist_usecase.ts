@@ -8,7 +8,8 @@ import type { AllowlistBinding } from "../models/allowlist_binding_model.ts";
 import { SendPolicyService, type AllowedTargets, type AllowlistEntry } from "../services/send_policy_service.ts";
 
 /**
- * Turns `send.allowlist` into Zalo thread ids. A digits entry is a Zalo thread id and matches as is.
+ * Turns `send.allowlist` into Zalo thread ids, for its one-time import into per-conversation send modes
+ * (ImportAllowlistUseCase; after that the config list is not read). A digits entry is a Zalo thread id and matches as is.
  * A name entry is bound once, in table `allowlist_bindings`, to the single conversation (of the
  * prefixed thread type, if any) that has that name, and every process after that (each MCP stdio
  * session is a new one) reuses the binding: a later rename by someone else cannot move the
@@ -29,7 +30,7 @@ export class ResolveAllowlistUseCase {
     this.entries = allowlist.map(SendPolicyService.parseEntry).filter((e): e is AllowlistEntry => e !== null);
   }
 
-  /** Read on every write, so a binding made or reset by another process counts at once. */
+  /** The entries as Zalo thread ids, binding name entries now where exactly one conversation matches (used by the import). */
   execute(): AllowedTargets {
     const zaloThreadIds = new Set<string>();
     const bindings = new AllowlistBindingRepository(this.db);

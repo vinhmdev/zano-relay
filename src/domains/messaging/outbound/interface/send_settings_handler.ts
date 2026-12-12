@@ -14,10 +14,10 @@ function parseSwitch(value: string): boolean {
 }
 
 /** What the owner reads after `config send`: the switch, then what still stops a message even when it is on. */
-function describeLines(s: SendSettings): string[] {
+function describeLines(s: SendSettings, policyCommand: string): string[] {
   const lines = [`Gửi tin qua Zalo: ${s.isEnabled ? "BẬT" : "TẮT"} (send.enabled trong ${s.configFile})`];
   if (s.isEnabled && s.isDryRun) lines.push("Lưu ý: send.dry_run đang bật nên agent chỉ chạy thử, chưa gửi thật (đổi trong file trên, rồi khởi động lại agent).");
-  if (s.isEnabled && s.allowlistCount === 0) lines.push("Lưu ý: send.allowlist rỗng nên agent chưa gửi được tới hội thoại nào (thêm trong file trên, rồi khởi động lại agent).");
+  if (s.isEnabled) lines.push(`Agent chỉ gửi thẳng vào hội thoại ở chế độ Cho phép; xem và đổi bằng ${policyCommand} hoặc ở mục Quyền gửi trên trang cấu hình.`);
   return lines;
 }
 
@@ -35,15 +35,16 @@ function register(program: Command, deps: CliDeps): void {
     .action((isEnabled: boolean | undefined, _opts: unknown, cmd: Command) => {
       const { config: resolved, log } = CliContextAdapter.resolveContext(cmd);
       const file = resolved.source.path;
+      const policyCommand = ProductNameConfig.cliCommandForConfig("policy list", resolved);
       if (isEnabled === undefined) {
         const s = GetSendSettingsUseCase.execute(file);
-        for (const line of describeLines(s)) deps.out(line);
+        for (const line of describeLines(s, policyCommand)) deps.out(line);
         deps.out(`Đổi: ${ProductNameConfig.cliCommandForConfig(`config send ${s.isEnabled ? "off" : "on"}`, resolved)}`);
         return;
       }
       const { settings, isChanged } = SetSendEnabledUseCase.execute(file, isEnabled, "cli", log);
       if (!isChanged) deps.out(`Không đổi gì: gửi tin qua Zalo vốn đã ${isEnabled ? "bật" : "tắt"}.`);
-      for (const line of describeLines(settings)) deps.out(line);
+      for (const line of describeLines(settings, policyCommand)) deps.out(line);
       if (isChanged) deps.out("Có hiệu lực ngay với mọi agent đang chạy (mỗi lần gửi đều đọc lại), không cần khởi động lại.");
     });
 }

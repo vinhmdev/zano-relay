@@ -5,5 +5,6 @@
 export { DraftToolHandler } from "./interface/draft_tool_handler.ts";
 export { DraftHttpHandler } from "./interface/draft_http_handler.ts";
 export { ListDraftsUseCase } from "./usecases/list_drafts_usecase.ts";
+export { DiscardBlockedDraftsUseCase } from "./usecases/discard_blocked_drafts_usecase.ts";
 
 export const DRAFTS_OWNED_TABLES = ["drafts"] as const;

@@ -2,7 +2,8 @@ import { DatabaseAdapter, type Db } from "../../../../core/database/database_ada
 import { ListAccountsUseCase } from "../../../identity/account/index.ts";
 import type { Conversation } from "../../conversations/index.ts";
 import type { StoredMessage } from "../../messages/index.ts";
-import { CheckTextMessageUseCase } from "../../outbound/index.ts";
+import { CheckTextMessageUseCase, OutboundRefusedError } from "../../outbound/index.ts";
+import { GetSendPolicyUseCase, SendPolicyRuleService, type AgentWriteContext } from "../../send_policies/index.ts";
 import { DraftRepository } from "../adapters/draft_repository.ts";
 import { DRAFT_LIMITS, DraftRefusedError, type Draft } from "../models/draft_model.ts";
 import { DraftRuleService } from "../services/draft_rule_service.ts";
@@ -25,8 +26,8 @@ export interface CreateDraftInput {
 /**
  * An agent proposes a text reply (MCP `create_draft`, ADR-0007 §7.1). Nothing reaches Zalo: the draft waits for the
  * owner, who sends, edits or discards it on the config page. Allowed whatever the send switch says (a draft is how an
- * agent helps where it may not send). Per-conversation modes (ADR-0007 §6, not built yet) plug in here: a `blocked`
- * conversation will refuse drafts in `targetRefusal`.
+ * agent helps where it may not send), in Cho phép and Chỉ nháp; refused in Chặn. In a group it must answer an incoming
+ * message of the last 24 h (`in_response_to`), and a `mention_only` group only one that tags the owner (ADR-0007 §6).
  */
 export class CreateDraftUseCase {
   private readonly db: Db;
@@ -47,6 +48,10 @@ export class CreateDraftUseCase {
     const conv = input.conversation;
     const refusal = this.targetRefusal(conv) ?? this.contentRefusal(input);
     if (refusal !== null) throw new DraftRefusedError(refusal);
+    const anchor = this.anchorOf(input);
+    const policy = new GetSendPolicyUseCase(this.db).execute({ accountId: conv.accountId, threadType: conv.threadType, zaloThreadId: conv.zaloThreadId });
+    const policyRefusal = SendPolicyRuleService.agentWriteRefusal(policy, { action: "create_draft", threadType: conv.threadType, conversationId: conv.id, conversationName: conv.name, anchor });
+    if (policyRefusal !== null) throw new DraftRefusedError(policyRefusal);
     return DatabaseAdapter.transaction(this.db, () => {
       this.drafts.closeDue();
       if (this.drafts.countPendingInThread(conv.accountId, conv.threadType, conv.zaloThreadId) >= DRAFT_LIMITS.maxPendingPerConversation) {
@@ -61,8 +66,21 @@ export class CreateDraftUseCase {
         text: input.text, mentions: input.mentions, quoteMessageId: input.quote?.id ?? null, inResponseToMessageId: input.inResponseTo?.id ?? null,
         reason: input.reason, clientLabel: input.clientLabel, expiresAt: this.now() + DRAFT_LIMITS.ttlMs,
         shortCode: DraftRuleService.shortCode(this.drafts.openShortCodes(conv.accountId), this.random),
+        triggerKind: SendPolicyRuleService.draftTriggerKind(conv.threadType, anchor),
       });
     });
+  }
+
+  /** The incoming message the draft answers, checked like a send's (another person's, same conversation, 24 h in a group). */
+  private anchorOf(input: CreateDraftInput): AgentWriteContext["anchor"] {
+    if (!input.inResponseTo) return null;
+    const ownerUid = ListAccountsUseCase.execute(this.db).find((a) => a.id === input.conversation.accountId)?.zaloUid ?? null;
+    try {
+      return this.textCheck.anchor(input.conversation, input.inResponseTo, ownerUid);
+    } catch (err) {
+      if (err instanceof OutboundRefusedError) throw new DraftRefusedError(err.message);
+      throw err;
+    }
   }
 
   /** Conversations a draft can never target. */
@@ -82,10 +100,6 @@ export class CreateDraftUseCase {
     // the send's own mention and quote rules, so the owner is never handed a draft Zalo would refuse
     const sendRefusal = this.textCheck.refusal(conv, input.text, input.mentions, input.quote);
     if (sendRefusal !== null) return sendRefusal;
-    if (input.inResponseTo) {
-      if (input.inResponseTo.conversationId !== conv.id) return "in_response_to thuộc hội thoại khác";
-      if (input.inResponseTo.isSelf) return "in_response_to phải là tin nhắn người khác gửi đến";
-    }
     return null;
   }
 }

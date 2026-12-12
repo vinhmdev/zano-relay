@@ -1110,3 +1110,25 @@ a.button {
   padding: 2px var(--space-1);
   font-size: 0.8rem;
 }
+
+/* ---------- Quyền gửi (ADR-0007 §12 item 5) ---------- */
+.policy-row__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.policy-row__controls .field__input {
+  flex: 0 1 14em;
+  min-height: 34px;
+  padding: var(--space-1) var(--space-2);
+  font-size: 0.87rem;
+}
+
+.policy-row__name {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}

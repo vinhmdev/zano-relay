@@ -10,7 +10,8 @@ Mục lục mọi tài liệu của Zano-relay, chia theo việc người đọc
 | [Kết nối agent qua MCP](connect-agent.md) | Thêm Zano-relay vào Claude Code, Codex, Cursor, bot Orca; kết nối qua HTTP |
 | [Nghe tin nền, đăng xuất và xoá dữ liệu](background-listener.md) | Xem, bật lại, dừng việc nghe tin; xoá hẳn dữ liệu; xử lý sự cố mất kết nối |
 | [Nhiều tài khoản Zalo](multiple-accounts.md) | Thêm tài khoản Zalo thứ hai |
-| [Bật gửi tin](send-messages.md) | Cho agent gửi tin, giới hạn hội thoại và số tin |
+| [Bật gửi tin](send-messages.md) | Cho agent gửi tin, chạy thử, giới hạn số tin, xem nhật ký gửi |
+| [Đặt quyền gửi cho từng hội thoại](send-permissions.md) | Cho phép, chỉ nháp hoặc chặn agent ở từng hội thoại; ẩn hội thoại khỏi agent |
 | [Báo tin mới qua webhook](webhook.md) | Nhận thông báo khi có tin mới hoặc mất phiên |
 | [Tìm và xuất tin nhắn](search-and-export.md) | Thống kê, tìm tin, xuất hội thoại ra JSON, CSV, Markdown |
 | [Dữ liệu trên máy và sao lưu](data-and-backup.md) | Biết tệp nào nằm ở đâu, sao lưu tin nhắn |

@@ -15,12 +15,14 @@ function register(server: McpServer, ctx: McpToolContext): void {
     inputSchema: { top: z.number().int().min(1).max(50).default(10).describe("how many busiest conversations") },
     annotations: READ_ONLY_TOOL,
   }, ({ top }) => {
-    const s = CollectStatsUseCase.execute(ctx.db, top);
+    // conversations the owner hid from agents ("Ẩn khỏi agent") are left out of the busiest list (counts stay totals)
+    const hidden = ctx.hiddenConversationIds?.() ?? new Set<number>();
+    const s = CollectStatsUseCase.execute(ctx.db, top + hidden.size);
     return ok({
       schema_version: s.schemaVersion,
       counts: s.counts,
       messages_by_source: s.messagesBySource,
-      top_conversations: s.topConversations.map((c) => ({
+      top_conversations: s.topConversations.filter((c) => !hidden.has(Number(c.id))).slice(0, top).map((c) => ({
         conversation_id: num(c.id), thread_type: c.thread_type, zalo_thread_id: c.zalo_thread_id, name: c.title,
         messages: num(c.messages), last_message_at: timestamp(num(c.last_message_at)),
       })),

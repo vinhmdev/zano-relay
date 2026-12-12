@@ -21,6 +21,7 @@ import { SyncRunRepository } from "../../../src/domains/sync/sync_runs/index.ts"
 import { SyncStateRepository } from "../../../src/domains/sync/sync_state/index.ts";
 import { FRIEND_A, MSG, reaction, undo } from "../../fixtures/zalo_payload_fixture.ts";
 import { tempDir } from "../../support/database_fixture.ts";
+import { seedArchive } from "../../support/mcp_fixture.ts";
 import { isolatedHome, writeConfig as writeConfigAt } from "../../support/home_fixture.ts";
 import { launchdJob } from "../../support/launchd_fixture.ts";
 import { startWebhookServer } from "../../support/webhook_server_fixture.ts";
@@ -521,7 +522,7 @@ test("config send [on|off] shows and flips the send switch in config.yaml (comme
     const shown = h.out.join("\n");
     assert.match(shown, /Gửi tin qua Zalo: BẬT/);
     assert.match(shown, /dry_run đang bật/, "says why nothing is really sent yet");
-    assert.match(shown, /allowlist rỗng/);
+    assert.match(shown, /Agent chỉ gửi thẳng vào hội thoại ở chế độ Cho phép; xem và đổi bằng .* policy list/, "points at the per-conversation modes");
     assert.match(shown, /Có hiệu lực ngay/);
     assert.equal(fs.readFileSync(cfg, "utf8"), "# của tôi\nsend:\n  enabled: true # tắt\n  dry_run: true\n");
     assert.equal(fileMode(cfg), "0600");
@@ -534,6 +535,54 @@ test("config send [on|off] shows and flips the send switch in config.yaml (comme
     assert.equal(bad.status, 1, bad.stderr);
     assert.match(bad.stderr, /chỉ nhận on hoặc off/);
     assert.match(fs.readFileSync(cfg, "utf8"), /enabled: false/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("policy: list, set, hide, defaults and history, like the Quyền gửi screen; the allowlist is imported once first (ADR-0007 §4, §6)", async () => {
+  const { dir, cleanup } = tempDir();
+  try {
+    const h = harness();
+    const data = path.join(dir, "data");
+    const cfg = path.join(dir, "send.yaml");
+    writePrivateFile(cfg, Buffer.from('send:\n  allowlist: ["Nguyễn Văn Đạt"]\n'));
+    await h.run(data, "--config", cfg, "login");
+    const db = openDatabase(pathsFor(data).dbFile);
+    await seedArchive(db);
+    db.close();
+    const run = async (...args: string[]): Promise<string> => {
+      h.out.length = 0;
+      await h.run(data, "--config", cfg, "policy", ...args);
+      return h.out.join("\n");
+    };
+    const list = await run("list");
+    assert.match(list, /^Mặc định: 1-1 draft_only, nhóm draft_only với mention_only$/m);
+    assert.match(list, /\tuser\tNguyễn Văn Đạt\tauto_send \(Cho phép\)$/m, "imported from the allowlist");
+    assert.match(list, /\tuser\tTrần Thị Bích\tdraft_only \(Chỉ nháp, mặc định\)$/m);
+    assert.match(list, /\tgroup\tGia đình 🏡\tdraft_only \(Chỉ nháp, mặc định\), mention_only \(Chỉ khi được tag, mặc định\)$/m);
+
+    assert.match(await run("set", "Trần Thị Bích", "blocked"), /^Đã đổi\. .*\tTrần Thị Bích\tblocked \(Chặn\)\nCó hiệu lực ngay với mọi agent đang chạy\.$/);
+    assert.match(await run("set", "Trần Thị Bích", "blocked"), /^Không đổi gì\./);
+    assert.match(await run("set", "Gia đình 🏡", "default", "--trigger", "needs_answer"), /\tGia đình 🏡\tdraft_only \(Chỉ nháp, mặc định\), needs_answer \(Khi cần trả lời\)$/m);
+    await assert.rejects(run("set", "Trần Thị Bích", "auto_send", "--trigger", "needs_answer"), /1-1 không có điều kiện nhóm/);
+    const bad = spawnSync(process.execPath, [path.resolve(import.meta.dirname, "../../../src/cli.ts"), "--data-dir", data, "--config", cfg, "policy", "set", "Trần Thị Bích", "sometimes"], { encoding: "utf8" });
+    assert.equal(bad.status, 1, bad.stderr);
+    assert.match(bad.stderr, /chỉ nhận auto_send, draft_only, blocked hoặc default/);
+    await assert.rejects(run("set", "Không Ai Cả", "blocked"), /không tìm thấy hội thoại/);
+    assert.match(await run("hide", "Gia đình 🏡"), /ẩn khỏi agent/);
+    const hidden = await run("list", "--hidden");
+    assert.deepEqual(hidden.split("\n").slice(1).map((l) => l.split("\t")[2]), ["Gia đình 🏡"]);
+    assert.doesNotMatch(await run("unhide", "Gia đình 🏡"), /ẩn khỏi agent/);
+    const json = JSON.parse(await run("list", "--mode", "blocked", "--json")) as Array<{ name: string; mode: string }>;
+    assert.deepEqual(json.map((r) => [r.name, r.mode]), [["Trần Thị Bích", "blocked"]]);
+
+    assert.match(await run("defaults"), /^Mặc định: 1-1 draft_only, nhóm draft_only với mention_only\.$/);
+    assert.match(await run("defaults", "--user", "auto_send"), /^Mặc định: 1-1 auto_send, nhóm draft_only với mention_only\. Có hiệu lực ngay\.$/);
+    const history = (await run("history", "--limit", "3")).split("\n");
+    assert.equal(history.length, 3);
+    assert.match(history[0] ?? "", /\tcli\tsend_policy_defaults\t\t.*"default_user_mode":"draft_only".* → .*"default_user_mode":"auto_send"/);
+    assert.match(history[1] ?? "", /\tcli\tconversation_policy\tGia đình 🏡\t/);
   } finally {
     cleanup();
   }

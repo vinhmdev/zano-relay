@@ -10,18 +10,24 @@ export interface ConversationPage {
   next: { lastMessageAt: number; id: number } | { offset: number } | null;
 }
 
-/** Conversations, newest activity first; with `query`, only names matching it (best matches first). */
+/**
+ * Conversations, newest activity first; with `query`, only names matching it (best matches first). Conversations in
+ * `hidden` (hidden from agents, "Ẩn khỏi agent") are left out.
+ */
 export class ListConversationsUseCase {
   private readonly conversations: ConversationRepository;
+  private readonly hidden: ReadonlySet<number>;
 
-  constructor(db: Db) {
+  constructor(db: Db, hidden: ReadonlySet<number> = new Set()) {
     this.conversations = new ConversationRepository(db);
+    this.hidden = hidden;
   }
 
   execute(opts: { query?: string | undefined; threadType?: ThreadType | undefined; limit: number; after?: { lastMessageAt: number; id: number } | null; offset?: number }): ConversationPage {
     if (opts.query && opts.query.trim()) {
       const q = opts.query;
       const matches = this.conversations.allConversations(opts.threadType)
+        .filter((c) => !this.hidden.has(c.id))
         .map((c) => ({ c, s: TextMatchService.matchScore(q, c.name) }))
         .filter((x) => x.s > 0)
         .sort((a, b) => b.s - a.s)
@@ -30,7 +36,9 @@ export class ListConversationsUseCase {
       const page = matches.slice(offset, offset + opts.limit);
       return { conversations: page, next: offset + opts.limit < matches.length ? { offset: offset + opts.limit } : null };
     }
-    const rows = this.conversations.listConversations(opts.limit + 1, opts.after ?? null, opts.threadType);
+    // read as many more rows as there are hidden conversations, so a full page is left after taking them out
+    const rows = this.conversations.listConversations(opts.limit + 1 + this.hidden.size, opts.after ?? null, opts.threadType)
+      .filter((c) => !this.hidden.has(c.id)).slice(0, opts.limit + 1);
     const page = rows.slice(0, opts.limit);
     const last = page.at(-1);
     return { conversations: page, next: rows.length > opts.limit && last ? { lastMessageAt: last.lastMessageAt ?? 0, id: last.id } : null };

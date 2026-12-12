@@ -69,11 +69,13 @@ test("a batch is due once quiet for the debounce window, or at the latest after 
 
 test("payloads carry ids, counts and times, never content, and a stable delivery_id and subject", () => {
   const p = messagesNotification(batch({ pendingCount: 3, firstMessageId: 12, lastMessageId: 14, lastSentAt: NOW, mentionsSelf: true, firstSeenAt: NOW, lastSeenAt: NOW }),
-    { zaloThreadId: "4001", threadType: "group", name: "Gia đình" }, NOW);
+    { zaloThreadId: "4001", threadType: "group", name: "Gia đình" }, { mode: "draft_only", groupTrigger: "mention_only" }, NOW);
   assert.equal(p.delivery_id, "zalo.messages:3:12-14");
+  assert.equal(p.send_mode, "draft_only");
+  assert.equal(p.group_trigger, "mention_only");
   assert.equal(p.subject, "zalo:conversation:3");
   assert.deepEqual(Object.keys(p).sort(), ["conversation_id", "conversation_name", "conversation_type", "delivery_id", "event", "first_message_id",
-    "last_message_id", "last_sent_at", "mentions_self", "new_message_count", "sent_at", "subject", "zalo_thread_id"]);
+    "group_trigger", "last_message_id", "last_sent_at", "mentions_self", "new_message_count", "send_mode", "sent_at", "subject", "zalo_thread_id"]);
   assert.equal(p.last_sent_at?.epoch_ms, NOW);
   const s = sessionLostNotification(7, "kicked", NOW);
   assert.deepEqual(Object.keys(s).sort(), ["at", "delivery_id", "event", "reason", "subject"]);

@@ -268,6 +268,7 @@ export class MessageRepository {
         ${opts.conversationId === null ? "" : "AND m.conversation_id = :conv"}
         ${opts.threadType ? "AND c.thread_type = :type" : ""}
         ${opts.senderZaloUid === null ? "" : "AND m.sender_zalo_uid = :sender"}
+        ${opts.hiddenConversationIds?.length ? "AND m.conversation_id NOT IN (SELECT value FROM json_each(:hidden))" : ""}
         AND (:del = 1 OR m.is_deleted = 0)
         AND (:aSent IS NULL OR ${newest
     ? "m.sent_at < :aSent OR (m.sent_at = :aSent AND m.id < :aId)"
@@ -283,6 +284,7 @@ export class MessageRepository {
       ...(opts.conversationId === null ? {} : { conv: opts.conversationId }),
       ...(opts.threadType ? { type: opts.threadType } : {}),
       ...(opts.senderZaloUid === null ? {} : { sender: opts.senderZaloUid }),
+      ...(opts.hiddenConversationIds?.length ? { hidden: JSON.stringify(opts.hiddenConversationIds) } : {}),
     }) as Row[];
     return rows.map(toStoredMessage);
   }

@@ -6,7 +6,9 @@
   `ui` is renamed `web`, with no alias (`ui` is an unknown command); the page is never a launchd job and never started
   by default; and a launchd job counts as an instance's only when it runs that instance's config and data dir (§17, QA F1). Send policy,
   agent-app writes and ping-target writes wait for the owner's choices in "Open questions". **Drafts built
-  2026-12-11** (text only, approved on the config page; see "Drafts, as built").
+  2026-12-11** (text only, approved on the config page; see "Drafts, as built"). **Send modes built 2026-12-12**
+  (per-conversation Cho phép / Chỉ nháp / Chặn, group trigger, "Ẩn khỏi agent", the "Quyền gửi" screen and CLI
+  `policy`; the owner's answers to Q3 to Q10 of 2026-12-12; see "Send modes, as built").
 - **Amended 2026-12-11 by [ADR-0010](ADR-0010-send-switch-on-page-and-cli.md)**: the send switch is `send.enabled` in
   config.yaml, re-read on every write and flipped from the page (Tổng quan) and `config send on|off`; the separate
   database "MCP send switch" (`send_settings.is_mcp_send_enabled`) of §4 is dropped, and no MCP tool reads or changes the
@@ -820,6 +822,70 @@ Built for release 0.1.1 on the owner's request of 2026-12-11 ("Build Zano-relay 
   target check is where `blocked` refuses; `trigger_kind` and `discard_reason` `blocked` / `owner_replied` /
   `replaced` are stored but unused), and review in "Cloud của tôi" (`short_code`, `cloud_*`, `send_after`,
   `decided_via` `owner_zalo`). Media drafts are out of scope.
+
+## Send modes, as built (2026-12-12)
+
+Built for release 0.1.1 on the owner's request of 2026-12-12 ("Build Zano-relay per-conversation send modes"), with the
+parts of §4, §6, §8.1, §12 item 5 and §14 that concern modes.
+
+**The owner's answers (2026-12-12, relayed by Claude Project Manager; all recommendations approved):**
+
+| Question | Answer |
+|---|---|
+| Q3 | An owner-approved draft is sent even when the send switch (`send.enabled`) is off (already built with drafts) |
+| Q4 | Default for conversations not set: 1-1 `draft_only`; groups `draft_only` with trigger `mention_only` (agents are pinged only when the owner is tagged) |
+| Q5 | `@All` does not count as tagging the owner |
+| Q6 | Drafts are text only |
+| Q7 | In a group, `needs_answer` without a tag of the owner only drafts |
+| Q8 | Limits stay 2 messages a minute and 5 an hour; approved drafts count |
+| Q9 | Chặn = no ping and no write for agents, who can still read. A separate per-conversation switch **Ẩn khỏi agent** (`is_hidden_from_mcp`) hides the conversation from every MCP read tool, search and export |
+| Q10 | Cloud reply grace 10 s (built by the "Cloud của tôi" work, not here) |
+
+**What was built:**
+
+- Feature `messaging/send_policies` (models, rule service, repositories, use cases, CLI `policy`, HTTP handler);
+  migration `0012_send_policies.sql` with `send_policy_defaults`, `conversation_policies` (mode and trigger nullable:
+  NULL follows the account default; `is_hidden_from_mcp`) and the append-only `send_policy_changes`. Every change is
+  versioned (stale `version` → 409) and recorded with the values before and after.
+- **Import**: `ImportAllowlistUseCase` (`messaging/outbound`) runs once per account, when an MCP server, the page or the
+  CLI starts after the upgrade (and is retried before each write until it has run): each `send.allowlist` entry becomes an `auto_send` row (groups get `needs_answer`, so a group
+  that was allowed before keeps working without a tag), name entries through `allowlist_bindings`; it records the hash.
+  A later different list logs one warning per process and is not read.
+- **Gate** (`ExecuteOutboundActionUseCase.policyRefusal`, after the target is found): Chặn refuses every origin;
+  a hidden conversation is "not found" for agents (audited like an unknown target); `draft_only` refuses an agent's
+  `send_message` with a pointer to `create_draft` and refuses every other write; in groups `send_message` needs
+  `in_response_to` (another person's message in this group from the last 24 h); `mention_only` needs that message to
+  tag the owner by uid; `needs_answer` without a tag refuses the send (drafts only). Owner origins skip the mode's agent
+  rules but not Chặn. `CreateDraftUseCase` applies the same rules (a draft is allowed in `draft_only` and in
+  `needs_answer` without a tag) and stores `trigger_kind`. Setting Chặn discards waiting drafts
+  (`discard_reason` `blocked`).
+- **Reads**: bootstrap fills `McpToolContext.hiddenConversationIds` / `hiddenZaloThreadIds` per call; every read tool,
+  search, range, stats, attachment and draft list drops hidden conversations, and a lookup by id or name answers "not
+  found". `list_conversations` gains `send_mode` and `group_trigger`; `get_sync_status` explains the modes in the
+  field `send_modes` of its `send` object instead of the allowlist.
+- **Webhook** (§8.1): Chặn, hidden and the owner's Cloud are never recorded; in a `mention_only` group only a tag of the
+  owner opens a batch; the policy is read again when the batch closes. Payload gains `send_mode` and `group_trigger`.
+- **Page**: tab **Quyền gửi** (defaults, a filterable list with the mode, the group trigger and **Ẩn khỏi agent** per
+  conversation, and the history); the Tổng quan send card drops the allowlist count. Paths and config keys sit behind
+  the page's shared `DetailDisclosureScreen` (Chi tiết or (i), each value with a Sao chép button; owner UI rule of
+  2026-12-12). API: `GET /instances/{i}/conversations`, `PUT …/conversations/{id}/policy`, `GET …/policy-changes`,
+  defaults through `PUT …/send-settings`.
+
+**Deviations from §4 to §8:**
+
+- A new feature `messaging/send_policies` instead of tables owned by `messaging/outbound` (§14), because drafts,
+  outbound, webhook and the read tools all read the policy; inside outbound that made an import cycle.
+- §4's database "MCP send switch" stays dropped (ADR-0010); `send_policy_defaults` replaces §14's `send_settings`.
+- §6 step 4: an agent's `send_message` in `draft_only` is **refused with a pointer to `create_draft`**, not turned into
+  a draft: the agent then writes a `reason`, which the owner reads. No `drafted` attempt status.
+- §6 step 4: Chặn refuses the owner's draft send too (as §6 says); a hidden conversation still takes the owner's sends.
+- `get_policy` is not built: `list_conversations` carries the mode and the refusals explain what to do.
+- `notify.conversations` is still read; the mode filters on top of it (§8.1 said it would stop being read). The owner's
+  config has no `notify` section, so this changes nothing for him.
+- Contacts stay visible for a hidden 1-1 conversation (a contact is not a conversation); CLI `export` and `search`
+  are the owner's tools and are not filtered.
+- Open point: in a group, `send_image`, `send_file` and `react_to_message` need no `in_response_to`; the mode
+  (`auto_send`) still decides. A later change could require an anchor for them too.
 
 ## Consequences
 

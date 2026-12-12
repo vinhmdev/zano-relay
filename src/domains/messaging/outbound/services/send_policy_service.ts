@@ -25,13 +25,7 @@ function parseEntry(input: string): AllowlistEntry | null {
 }
 
 /**
- * Whether the owner allowed writes to a conversation. Only Zalo thread ids match: a name can be
- * changed by other people (a group renamed to an allowlisted name), so a name entry is bound to an
- * id first, once, and only when exactly one conversation has the name. An empty list allows nothing.
+ * Rules about `send.allowlist` entries (read once, by the import into per-conversation modes) and how reactions are
+ * spelled for Zalo.
  */
-function isAllowed(allowed: AllowedTargets, t: { zaloThreadId: string }): boolean {
-  return allowed.zaloThreadIds.has(t.zaloThreadId);
-}
-
-/** Rules about which writes are allowed and how they are spelled for Zalo. */
-export const SendPolicyService = { isAllowed, parseEntry, reactionIcon: (n: ReactionName): string => REACTIONS[n] } as const;
+export const SendPolicyService = { parseEntry, reactionIcon: (n: ReactionName): string => REACTIONS[n] } as const;

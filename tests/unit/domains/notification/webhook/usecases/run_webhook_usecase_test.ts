@@ -14,6 +14,7 @@ import type { FetchLike } from "../../../../../../src/domains/notification/webho
 import { IngestPayloadUseCase } from "../../../../../../src/domains/sync/ingest/index.ts";
 import { FRIEND_A, FRIEND_B, GROUP_ID, groupMsg, OWN_ID, SELF_PROFILE, T0, userMsg } from "../../../../../fixtures/zalo_payload_fixture.ts";
 import { count, memoryDb, one, tempDir } from "../../../../../support/database_fixture.ts";
+import { setPolicy } from "../../../../../support/send_policy_fixture.ts";
 import { closedPort, startWebhookServer, WEBHOOK_SECRET_PATH, type WebhookServer } from "../../../../../support/webhook_server_fixture.ts";
 
 /** Every log line of every test in this file; none may contain the URL's secret path. */
@@ -54,7 +55,7 @@ function setup(url: string, over: Partial<NotifySettings> = {}, dbIn?: Db, deps:
   const advance = (ms: number) => { clock.t += ms; };
   const delivery = (where = "1=1") => one<{ status: string; attempts: number; next_attempt_at: number; last_error: string | null; last_http_status: number | null; payload_json: string }>(
     db, `SELECT * FROM webhook_deliveries WHERE ${where} ORDER BY id DESC LIMIT 1`);
-  return { db, clock, now, webhook, settings, feed, feedBatch, advance, logs, delivery, sleeps };
+  return { db, clock, now, webhook, settings, feed, feedBatch, advance, logs, delivery, sleeps, accountId };
 }
 
 /** A pending zalo.messages row, as an earlier run would leave it. */
@@ -85,7 +86,14 @@ const waitUntil = async (what: string, ok: () => boolean, ms = 3000) => {
 };
 
 const text = (id: number, offsetMs: number, from = FRIEND_A) => userMsg(String(8_000_000_100_000 + id), { uidFrom: from, content: `tin số ${id} bí mật`, ts: String(T0 + offsetMs) });
-const groupText = (id: number, offsetMs: number) => groupMsg(String(8_000_000_200_000 + id), { uidFrom: FRIEND_B, content: `nhóm ${id}`, ts: String(T0 + offsetMs) });
+/** A group message that tags the owner: groups default to mention_only (ADR-0007 §6), so only such a message opens a batch. */
+const groupText = (id: number, offsetMs: number) => groupMsg(String(8_000_000_200_000 + id), {
+  uidFrom: FRIEND_B, content: `@Chủ nhóm ${id}`, ts: String(T0 + offsetMs), mentions: [{ uid: OWN_ID, pos: 0, len: 5, type: 0 }],
+});
+/** A group message without a tag of the owner (or with @All only, uid "-1"). */
+const groupUntagged = (id: number, offsetMs: number, isAll = false) => groupMsg(String(8_000_000_250_000 + id), {
+  uidFrom: FRIEND_B, content: isAll ? `@All nhóm ${id}` : `nhóm ${id}`, ts: String(T0 + offsetMs), ...(isAll ? { mentions: [{ uid: "-1", pos: 0, len: 4, type: 1 }] } : {}),
+});
 
 describe("debounce", () => {
   test("several messages in one conversation make one notification once the conversation is quiet for the window", async () => {
@@ -239,6 +247,85 @@ describe("which messages notify", () => {
       s.advance(21_000);
       await s.webhook.tick();
       assert.equal(srv.received.length, 2);
+    } finally {
+      await srv.close();
+    }
+  });
+});
+
+describe("send modes (ADR-0007 §6, §8.1)", () => {
+  const groupKey = (accountId: number) => ({ accountId, threadType: "group" as const, zaloThreadId: GROUP_ID });
+  const userKey = (accountId: number, zaloThreadId = FRIEND_A) => ({ accountId, threadType: "user" as const, zaloThreadId });
+
+  test("a mention_only group (the default): no batch from an untagged message or @All; a tag of the owner opens one that later messages join", async () => {
+    const srv = await startWebhookServer();
+    const s = setup(srv.url);
+    try {
+      s.feed(groupUntagged(1, 1000));
+      s.feed(groupUntagged(2, 2000, true));
+      s.advance(30_000);
+      await s.webhook.tick();
+      assert.equal(srv.received.length, 0, "@All is not a tag of the owner");
+      assert.equal(count(s.db, "notification_batches", "pending_count > 0"), 0);
+      s.feed(groupText(3, 40_000));
+      s.feed(groupUntagged(4, 45_000));
+      s.advance(30_000);
+      await s.webhook.tick();
+      assert.equal(srv.received.length, 1);
+      const body = srv.received[0]?.body;
+      assert.deepEqual([body?.new_message_count, body?.mentions_self, body?.send_mode, body?.group_trigger], [2, true, "draft_only", "mention_only"]);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  test("needs_answer: every group message pings; a 1-1 chat carries its mode and no group_trigger", async () => {
+    const srv = await startWebhookServer();
+    const s = setup(srv.url);
+    try {
+      setPolicy(s.db, groupKey(s.accountId), { mode: "auto_send", groupTrigger: "needs_answer" });
+      s.feed(groupUntagged(1, 1000));
+      s.feed(text(1, 1000));
+      s.advance(30_000);
+      await s.webhook.tick();
+      const byType = Object.fromEntries(srv.received.map((r) => [String(r.body.conversation_type), r.body]));
+      assert.deepEqual([byType.group?.send_mode, byType.group?.group_trigger], ["auto_send", "needs_answer"]);
+      assert.deepEqual([byType.user?.send_mode, byType.user?.group_trigger], ["draft_only", null]);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  test("blocked, hidden from agents and the owner's own Cloud never ping, even with include_self", async () => {
+    const srv = await startWebhookServer();
+    const s = setup(srv.url, { includeSelf: true });
+    try {
+      setPolicy(s.db, userKey(s.accountId), { mode: "blocked" });
+      setPolicy(s.db, userKey(s.accountId, FRIEND_B), { isHiddenFromMcp: true });
+      s.feed(text(1, 1000));
+      s.feed(text(2, 1000, FRIEND_B));
+      s.feed(userMsg("8000000400001", { uidFrom: "0", idTo: OWN_ID, content: "ghi chú cho mình", ts: String(T0 + 1000) }));
+      s.advance(30_000);
+      await s.webhook.tick();
+      assert.equal(srv.received.length, 0);
+      assert.equal(count(s.db, "notification_batches", "pending_count > 0"), 0);
+      assert.equal(count(s.db, "messages"), 3, "still archived");
+    } finally {
+      await srv.close();
+    }
+  });
+
+  test("the mode is read again when a batch is due: a conversation blocked while its batch waited sends nothing", async () => {
+    const srv = await startWebhookServer();
+    const s = setup(srv.url);
+    try {
+      s.feed(text(1, 1000));
+      setPolicy(s.db, userKey(s.accountId), { mode: "blocked" });
+      s.advance(30_000);
+      await s.webhook.tick();
+      assert.equal(srv.received.length, 0);
+      assert.equal(count(s.db, "webhook_deliveries"), 0);
+      assert.equal(count(s.db, "notification_batches", "pending_count > 0"), 0, "the batch is closed, not kept for later");
     } finally {
       await srv.close();
     }

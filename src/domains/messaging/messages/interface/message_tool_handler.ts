@@ -92,6 +92,8 @@ function readRange(since: string, until: string | undefined, now: number): { sin
 
 /** MCP tools get_messages, get_message, search_messages, list_messages_in_range, list_active_conversations. */
 function register(server: McpServer, ctx: McpToolContext): void {
+  // conversations the owner hid from agents ("Ẩn khỏi agent") are treated as missing by every read
+  const hidden = (): ReadonlySet<number> => ctx.hiddenConversationIds?.() ?? new Set<number>();
   server.registerTool("list_messages_in_range", {
     title: "List messages in a time range (all conversations)",
     description: "Đọc tin nhắn của mọi hội thoại trong một khoảng thời gian (vd. để tóm tắt trong ngày). Lists stored messages sent in "
@@ -122,7 +124,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     if ("error" in author) return author.error;
     let conversationId: number | null = null;
     if (conversation) {
-      const r = resolved(new ResolveConversationUseCase(ctx.db).execute(conversation, thread_type), "hội thoại", conversation, describeConversation);
+      const r = resolved(new ResolveConversationUseCase(ctx.db, hidden()).execute(conversation, thread_type), "hội thoại", conversation, describeConversation);
       if ("error" in r) return r.error;
       conversationId = r.value.id;
     }
@@ -131,6 +133,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     const fixed = pos && typeof pos.since === "number" && typeof pos.until === "number" ? { since: pos.since, until: pos.until } : range;
     const page = new ListMessagesInRangeUseCase(ctx.db).execute({
       ...fixed, conversationId, threadType: thread_type ?? null, senderZaloUid: author.zaloUid, order, includeUndone: include_undone, limit,
+      hiddenConversationIds: [...hidden()],
       after: pos ? { sentAt: Number(pos.sentAt), id: Number(pos.id) } : null,
     });
     return ok({
@@ -165,7 +168,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     const pos = decodeCursor(cursor, ["offset", "since", "until"], scope);
     const fixed = pos ? { since: Number(pos.since), until: Number(pos.until) } : range;
     const offset = Number(pos?.offset ?? 0);
-    const all = ListActiveConversationsUseCase.execute(ctx.db, fixed.since, fixed.until, thread_type ?? null);
+    const all = ListActiveConversationsUseCase.execute(ctx.db, fixed.since, fixed.until, thread_type ?? null, hidden());
     return ok({
       since: timestamp(fixed.since),
       until: timestamp(fixed.until),
@@ -203,7 +206,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
   }, (args) => {
     const { conversation, limit, since, until, include_undone, cursor } = args;
     const scope = { tool: "get_messages", args };
-    const r = resolved(new ResolveConversationUseCase(ctx.db).execute(conversation), "hội thoại", conversation, describeConversation);
+    const r = resolved(new ResolveConversationUseCase(ctx.db, hidden()).execute(conversation), "hội thoại", conversation, describeConversation);
     if ("error" in r) return r.error;
     const from = timeArg("since", since);
     const to = timeArg("until", until);
@@ -229,7 +232,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     inputSchema: { message: z.string().min(1).describe("message_id, or Zalo msgId / cliMsgId") },
     annotations: READ_ONLY,
   }, ({ message }) => {
-    const r = resolved(new GetMessageUseCase(ctx.db).execute(message), "tin nhắn", message, describeMessage);
+    const r = resolved(new GetMessageUseCase(ctx.db, hidden()).execute(message), "tin nhắn", message, describeMessage);
     if ("error" in r) return r.error;
     return ok({ message: describeMessage(r.value) });
   });
@@ -263,7 +266,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     if ("error" in author) return author.error;
     let conversationId: number | null = null;
     if (conversation) {
-      const r = resolved(new ResolveConversationUseCase(ctx.db).execute(conversation, thread_type), "hội thoại", conversation, describeConversation);
+      const r = resolved(new ResolveConversationUseCase(ctx.db, hidden()).execute(conversation, thread_type), "hội thoại", conversation, describeConversation);
       if ("error" in r) return r.error;
       conversationId = r.value.id;
     }
@@ -276,6 +279,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     if (fixed.since !== null && fixed.since >= fixed.until) return fail(`since (${since}) phải trước until (${until ?? "bây giờ"})`);
     const rows = SearchMessagesUseCase.execute(ctx.db, query, limit + 1, include_undone, {
       offset, conversationId, threadType: thread_type ?? null, senderZaloUid: author.zaloUid, since: fixed.since, until: fixed.until, order,
+      hiddenConversationIds: [...hidden()],
     });
     if (rows.length === 0 && offset === 0 && !/[\p{L}\p{N}]/u.test(query)) return fail("query phải chứa chữ hoặc số");
     const page = rows.slice(0, limit);

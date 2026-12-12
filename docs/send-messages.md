@@ -11,14 +11,11 @@ nên mọi công cụ gửi đều từ chối. Trang này nói cách bật gử
 
 1. Mở `~/.config/zano-relay/config.yaml` bằng trình soạn thảo (instance có tên:
    `~/.config/zano-relay/instances/TÊN/config.yaml`).
-2. Đặt danh sách hội thoại được gửi, chạy thử và giới hạn trong mục `send:`:
+2. Đặt chạy thử và giới hạn trong mục `send:`:
 
    ```yaml
    send:
      dry_run: true                 # true = kiểm tra + ghi nhật ký nhưng KHÔNG gửi. Đổi sang false khi đã tin agent
-     allowlist:                    # chỉ gửi tới các hội thoại này; rỗng = không ai. NÊN dùng zalo_thread_id
-       - "4001000000000000501"     # zalo_thread_id (lấy từ list_conversations); conversation_id KHÔNG được nhận
-       - "user:Nguyễn Văn A"       # tên: chỉ khi đúng MỘT hội thoại có tên đó; ghi cố định vào id lần đầu
      per_minute: 5                 # giới hạn tính chung mọi tiến trình, mọi agent
      per_hour: 30
      upload_dirs:                  # send_image / send_file chỉ đọc tệp trong các thư mục này
@@ -41,7 +38,9 @@ nên mọi công cụ gửi đều từ chối. Trang này nói cách bật gử
 
    Instance có tên thì thêm `--instance TÊN` trước `config`. Công tắc có hiệu lực ngay với mọi agent đang chạy, không
    cần khởi động lại.
-5. Giữ `dry_run: true` vài ngày, xem agent định gửi gì (mục [Xem nhật ký gửi](#xem-nhật-ký-gửi)), rồi mới đổi sang
+5. Chọn hội thoại agent được gửi thẳng: đặt chế độ **Cho phép** cho hội thoại đó ở mục **Quyền gửi** của trang cấu
+   hình. Mặc định mọi hội thoại là **Chỉ nháp**: agent chỉ tạo nháp. Xem [Hội thoại được gửi](#hội-thoại-được-gửi).
+6. Giữ `dry_run: true` vài ngày, xem agent định gửi gì (mục [Xem nhật ký gửi](#xem-nhật-ký-gửi)), rồi mới đổi sang
    `dry_run: false`.
 
 ## Tắt gửi tin
@@ -65,28 +64,17 @@ terminal thì vẫn chạy được lệnh bật, xem [Giới hạn và rủi ro
 `dry_run` trong `config.yaml` thắng tham số `dry_run` của agent: khi cấu hình đang `true`, không tin nào được gửi thật.
 
 Không bật gửi tin mà vẫn muốn agent soạn câu trả lời thì dùng nháp: agent tạo nháp, chủ tài khoản đọc rồi gửi hoặc bỏ ở
-mục [Nháp](config-page.md#nháp) của trang cấu hình. Nháp chủ tài khoản gửi đi được cả khi công tắc tắt và không cần
-allowlist, nhưng vẫn theo `dry_run` và giới hạn gửi.
+mục [Nháp](config-page.md#nháp) của trang cấu hình. Nháp chủ tài khoản gửi đi được cả khi công tắc tắt và ở hội thoại
+**Chỉ nháp**, nhưng không gửi được vào hội thoại **Chặn**, và vẫn theo `dry_run` và giới hạn gửi.
 
-## Danh sách hội thoại được gửi (allowlist)
+## Hội thoại được gửi
 
-- Allowlist so theo `zalo_thread_id`, không so tên lúc gửi. Mục chỉ có chữ số là `zalo_thread_id`. Không dùng
-  `conversation_id`: số này chỉ đúng trong một cơ sở dữ liệu.
-- Mục là tên (có thể thêm tiền tố `user:` hoặc `group:`) được ghi cố định vào `zalo_thread_id` ở lần dùng đầu, chỉ khi
-  đúng một hội thoại có tên đó. Trùng tên thì mục bị bỏ qua và log ghi cảnh báo. Người khác đổi tên thành tên trong
-  allowlist cũng không nhận được tin.
-- Hội thoại thuộc tài khoản khác với tài khoản đang đăng nhập bị từ chối.
+Agent gửi thẳng chỉ ở hội thoại đặt chế độ **Cho phép**; ở hội thoại **Chỉ nháp** agent chỉ tạo nháp; ở hội thoại **Chặn**
+agent không ghi gì. Trong nhóm, agent chỉ trả lời tin có tag chủ tài khoản, trừ khi nhóm đặt **Khi cần trả lời**. Đặt các
+chế độ này theo [Đặt quyền gửi cho từng hội thoại](send-permissions.md). Danh sách `send.allowlist` của bản cũ chỉ được
+nhập một lần khi nâng cấp.
 
-Chủ máy xem và đặt lại các ràng buộc tên bằng lệnh `allowlist`; agent không làm được việc này.
-
-```bash
-npx github:vinhmdev/zano-relay allowlist                              # mỗi mục khớp hội thoại nào
-npx github:vinhmdev/zano-relay allowlist --json
-npx github:vinhmdev/zano-relay allowlist --reset "user:Nguyễn Văn A"  # quên ràng buộc của một mục tên
-npx github:vinhmdev/zano-relay allowlist --reset-all
-```
-
-Sau `--reset`, lần gửi kế tiếp tìm lại hội thoại theo tên. Agent xem allowlist qua công cụ `get_sync_status`.
+Hội thoại thuộc tài khoản khác với tài khoản đang đăng nhập bị từ chối.
 
 ## Giới hạn gửi
 

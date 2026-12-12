@@ -9,6 +9,8 @@ export interface SendSettings {
   perMinute: number;
   perHour: number;
   allowlistCount: number;
+  /** `send.allowlist` as written: read only to tell whether it changed after its one-time import */
+  allowlist: string[];
   /** as written in the file (relative paths are relative to its folder) */
   uploadDirs: string[];
   /** the config.yaml they live in; when it does not exist every value is its default (sending off) */

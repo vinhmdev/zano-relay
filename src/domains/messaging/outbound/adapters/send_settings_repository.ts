@@ -16,7 +16,7 @@ export class SendSettingsRepository {
     const send = AppConfig.readConfigFileNow(this.configFile).send;
     return {
       isEnabled: send.enabled, isDryRun: send.dry_run, perMinute: send.per_minute, perHour: send.per_hour,
-      allowlistCount: send.allowlist.length, uploadDirs: send.upload_dirs, configFile: this.configFile,
+      allowlistCount: send.allowlist.length, allowlist: send.allowlist, uploadDirs: send.upload_dirs, configFile: this.configFile,
     };
   }
 

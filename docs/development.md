@@ -550,7 +550,7 @@ Script `scripts/qa_daemon_script.ts` chạy **đúng lệnh `daemon --http`** c�
 thư mục tạm (config.yaml riêng, DB riêng; xoá khi dừng trừ khi `--keep`), không đụng `~/.config` hay dữ liệu thật,
 không gọi mạng (`HOME` của script cũng trỏ vào thư mục tạm, nên kiểm tra giữa các instance không đọc cấu hình thật).
 Với `NAME=`, daemon chạy với `--instance <tên>`, thư mục dữ liệu được gắn `instance.json` của instance đó, và self-test
-webhook kiểm mọi POST mang đúng `instance`. Gửi tin bật ở chế độ `dry_run` với allowlist mẫu, nên thử được cả luồng gửi: kết quả nằm trong bảng
+webhook kiểm mọi POST mang đúng `instance`. Gửi tin bật ở chế độ `dry_run` với allowlist mẫu (nhập thành hai hội thoại Cho phép lúc khởi động), nên thử được cả luồng gửi: kết quả nằm trong bảng
 `send_attempts` (script in ra khi dừng). Khi đang chạy, có thể nối thêm agent stdio vào cùng DB bằng lệnh script in ra
 (`node dist/cli.js --config <thư mục tạm>/config.yaml mcp`) để thử nhiều agent cùng lúc. Bộ test tích hợp
 `tests/integration/bootstrap/daemon_module_test.ts` làm việc này tự động (1 daemon + 3 tiến trình stdio cùng một DB).
@@ -602,7 +602,8 @@ src/
     identity/   session (QR, session.json, zca-js chỉ ở đây), account
     directory/  contacts (bảng users), groups (chat_groups, group_members), zalo_events
     messaging/  conversations, messages (+ FTS, lệnh search), export, outbound (gửi, cảm xúc, thu hồi, đã xem),
-                drafts (nháp agent đề xuất, chủ tài khoản gửi trên trang cấu hình)
+                drafts (nháp agent đề xuất, chủ tài khoản gửi trên trang cấu hình),
+                send_policies (chế độ gửi từng hội thoại, Ẩn khỏi agent, lịch sử đổi, lệnh policy)
     media/      attachments, media_files (tải tệp)
     sync/       sync_state, sync_runs, ingest, account_sync (lệnh sync, sync_now, đồng bộ định kỳ),
                 listener (lệnh listen), listener_leases (ai giữ listener)
@@ -611,7 +612,8 @@ src/
     (mỗi feature: index.ts + models/ services/ usecases/ adapters/ interface/ khi cần)
 migrations/                  0001_init.sql, 0002_mcp_server.sql, 0003_allowlist_bindings.sql, 0004_webhook_notifications.sql,
                              0005_login_unavailable_streak.sql, 0006_listener_kicked_incident.sql,
-                             0007_phone_sync_requests.sql đến 0010_backfill_phone_sync_run_range.sql, 0011_drafts.sql
+                             0007_phone_sync_requests.sql đến 0010_backfill_phone_sync_run_range.sql, 0011_drafts.sql,
+                             0012_send_policies.sql
 docs/                        README.md (mục lục), hướng dẫn người dùng, development.md, database.md, glossary.md, domain-map.md,
                              decisions/, known-violations.md, documentation-standard.md, launchd/
 tests/                       unit/ và integration/ soi gương src/ (<tên>_test.ts), fixtures/, support/

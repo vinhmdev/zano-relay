@@ -826,8 +826,10 @@ export interface paths {
                     query?: string;
                     thread_type?: components["schemas"]["ThreadType"];
                     mode?: components["schemas"]["SendMode"];
-                    /** @description true = only conversations with their own policy row */
+                    /** @description true = only conversations with their own mode */
                     is_explicit?: boolean;
+                    /** @description true = only conversations hidden from agents */
+                    is_hidden_from_mcp?: boolean;
                     cursor?: components["parameters"]["Cursor"];
                     limit?: components["parameters"]["Limit"];
                 };
@@ -847,6 +849,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             items: components["schemas"]["ConversationPolicyRow"][];
+                            /** @description conversations matching the filters */
+                            total?: number;
                             next_cursor?: string | null;
                         };
                     };
@@ -907,7 +911,7 @@ export interface paths {
             };
         };
         post?: never;
-        /** Remove the conversation's own row; it falls back to the default for its type */
+        /** Remove the conversation's own row; it falls back to the default for its type and is shown to agents again */
         delete: {
             parameters: {
                 query: {
@@ -931,6 +935,7 @@ export interface paths {
                     content?: never;
                 };
                 403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
                 409: components["responses"]["Error"];
             };
         };
@@ -1968,9 +1973,8 @@ export interface components {
         };
         SendSettings: {
             /**
-             * @description phase A addition. `config` until per-conversation modes move into the database (ADR-0007 §4): version 0,
-             *     defaults blocked / mention_only (a conversation outside send.allowlist cannot be sent to), updated_at and
-             *     updated_by null; only `is_send_enabled` can be changed.
+             * @description phase A addition. `database` since 0.8.0: the defaults and `version` come from the database (the built-in
+             *     defaults, version 0, before any account logged in). `config` was the value before per-conversation modes.
              * @enum {string}
              */
             source?: "config" | "database";
@@ -2000,10 +2004,10 @@ export interface components {
             /** @enum {string|null} */
             updated_by?: "import" | "owner_ui" | "cli" | null;
         };
-        /** @description Phase A accepts `is_send_enabled` (required) and an optional `version` 0; the mode fields are phase B (422 until then). With source config the switch is a plain on/off: the last write wins. */
+        /** @description The send switch (`is_send_enabled`, config.yaml: a plain on/off, the last write wins) and/or the defaults for conversations without their own mode (database: `version` required, 409 version_conflict on a mismatch). At least one field; 422 when none. */
         SendSettingsUpdate: {
             version?: number;
-            is_send_enabled: boolean;
+            is_send_enabled?: boolean;
             default_user_mode?: components["schemas"]["SendMode"];
             default_group_mode?: components["schemas"]["SendMode"];
             default_group_trigger?: components["schemas"]["GroupTrigger"];
@@ -2016,23 +2020,34 @@ export interface components {
             last_message_at?: components["schemas"]["EpochMs"] | null;
             mode: components["schemas"]["SendMode"];
             group_trigger?: components["schemas"]["GroupTrigger"] | null;
-            /** @description false = the default for its type applies */
+            /** @description false = the default mode for its type applies */
             is_explicit: boolean;
-            /** @description null when is_explicit is false */
+            /** @description groups: false = the default group trigger applies */
+            is_trigger_explicit?: boolean;
+            /** @description "Ẩn khỏi agent": every MCP read tool, search, list and ping treats the conversation as missing; writes and drafts are refused as not found. Independent of the mode. */
+            is_hidden_from_mcp: boolean;
+            /** @description the owner's own "Cloud của tôi": agents never write there, whatever its mode */
+            is_owner_cloud?: boolean;
+            /** @description the conversation's own row; null when it has none (send null back to create it) */
             version?: number | null;
             pending_draft_count?: number;
+            /** @description PUT answer only: pending drafts discarded because the mode became blocked */
+            discarded_draft_count?: number;
         };
+        /** @description A field left out keeps its value; at least one of mode, group_trigger, is_hidden_from_mcp. */
         ConversationPolicyUpdate: {
-            /** @description null to create the row */
-            version?: number | null;
-            mode: components["schemas"]["SendMode"];
-            /** @description groups only; null for 1-1 */
+            /** @description the row's version as read; null when the conversation had no row */
+            version: number | null;
+            /** @description null = back to the default for its type */
+            mode?: components["schemas"]["SendMode"] | null;
+            /** @description groups only (422 on a 1-1); null = the default trigger */
             group_trigger?: components["schemas"]["GroupTrigger"] | null;
+            is_hidden_from_mcp?: boolean;
         };
         PolicyChange: {
             id?: number;
             /** @enum {string} */
-            subject?: "send_settings" | "conversation_policy";
+            subject?: "send_policy_defaults" | "conversation_policy";
             thread_type?: components["schemas"]["ThreadType"] | null;
             zalo_thread_id?: string | null;
             target_label?: string | null;

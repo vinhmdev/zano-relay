@@ -49,6 +49,8 @@ export interface DraftInsert {
   clientLabel: string | null;
   expiresAt: number;
   shortCode: string;
+  /** how it came about: a 1-1 chat, a tag of the owner in a group, or a group message judged to need him */
+  triggerKind: DraftTriggerKind;
 }
 
 /** The columns a state change may set; every change also bumps version and updated_at. */
@@ -73,6 +75,8 @@ export interface DraftListFilter {
   /** keyset: ids after (asc) or before (desc) this one */
   afterId: number | null;
   limit: number;
+  /** conversations hidden from agents ("Ẩn khỏi agent"): their drafts are left out */
+  hiddenConversationIds?: readonly number[];
 }
 
 const CHANGE_COLUMNS: Record<keyof DraftChange, string> = {
@@ -94,10 +98,10 @@ export class DraftRepository {
     const t = this.now();
     const r = this.db.prepare(`
       INSERT INTO drafts (account_id, conversation_id, thread_type, zalo_thread_id, target_label, status, text, original_text, mentions_json,
-                          quote_message_id, in_response_to_message_id, reason, client_label, created_at, updated_at, expires_at, short_code)
-      VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`).get(
+                          quote_message_id, in_response_to_message_id, reason, client_label, created_at, updated_at, expires_at, short_code, trigger_kind)
+      VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`).get(
       d.accountId, d.conversationId, d.threadType, d.zaloThreadId, d.targetLabel, d.text, d.text, JSON.stringify(d.mentions),
-      d.quoteMessageId, d.inResponseToMessageId, d.reason, d.clientLabel, t, t, d.expiresAt, d.shortCode) as Row;
+      d.quoteMessageId, d.inResponseToMessageId, d.reason, d.clientLabel, t, t, d.expiresAt, d.shortCode, d.triggerKind) as Row;
     return toDraft(r);
   }
 
@@ -112,10 +116,12 @@ export class DraftRepository {
       SELECT *, ${EFFECTIVE_STATUS} AS effective_status FROM drafts
       WHERE (:statuses IS NULL OR ${EFFECTIVE_STATUS} IN (SELECT value FROM json_each(:statuses)))
         AND (:conv IS NULL OR conversation_id = :conv)
+        AND (conversation_id IS NULL OR conversation_id NOT IN (SELECT value FROM json_each(:hidden)))
         AND (:after IS NULL OR (CASE WHEN :asc = 1 THEN id > :after ELSE id < :after END))
       ORDER BY CASE WHEN :asc = 1 THEN id END ASC, id DESC
       LIMIT :limit`).all({
       statuses, conv: f.conversationId, after: f.afterId, asc: f.order === "asc" ? 1 : 0, limit: f.limit, now: this.now(),
+      hidden: JSON.stringify(f.hiddenConversationIds ?? []),
     }) as Row[];
     return rows.map(toDraft);
   }
@@ -129,6 +135,14 @@ export class DraftRepository {
     return Number((this.db.prepare(`SELECT COUNT(*) AS n FROM drafts
       WHERE account_id = ? AND thread_type = ? AND zalo_thread_id = ? AND status = 'pending' AND expires_at > ?`)
       .get(accountId, threadType, zaloThreadId, this.now()) as Row).n);
+  }
+
+  /** Close every pending draft of one conversation as discarded (`reason`); returns how many. */
+  discardPendingInThread(accountId: number, threadType: ThreadType, zaloThreadId: string, reason: DraftDiscardReason, decidedVia: DraftDecidedVia): number {
+    const t = this.now();
+    return Number(this.db.prepare(`UPDATE drafts SET status = 'discarded', discard_reason = ?, decided_at = ?, decided_via = ?, version = version + 1, updated_at = ?
+      WHERE account_id = ? AND thread_type = ? AND zalo_thread_id = ? AND status = 'pending'`)
+      .run(reason, t, decidedVia, t, accountId, threadType, zaloThreadId).changes);
   }
 
   countCreatedSince(accountId: number, sinceMs: number): number {

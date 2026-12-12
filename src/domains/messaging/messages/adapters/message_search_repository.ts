@@ -31,10 +31,12 @@ export class MessageSearchRepository {
         AND (:sender IS NULL OR m.sender_zalo_uid = :sender)
         AND (:since IS NULL OR m.sent_at >= :since)
         AND (:until IS NULL OR m.sent_at < :until)
+        AND m.conversation_id NOT IN (SELECT value FROM json_each(:hidden))
       ORDER BY ${opts.order === "newest" ? "" : "bm25(messages_fts), "}m.sent_at DESC, m.id DESC
       LIMIT :limit OFFSET :offset`).all({
       q: fts, limit, offset: opts.offset ?? 0, conv: opts.conversationId ?? null, type: opts.threadType ?? null,
       sender: opts.senderZaloUid ?? null, since: opts.since ?? null, until: opts.until ?? null,
+      hidden: JSON.stringify(opts.hiddenConversationIds ?? []),
     });
   }
 }

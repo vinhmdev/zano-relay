@@ -4,27 +4,31 @@ import { CreateDraftUseCase } from "../../../../../../src/domains/messaging/draf
 import { SendDraftUseCase } from "../../../../../../src/domains/messaging/drafts/usecases/send_draft_usecase.ts";
 import { ListDraftsUseCase } from "../../../../../../src/domains/messaging/drafts/usecases/list_drafts_usecase.ts";
 import { DraftConflictError, DraftStaleError } from "../../../../../../src/domains/messaging/drafts/models/draft_model.ts";
-import { MessageMapper } from "../../../../../../src/domains/messaging/messages/index.ts";
+import { GetMessageUseCase, MessageMapper } from "../../../../../../src/domains/messaging/messages/index.ts";
 import { IngestPayloadUseCase } from "../../../../../../src/domains/sync/ingest/index.ts";
 import type { ResolvedConfig } from "../../../../../../src/shared/config/app_config.ts";
-import { FRIEND_A, GROUP_ID, OWN_ID, userMsg } from "../../../../../fixtures/zalo_payload_fixture.ts";
+import { FRIEND_A, GROUP_ID, MSG, OWN_ID, userMsg } from "../../../../../fixtures/zalo_payload_fixture.ts";
 import { count, memoryDb, one } from "../../../../../support/database_fixture.ts";
 import { conversationOf, DRAFT_NOW, draftClock, outboundFor } from "../../../../../support/draft_fixture.ts";
 import { seedArchive } from "../../../../../support/mcp_fixture.ts";
+import { setPolicy } from "../../../../../support/send_policy_fixture.ts";
 
 async function setup(send: Partial<ResolvedConfig["send"]> = {}) {
   const db = memoryDb();
-  const accountId = await seedArchive(db);
+  // a group message that tags the owner: a group draft answers it (in_response_to), as mention_only groups require
+  const accountId = await seedArchive(db, [MSG.groupTagsOwner()]);
   const clock = draftClock();
   const { outbound, client } = outboundFor(db, clock.now, send);
+  const tag = new GetMessageUseCase(db).execute("8000000000103");
   const create = (text: string, zaloThreadId = FRIEND_A, mentions: string[] = []) => new CreateDraftUseCase(db, clock.now).execute({
-    conversation: conversationOf(db, zaloThreadId), text, mentions, quote: null, inResponseTo: null, reason: "r", clientLabel: null,
+    conversation: conversationOf(db, zaloThreadId), text, mentions, quote: null, reason: "r", clientLabel: null,
+    inResponseTo: zaloThreadId === GROUP_ID && tag.status === "found" ? tag.value : null,
   });
   const sender = new SendDraftUseCase(db, outbound, clock.now);
   return { db, accountId, clock, client, create, sender };
 }
 
-test("the owner's send goes out with sending OFF and outside the allowlist, audited as origin owner_ui with the draft id", async () => {
+test("the owner's send goes out with sending OFF in a draft_only conversation (the default), audited as origin owner_ui with the draft id", async () => {
   const s = await setup();
   const d = s.create("Hẹn 7h nhé");
   const r = await s.sender.execute({ id: d.id, version: d.version, text: d.text, confirmStale: false });
@@ -49,6 +53,21 @@ test("edited before sending: the owner's text is sent, the agent's version is ke
   const sent = s.client.calls[0]?.args[0] as { msg: string; mentions?: unknown[] };
   assert.equal(sent.msg, "8h nhé cả nhà");
   assert.equal(sent.mentions, undefined);
+});
+
+test("Chặn stops the owner's send too: a draft of a conversation blocked since stays pending, nothing sent; hidden or Cloud do not matter to the owner", async () => {
+  const s = await setup();
+  const d = s.create("Hẹn 7h nhé");
+  setPolicy(s.db, FRIEND_A, { mode: "blocked" });
+  const r = await s.sender.execute({ id: d.id, version: d.version, text: d.text, confirmStale: false });
+  assert.equal(r.status, "refused");
+  assert.match(r.reason ?? "", /Chặn/);
+  assert.equal(r.draft.status, "pending");
+  assert.equal(s.client.count("sendMessage"), 0);
+  // "Ẩn khỏi agent" hides the conversation from agents only: the owner still sends there
+  setPolicy(s.db, FRIEND_A, { mode: null, isHiddenFromMcp: true });
+  const again = await s.sender.execute({ id: d.id, version: r.draft.version, text: d.text, confirmStale: false });
+  assert.equal(again.status, "sent", again.reason ?? "");
 });
 
 test("rate limits apply to the owner's sends too: over the limit the draft goes back to pending with the owner's text, nothing sent", async () => {

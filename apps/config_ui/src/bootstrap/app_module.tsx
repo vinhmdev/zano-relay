@@ -20,16 +20,18 @@ import { AgentAppApiAdapter, AgentAppScreen } from "../domains/integration/agent
 import { PingTargetApiAdapter, PingTargetScreen } from "../domains/notification/ping_targets/index.ts";
 import { DraftApiAdapter, DraftScreen } from "../domains/messaging/drafts/index.ts";
 import { DetailDisclosureScreen } from "../shared/interface/detail_disclosure_screen.tsx";
+import { SendPolicyApiAdapter, SendPolicyScreen } from "../domains/messaging/send_policies/index.ts";
 
 /** `on`: the `web` process answers. `stopped`: Tắt trang was pressed here. `gone`: it stopped answering (Ctrl+C). */
 type UiState = "on" | "stopped" | "gone";
-type ScreenTab = "overview" | "login" | "sync" | "drafts" | "connections";
+type ScreenTab = "overview" | "login" | "sync" | "drafts" | "policies" | "connections";
 
 const SCREEN_TABS: ReadonlyArray<{ tab: ScreenTab; label: string }> = [
   { tab: "overview", label: "Tổng quan" },
   { tab: "login", label: "Đăng nhập" },
   { tab: "sync", label: "Đồng bộ" },
   { tab: "drafts", label: "Nháp" },
+  { tab: "policies", label: "Quyền gửi" },
   { tab: "connections", label: "Kết nối" },
 ];
 
@@ -163,6 +165,7 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
       agentAppApi: new AgentAppApiAdapter(apiClient),
       pingTargetApi: new PingTargetApiAdapter(apiClient),
       draftApi: new DraftApiAdapter(apiClient),
+      sendPolicyApi: new SendPolicyApiAdapter(apiClient),
     };
     // built once per mount: the props are fixed for the page's lifetime
   }, []);
@@ -244,6 +247,9 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
         {instance !== null && tab === "sync" && <SyncScreen key={instance} instance={instance} syncApi={wiring.syncApi} />}
         {instance !== null && tab === "drafts" && (
           <DraftScreen key={instance} instance={instance} draftApi={wiring.draftApi} onChanged={wiring.loadInstances} />
+        )}
+        {instance !== null && tab === "policies" && (
+          <SendPolicyScreen key={instance} instance={instance} sendPolicyApi={wiring.sendPolicyApi} />
         )}
         {instance !== null && tab === "connections" && (
           <div key={instance} class="screen">

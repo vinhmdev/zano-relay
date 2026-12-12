@@ -14,8 +14,17 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
   `discard_draft`). Agent không tự gửi được nháp.
 - Mục **Nháp** trên trang cấu hình: chủ tài khoản đọc lý do của agent và các tin quanh nháp, rồi gửi nguyên văn, sửa
   rồi gửi, hoặc bỏ nháp. Thẻ **Nháp** ở **Tổng quan** hiện số nháp đang chờ.
-- Nháp chủ tài khoản gửi đi được cả khi công tắc **Cho phép gửi tin qua Zalo** đang tắt và với hội thoại ngoài
-  allowlist, nhưng vẫn tính vào giới hạn số tin và theo chế độ chạy thử.
+- Chế độ gửi cho từng hội thoại: **Cho phép** (agent gửi được), **Chỉ nháp** (agent chỉ tạo nháp) và **Chặn** (agent
+  không được báo, không gửi, không tạo nháp, nhưng vẫn đọc được). Nhóm có thêm **Chỉ khi được tag** và
+  **Khi cần trả lời**. Xem [Đặt quyền gửi cho từng hội thoại](docs/send-permissions.md).
+- Mục **Quyền gửi** trên trang cấu hình: đổi chế độ mặc định, tìm hội thoại, đổi chế độ từng hội thoại, ẩn khỏi agent,
+  xem lịch sử thay đổi. Lệnh tương ứng: `npx github:vinhmdev/zano-relay policy list|set|hide|unhide|defaults|history`.
+- **Ẩn khỏi agent**: hội thoại được đánh dấu không hiện trong bất kỳ công cụ MCP nào (danh sách, tìm kiếm, thống kê,
+  tệp đính kèm, nháp) và không được báo qua webhook.
+- `list_conversations` và thông báo webhook kèm `send_mode` và `group_trigger` của hội thoại.
+- `send_message` và `create_draft` trong nhóm nhận `in_response_to`: tin agent đang trả lời.
+- Nháp chủ tài khoản gửi đi được cả khi công tắc **Cho phép gửi tin qua Zalo** đang tắt và với hội thoại Chỉ nháp,
+  nhưng vẫn tính vào giới hạn số tin và theo chế độ chạy thử. Hội thoại Chặn thì không gửi được.
 - Nhật ký gửi ghi ai gửi (agent hay chủ tài khoản) và nháp nào.
 - `SECURITY.md` và `CHANGELOG.md`.
 - Báo lỗ hổng bảo mật riêng tư qua nút **Report a vulnerability** ở tab Security của repo.
@@ -47,6 +56,14 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
   sau nút **Chi tiết** hoặc nút tròn có chữ i, mỗi giá trị có nút **Sao chép** riêng. Ở mục **Kết nối**, mỗi ứng dụng chỉ
   còn một nút **Sao chép lệnh** hoặc **Sao chép nội dung**; kết nối HTTP chuyển vào **Tuỳ chọn nâng cao**, liên kết tải
   ứng dụng chưa cài thành chữ nhỏ.
+- Hội thoại chưa đặt chế độ mặc định là **Chỉ nháp**, cả chat 1-1 và nhóm. Agent gọi `send_message` ở hội thoại Chỉ nháp
+  bị từ chối kèm lời bảo dùng `create_draft`.
+- Trong nhóm, agent chỉ gửi hay tạo nháp khi trả lời một tin trong 24 giờ qua (`in_response_to`). Mặc định tin đó phải
+  tag chủ tài khoản; tag @All không tính. Webhook chỉ báo nhóm khi có tin tag chủ tài khoản.
+- `send.allowlist` chỉ được đọc một lần khi nâng cấp: mỗi hội thoại trong danh sách thành **Cho phép** (nhóm đặt
+  **Khi cần trả lời**), sau đó không đọc nữa. Lệnh `allowlist` chỉ còn để xem mục cũ khớp hội thoại nào.
+- Thẻ **Cho phép gửi tin qua Zalo** ở **Tổng quan** không còn đếm allowlist: nó chỉ tới mục **Quyền gửi**.
+- `get_sync_status` giải thích các chế độ gửi (trường `send_modes` trong `send`) thay cho allowlist.
 - Các công cụ gửi luôn có với agent (trừ server chỉ đọc). Khi gửi tin đang tắt, mỗi lần gọi bị từ chối kèm lời báo chủ
   tài khoản bật ở đâu, và được ghi vào nhật ký gửi. Agent đang chạy bản cũ cần khởi động lại một lần.
 - `get_sync_status` không còn trả `send.enabled`: không công cụ MCP nào đọc hay đổi công tắc gửi tin.

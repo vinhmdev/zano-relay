@@ -12,18 +12,17 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Đã có lỗi không rõ.";
 }
 
-/** What switching on does now; says so when no message would really go out yet (dry run, no allowed conversation; QA F3). */
-function confirmText(isDryRun: boolean, allowlistCount: number): string {
+/** What switching on does now; says so when no message would really go out yet (dry run; QA F3). */
+function confirmText(isDryRun: boolean): string {
   if (isDryRun) return "Đang chạy thử: agent gọi gửi được nhưng chưa có tin nào đi thật.";
-  if (allowlistCount === 0) return "Chưa có hội thoại nào được phép gửi, nên agent vẫn chưa gửi được tới ai.";
-  return `Agent sẽ gửi được tin thay chủ tài khoản tới ${allowlistCount} hội thoại được phép, ngay lập tức, kể cả agent đang chạy.`;
+  return "Agent sẽ gửi được tin thay chủ tài khoản ở các hội thoại đặt Cho phép trong Quyền gửi, ngay lập tức, kể cả agent đang chạy.";
 }
 
 /**
  * The send switch "Cho phép gửi tin qua Zalo" (ADR-0010), at the top of Tổng quan: on/off with the current state,
  * saved as `send.enabled` in the instance's config.yaml. Turning it on asks once more on the card (never a browser
  * dialog); turning it off is immediate. Every agent reads it at its next write, so nothing restarts. What still stops a
- * real message when it is on (dry run, an empty allowlist) is said next to it.
+ * real message when it is on (the dry run, each conversation's mode on Quyền gửi) is said next to it.
  */
 export function SendSwitchScreen({ instance, sendSettingsApi }: SendSwitchScreenProps) {
   const [settings, setSettings] = useState<SendSettings | null>(null);
@@ -81,7 +80,6 @@ export function SendSwitchScreen({ instance, sendSettingsApi }: SendSwitchScreen
 
   const isOn = settings?.is_send_enabled === true;
   const problem = settings?.config_problem ?? null;
-  const allowlistCount = settings?.allowlist_count ?? 0;
   /** the instance's config.yaml, for every "change it in the file" hint (owner rule 12/12/2026: behind Chi tiết) */
   const fileItems: DetailItem[] = settings === null ? [] : [{ label: "File cấu hình", value: settings.config.config_file, copyLabel: "Sao chép đường dẫn" }];
   const toggle = (): void => {
@@ -123,15 +121,15 @@ export function SendSwitchScreen({ instance, sendSettingsApi }: SendSwitchScreen
       {settings !== null && problem === null && (
         <p class="small" data-testid="send-switch-meaning">
           {isOn
-            ? `Agent gửi được tới ${allowlistCount} hội thoại được phép, tối đa ${settings.config.per_minute} tin mỗi phút và ${settings.config.per_hour} tin mỗi giờ.`
-            : "Agent không gửi được gì: mỗi lần thử gửi đều bị từ chối và được ghi lại."}
+            ? `Agent gửi được ở hội thoại đặt Cho phép trong Quyền gửi, tối đa ${settings.config.per_minute} tin/phút và ${settings.config.per_hour} tin/giờ. Ở hội thoại Chỉ nháp, agent chỉ tạo nháp để chủ tài khoản duyệt.`
+            : "Agent không gửi được gì: mọi công cụ gửi đều bị từ chối và được ghi lại."}
         </p>
       )}
 
       {isConfirming && (
         <div class="notice notice--warn stack" role="alertdialog" aria-labelledby="send-switch-confirm" data-testid="send-switch-confirm">
           <p id="send-switch-confirm">
-            <strong>Bật gửi tin qua Zalo?</strong> {confirmText(settings?.config.is_dry_run === true, allowlistCount)}
+            <strong>Bật gửi tin qua Zalo?</strong> {confirmText(settings?.config.is_dry_run === true)}
           </p>
           <div class="actions">
             <button type="button" ref={confirmButton} class="button button--primary" disabled={isSaving} onClick={() => save(true)}>
@@ -149,14 +147,6 @@ export function SendSwitchScreen({ instance, sendSettingsApi }: SendSwitchScreen
           <p>Đang chạy thử: agent gọi gửi nhưng chưa có tin nào đi thật.</p>
           <DetailDisclosureScreen summary="Cách gửi thật" items={fileItems}>
             Trong file cấu hình, đổi send.dry_run thành false, rồi khởi động lại agent.
-          </DetailDisclosureScreen>
-        </div>
-      )}
-      {settings !== null && isOn && allowlistCount === 0 && (
-        <div class="notice notice--warn small" data-testid="send-switch-empty-allowlist">
-          <p>Chưa có hội thoại nào được phép gửi, nên agent chưa gửi được tới ai.</p>
-          <DetailDisclosureScreen summary="Cách thêm hội thoại" items={fileItems}>
-            Trong file cấu hình, thêm mã hội thoại (zalo_thread_id) vào send.allowlist, rồi khởi động lại agent.
           </DetailDisclosureScreen>
         </div>
       )}

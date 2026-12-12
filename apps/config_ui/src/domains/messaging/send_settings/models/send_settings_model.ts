@@ -4,7 +4,6 @@
  */
 export interface SendSettings {
   is_send_enabled: boolean;
-  allowlist_count?: number;
   /** the CLI command that flips the switch for this instance */
   cli_command?: string;
   /** why config.yaml cannot be read now; the switch then reads as off and cannot be changed */

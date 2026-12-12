@@ -16,6 +16,15 @@ Chỉ tin mới lưu lần đầu do listener nhận trực tiếp, hoặc do li
 được cập nhật thì không. Tin của chính tài khoản chỉ được báo khi `include_self: true`, và chỉ hội thoại trong
 `notify.conversations` được báo.
 
+Chế độ gửi của hội thoại ([Đặt quyền gửi cho từng hội thoại](send-permissions.md)) cũng quyết định có báo hay không:
+
+- Hội thoại **Chặn**, hội thoại **Ẩn khỏi agent** và "Cloud của tôi" không bao giờ được báo.
+- Nhóm đặt **Chỉ khi được tag** (mặc định) chỉ mở một loạt khi có tin tag chủ tài khoản; tag @All không tính. Tin
+  không tag đến sau, trong lúc loạt đang mở, vẫn được gom vào loạt đó.
+- Nhóm đặt **Khi cần trả lời** và chat 1-1 được báo mọi tin.
+
+Chế độ được đọc lại lúc gửi thông báo: đổi sang Chặn hay Ẩn khỏi agent trong lúc loạt đang gom thì loạt đó bị bỏ.
+
 Sau khi mất kết nối hay daemon tắt, tin bắt kịp được báo khi đủ cả ba điều:
 
 1. Chưa quá `max_age_hours`.

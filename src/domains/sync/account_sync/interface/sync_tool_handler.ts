@@ -7,7 +7,6 @@ import { ProductNameConfig } from "../../../../shared/config/product_name_config
 import type { McpToolContext } from "../../../../shared/mcp/mcp_tool_context_model.ts";
 import { READ_ONLY_TOOL as READ_ONLY, ToolResultService } from "../../../../shared/mcp/tool_result_service.ts";
 import { describeConversation, ResolveConversationUseCase } from "../../../messaging/conversations/index.ts";
-import { ListAllowlistBindingsUseCase } from "../../../messaging/outbound/index.ts";
 import { AccountSyncBusyError, type AccountSyncSummary } from "../models/account_sync_summary_model.ts";
 import { GetSyncStatusUseCase } from "../usecases/get_sync_status_usecase.ts";
 import { GetArchiveCoverageUseCase } from "../usecases/get_archive_coverage_usecase.ts";
@@ -104,6 +103,8 @@ function describeLatestRun(r: ArchiveCoverage["latestRuns"][number]): Record<str
 
 /** MCP tools get_archive_coverage, get_sync_status, sync_now, catch_up_messages, sync_from_phone. */
 function register(server: McpServer, ctx: McpToolContext): void {
+  // conversations the owner hid from agents ("Ẩn khỏi agent") are treated as missing by every read
+  const hidden = (): ReadonlySet<number> => ctx.hiddenConversationIds?.() ?? new Set<number>();
   server.registerTool("get_archive_coverage", {
     title: "Archive coverage and freshness",
     description: "Kho tin đã đủ và mới tới đâu. How complete and fresh the local archive is, so a summary can say what it covers: stored "
@@ -157,14 +158,13 @@ function register(server: McpServer, ctx: McpToolContext): void {
   server.registerTool("get_sync_status", {
     title: "Sync and listener status",
     description: "Trạng thái đồng bộ và listener. Shows which process holds the listener lease (the single Zalo listener: only the daemon "
-      + "listens; stdio MCP instances never do), each sync state with its checkpoint status, recent runs, whether sending is enabled and what "
-      + "each send.allowlist entry is bound to, and the webhook outbox (notify.webhook_url masked; pending/delivered/failed, open batches, an open session incident). With `conversation`: what is stored for "
+      + "listens; stdio MCP instances never do), each sync state with its checkpoint status, recent runs, dry run and the rate limits, and the webhook outbox (notify.webhook_url masked; pending/delivered/failed, open batches, an open session incident). With `conversation`: what is stored for "
       + "it per source (listen, old_messages, cloud_history, phone_sync, sent) with oldest/newest time, and a group's history sync state.",
     inputSchema: { conversation: z.string().optional().describe("conversation_id, zalo_thread_id or name") },
     annotations: READ_ONLY,
   }, ({ conversation }) => {
     if (conversation) {
-      const r = resolved(new ResolveConversationUseCase(ctx.db).execute(conversation), "hội thoại", conversation, describeConversation);
+      const r = resolved(new ResolveConversationUseCase(ctx.db, hidden()).execute(conversation), "hội thoại", conversation, describeConversation);
       if ("error" in r) return r.error;
       const { coverage, groupHistoryState } = GetSyncStatusUseCase.conversation(ctx.db, r.value);
       return ok({
@@ -188,11 +188,9 @@ function register(server: McpServer, ctx: McpToolContext): void {
       send: {
         // no `enabled`: the send switch is the owner's (page and CLI only); an agent learns it is off from a refusal (ADR-0010)
         dry_run: ctx.config.send.dryRun, per_minute: ctx.config.send.perMinute, per_hour: ctx.config.send.perHour,
-        // read-only here: only the owner resets a binding (`zano-relay allowlist --reset`)
-        allowlist: ListAllowlistBindingsUseCase.execute(ctx.db, ctx.config.send.allowlist).entries.map((e) => ({
-          entry: e.entry, kind: e.kind,
-          ...(e.kind === "name" ? { bound_to: e.binding ? { thread_type: e.binding.threadType, zalo_thread_id: e.binding.zaloThreadId, bound_at: timestamp(e.binding.boundAt) } : null } : {}),
-        })),
+        // send.allowlist is imported once into per-conversation modes and no longer read (ADR-0007 §4)
+        send_modes: "Each conversation has its own send mode (send_mode, group_trigger in list_conversations): auto_send = send, "
+          + "draft_only = create_draft only, blocked = nothing. Only the owner changes them.",
       },
       periodic_sync: describePeriodicSync(ctx, s.accounts.some((a) => a.listenerLease?.holderKind === "daemon")),
       // blocks from features sync must not import, composed in bootstrap (the webhook outbox, URL masked)
@@ -231,7 +229,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     let target: SyncTarget;
     if (scope === "conversation") {
       if (!conversation) return fail("scope=conversation cần tham số conversation");
-      const r = resolved(new ResolveConversationUseCase(ctx.db).execute(conversation), "hội thoại", conversation, describeConversation);
+      const r = resolved(new ResolveConversationUseCase(ctx.db, hidden()).execute(conversation), "hội thoại", conversation, describeConversation);
       if ("error" in r) return r.error;
       if (r.value.threadType !== "group") {
         return fail("Zalo Web không có API lịch sử cho hội thoại 1-1; tin 1-1 đến từ listener của daemon (catch_up_messages) hoặc sync_from_phone.", { conversation: describeConversation(r.value) });

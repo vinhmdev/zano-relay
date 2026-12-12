@@ -1,6 +1,7 @@
 import { DatabaseAdapter, type Db } from "../../../../core/database/database_adapter.ts";
 import { ListAccountsUseCase } from "../../../identity/account/index.ts";
 import { MessageRepository } from "../../../messaging/messages/index.ts";
+import { GetSendPolicyUseCase, SendPolicyRuleService } from "../../../messaging/send_policies/index.ts";
 import type { NewMessage } from "../../../sync/ingest/index.ts";
 import { NotificationBatchRepository } from "../adapters/notification_batch_repository.ts";
 import type { NotifySettings } from "../models/notify_settings_model.ts";
@@ -9,7 +10,9 @@ import { NotificationRuleService } from "../services/notification_rule_service.t
 /**
  * The ingest hook: adds each notifiable new message to its conversation's batch, in one short
  * transaction, and does nothing else (no HTTP, no waiting). The delivery loop turns due batches into
- * deliveries. Returns how many messages were added.
+ * deliveries. Returns how many messages were added. Besides the webhook's own rules, the conversation's send mode
+ * filters (ADR-0007 §8.1): nothing from a blocked or hidden conversation or from the owner's "Cloud của tôi"; in a
+ * `mention_only` group only a message that tags the owner opens a batch (@All does not count).
  */
 export class RecordNewMessagesUseCase {
   private readonly db: Db;
@@ -38,15 +41,20 @@ export class RecordNewMessagesUseCase {
   execute(messages: NewMessage[]): number {
     if (messages.length === 0) return 0;
     const t = this.now();
+    const policies = new GetSendPolicyUseCase(this.db);
     return DatabaseAdapter.transaction(this.db, () => {
       let added = 0;
       for (const m of messages) {
         const storedSince = () => this.messages.sourcesSentSince(m.conversationId, m.sentAt);
-        if (!NotificationRuleService.isNotifiable(m, this.settings, this.batches.getBatch(m.conversationId), t, storedSince)) continue;
+        const batch = this.batches.getBatch(m.conversationId);
+        if (!NotificationRuleService.isNotifiable(m, this.settings, batch, t, storedSince)) continue;
         const own = this.ownUid(m.accountId);
+        if (m.threadType === "user" && m.zaloThreadId === own) continue;
+        const mentionsSelf = own !== null && m.mentionUids.includes(own);
+        const policy = policies.execute({ accountId: m.accountId, threadType: m.threadType, zaloThreadId: m.zaloThreadId });
+        if (!SendPolicyRuleService.isPingable(policy, mentionsSelf, (batch?.pendingCount ?? 0) > 0)) continue;
         this.batches.addToBatch({
-          conversationId: m.conversationId, accountId: m.accountId, messageId: m.messageId, sentAt: m.sentAt,
-          mentionsSelf: own !== null && m.mentionUids.includes(own),
+          conversationId: m.conversationId, accountId: m.accountId, messageId: m.messageId, sentAt: m.sentAt, mentionsSelf,
         });
         added++;
       }

@@ -12,4 +12,6 @@ export interface MessageSearchFilter {
   until?: number | null;
   /** relevance = best matches first (bm25), newest = most recent first */
   order?: "relevance" | "newest";
+  /** conversations hidden from agents ("Ẩn khỏi agent"): their messages are never found */
+  hiddenConversationIds?: readonly number[];
 }

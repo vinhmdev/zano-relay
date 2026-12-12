@@ -1,6 +1,7 @@
 import type { ToolTimestamp } from "../../../../shared/mcp/tool_result_service.ts";
 import type { ThreadType } from "../../../../shared/zalo/thread_type_model.ts";
 import type { SessionLostReason } from "../../../identity/session/index.ts";
+import type { GroupTrigger, SendMode } from "../../../messaging/send_policies/index.ts";
 
 /**
  * `zalo.messages`: new messages arrived in one conversation. Ids, counts and times only: the bot
@@ -20,6 +21,10 @@ export interface MessagesNotification {
   last_message_id: number;
   last_sent_at: ToolTimestamp | null;
   mentions_self: boolean;
+  /** the conversation's send mode when the batch closed (ADR-0007 §8.1): auto_send = the agent may send, draft_only = create_draft */
+  send_mode: SendMode;
+  /** groups: mention_only or needs_answer; null for a 1-1 conversation */
+  group_trigger: GroupTrigger | null;
   /** when this notification was created */
   sent_at: string;
   delivery_id: string;

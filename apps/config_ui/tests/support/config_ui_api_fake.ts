@@ -71,6 +71,30 @@ interface InstanceState {
   isSendEnabled: boolean;
   /** the Nháp screen's drafts; the fake changes them as the owner sends or discards */
   drafts: Schemas["Draft"][];
+  /** Quyền gửi: the conversations, their history (newest first) and the defaults, as the owner changes them */
+  policies: Schemas["ConversationPolicyRow"][];
+  policyChanges: Schemas["PolicyChange"][];
+  defaults: Pick<Schemas["SendSettings"], "version" | "default_user_mode" | "default_group_mode" | "default_group_trigger"> | null;
+}
+
+const SEND_MODES: ReadonlyArray<Schemas["SendMode"]> = ["auto_send", "draft_only", "blocked"];
+const GROUP_TRIGGERS: ReadonlyArray<Schemas["GroupTrigger"]> = ["mention_only", "needs_answer"];
+const POLICY_PAGE_SIZE = 50;
+
+/** What one PUT …/policy body asks for, or an error message for a body the real server refuses with 422. */
+function policyWrite(body: unknown): Schemas["ConversationPolicyUpdate"] | string {
+  if (typeof body !== "object" || body === null) return "Yêu cầu không hợp lệ";
+  const write = body as Record<string, unknown>;
+  if (write.version !== null && typeof write.version !== "number") return "version: bắt buộc";
+  if (write.mode !== undefined && write.mode !== null && !SEND_MODES.includes(write.mode as Schemas["SendMode"])) return "mode: không hợp lệ";
+  if (write.group_trigger !== undefined && write.group_trigger !== null && !GROUP_TRIGGERS.includes(write.group_trigger as Schemas["GroupTrigger"])) {
+    return "group_trigger: không hợp lệ";
+  }
+  if (write.is_hidden_from_mcp !== undefined && typeof write.is_hidden_from_mcp !== "boolean") return "is_hidden_from_mcp: không hợp lệ";
+  if (write.mode === undefined && write.group_trigger === undefined && write.is_hidden_from_mcp === undefined) {
+    return "Cần ít nhất một trong mode, group_trigger, is_hidden_from_mcp";
+  }
+  return write as Schemas["ConversationPolicyUpdate"];
 }
 
 const OPEN_DRAFT_STATUSES: ReadonlyArray<Schemas["DraftStatus"]> = ["pending", "approved", "sending"];
@@ -134,6 +158,12 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       phoneRequests: new Map(),
       isSendEnabled: fixture.status?.send.is_send_enabled ?? false,
       drafts: (fixture.drafts ?? []).map((draft) => ({ ...draft })),
+      policies: (fixture.policies ?? []).map((row) => ({ ...row })),
+      policyChanges: (fixture.policyChanges ?? []).map((change) => ({ ...change })),
+      defaults: fixture.status === null ? null : {
+        version: fixture.status.send.version, default_user_mode: fixture.status.send.default_user_mode,
+        default_group_mode: fixture.status.send.default_group_mode, default_group_trigger: fixture.status.send.default_group_trigger,
+      },
     });
   }
 
@@ -263,7 +293,62 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
 
   function sendSettingsView(state: InstanceState): Schemas["SendSettings"] | null {
     const send = state.fixture.status?.send;
-    return send === undefined ? null : { ...send, is_send_enabled: state.isSendEnabled };
+    return send === undefined ? null : { ...send, ...state.defaults, is_send_enabled: state.isSendEnabled };
+  }
+
+  /** GET …/conversations, PUT …/conversations/{id}/policy and GET …/policy-changes (ADR-0007 §6, §12 item 5). */
+  function handlePolicies(method: string, state: InstanceState, rest: string[], body: unknown, url: URL): FakeResponse {
+    const defaults = state.defaults;
+    if (defaults === null) return error(422, "instance_unavailable", "Instance này không mở được.");
+    if (method === "GET" && rest[0] === "policy-changes") {
+      const cursor = Number(url.searchParams.get("cursor") ?? "0");
+      const after = cursor > 0 ? state.policyChanges.filter((change) => (change.id ?? 0) < cursor) : state.policyChanges;
+      const items = after.slice(0, POLICY_PAGE_SIZE);
+      return json(200, { items, next_cursor: after.length > POLICY_PAGE_SIZE ? String(items.at(-1)?.id) : null });
+    }
+    if (method === "GET" && rest.length === 1) {
+      const query = (url.searchParams.get("query") ?? "").trim().toLowerCase();
+      const type = url.searchParams.get("thread_type");
+      const mode = url.searchParams.get("mode");
+      const isHiddenOnly = url.searchParams.get("is_hidden_from_mcp") === "true";
+      const matching = state.policies.filter((row) =>
+        (query === "" || row.name.toLowerCase().includes(query)) && (type === null || row.thread_type === type) && (mode === null || row.mode === mode) &&
+        (!isHiddenOnly || row.is_hidden_from_mcp));
+      const offset = Number(url.searchParams.get("cursor") ?? "0");
+      const items = matching.slice(offset, offset + POLICY_PAGE_SIZE);
+      return json(200, { items, total: matching.length, next_cursor: offset + POLICY_PAGE_SIZE < matching.length ? String(offset + POLICY_PAGE_SIZE) : null });
+    }
+    const row = state.policies.find((candidate) => candidate.conversation_id === Number(rest[1]));
+    if (row === undefined) return error(404, "not_found", "Không thấy hội thoại này.");
+    if (method !== "PUT" || rest[2] !== "policy") return error(404, "not_found", "Không có đường dẫn này trong bản giả lập.");
+    const write = policyWrite(body);
+    if (typeof write === "string") return error(422, "invalid_request", write);
+    if (write.group_trigger !== undefined && row.thread_type !== "group") return error(422, "invalid_request", "group_trigger: chỉ dùng cho nhóm");
+    if (write.version !== (row.version ?? null)) return error(409, "version_conflict", "Quyền gửi của hội thoại này vừa đổi ở nơi khác.");
+    const before = { mode: row.is_explicit ? row.mode : null, group_trigger: row.is_trigger_explicit === true ? row.group_trigger : null, is_hidden_from_mcp: row.is_hidden_from_mcp };
+    const defaultMode = row.thread_type === "group" ? defaults.default_group_mode : defaults.default_user_mode;
+    if (write.mode !== undefined) Object.assign(row, { mode: write.mode ?? defaultMode, is_explicit: write.mode !== null });
+    if (write.group_trigger !== undefined) {
+      Object.assign(row, { group_trigger: write.group_trigger ?? defaults.default_group_trigger, is_trigger_explicit: write.group_trigger !== null });
+    }
+    if (write.is_hidden_from_mcp !== undefined) row.is_hidden_from_mcp = write.is_hidden_from_mcp;
+    const after = { mode: row.is_explicit ? row.mode : null, group_trigger: row.is_trigger_explicit === true ? row.group_trigger : null, is_hidden_from_mcp: row.is_hidden_from_mcp };
+    const isStillOwn = row.is_explicit || row.is_trigger_explicit === true || row.is_hidden_from_mcp;
+    row.version = isStillOwn ? (row.version ?? 0) + 1 : null;
+    let discarded = 0;
+    if (row.mode === "blocked" && before.mode !== "blocked") {
+      for (const draft of state.drafts) {
+        if (draft.conversation_id !== row.conversation_id || draft.status !== "pending") continue;
+        Object.assign(draft, { status: "discarded", discard_reason: "blocked", decided_at: now(), version: draft.version + 1 });
+        discarded += 1;
+      }
+    }
+    const nextId = Math.max(0, ...state.policyChanges.map((change) => change.id ?? 0)) + 1;
+    state.policyChanges.unshift({
+      id: nextId, subject: "conversation_policy", thread_type: row.thread_type, zalo_thread_id: row.zalo_thread_id, target_label: row.name,
+      before, after, changed_by: "owner_ui", changed_at: now(),
+    });
+    return json(200, { ...row, discarded_draft_count: discarded });
   }
 
   /** pending_draft_count as the server counts it: the drafts still waiting (the fixture's number when it has none). */
@@ -330,8 +415,29 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
     if (route === "GET send-settings") return json(200, sendSettingsView(state));
     if (route === "PUT send-settings") {
       const update = body as Partial<Schemas["SendSettingsUpdate"]> | undefined;
-      if (typeof update?.is_send_enabled !== "boolean") return error(422, "invalid_request", "Yêu cầu không hợp lệ: is_send_enabled phải là true hoặc false");
-      state.isSendEnabled = update.is_send_enabled;
+      const isDefaults = update?.default_user_mode !== undefined || update?.default_group_mode !== undefined || update?.default_group_trigger !== undefined;
+      if (typeof update?.is_send_enabled !== "boolean" && !isDefaults) {
+        return error(422, "invalid_request", "Yêu cầu không hợp lệ: cần is_send_enabled hoặc chế độ mặc định");
+      }
+      if (isDefaults) {
+        if (state.defaults === null) return error(409, "refused", "Chưa có tài khoản nào đăng nhập.");
+        if (update.version !== state.defaults.version) return error(409, "version_conflict", "Chế độ mặc định vừa đổi ở nơi khác.");
+        const before = { ...state.defaults };
+        const next = {
+          version: state.defaults.version + 1,
+          default_user_mode: update.default_user_mode ?? state.defaults.default_user_mode,
+          default_group_mode: update.default_group_mode ?? state.defaults.default_group_mode,
+          default_group_trigger: update.default_group_trigger ?? state.defaults.default_group_trigger,
+        };
+        state.defaults = next;
+        for (const row of state.policies) {
+          if (!row.is_explicit) row.mode = row.thread_type === "group" ? next.default_group_mode : next.default_user_mode;
+          if (row.thread_type === "group" && row.is_trigger_explicit !== true) row.group_trigger = next.default_group_trigger;
+        }
+        const nextId = Math.max(0, ...state.policyChanges.map((change) => change.id ?? 0)) + 1;
+        state.policyChanges.unshift({ id: nextId, subject: "send_policy_defaults", before, after: next, changed_by: "owner_ui", changed_at: now() });
+      }
+      if (typeof update.is_send_enabled === "boolean") state.isSendEnabled = update.is_send_enabled;
       return json(200, sendSettingsView(state));
     }
     if (route === "GET login") return json(200, loginState(state));
@@ -430,6 +536,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
     }
     if (route === "GET ping-targets") return json(200, fixture.pingTargets);
     if (rest[0] === "drafts") return handleDrafts(method, state, rest, body, url);
+    if (rest[0] === "conversations" || rest[0] === "policy-changes") return handlePolicies(method, state, rest, body, url);
     return error(404, "not_found", "Không có đường dẫn này trong bản giả lập.");
   }
 

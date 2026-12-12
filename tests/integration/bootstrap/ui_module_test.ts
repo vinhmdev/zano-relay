@@ -237,7 +237,7 @@ test("send switch (ADR-0010): GET shows send.enabled as the file says now; PUT w
     assert.equal((await s.api("PUT", "/instances/default/send-settings", { is_send_enabled: true, version: 0 })).status, 200);
     assert.equal(fs.statSync(CONFIG).mtimeMs, mtime);
 
-    for (const body of [{}, { is_send_enabled: "yes" }, { is_send_enabled: true, default_user_mode: "draft_only" }, { is_send_enabled: true, version: 3 }, { is_mcp_send_enabled: true }]) {
+    for (const body of [{}, { is_send_enabled: "yes" }, { is_send_enabled: true, default_user_mode: "draft_only" }, { default_group_mode: "sometimes", version: 0 }, { is_mcp_send_enabled: true }]) {
       const r = await s.api("PUT", "/instances/default/send-settings", body);
       assert.equal(r.status, 422, JSON.stringify(body));
       assert.equal(r.json?.error?.code, "invalid_request");
@@ -790,7 +790,7 @@ test("status, sync runs, phone sync queued for the daemon, ping targets and agen
     assert.equal(status.json?.daemon?.state, "waiting", "launchd runs it but it holds no lease");
     assert.equal(status.json?.is_draft_feature_ready, true);
     assert.equal(status.json?.pending_draft_count, 0);
-    assert.equal(status.json?.send?.source, "config");
+    assert.equal(status.json?.send?.source, "database", "the defaults come from the database since per-conversation modes");
     assert.equal(status.json?.webhook?.url_masked, "https://hooks.example.com/…abcd");
 
     // the daemon holds the listener: a phone sync is queued for it, and another one is refused while it waits

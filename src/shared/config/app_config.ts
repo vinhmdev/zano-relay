@@ -410,11 +410,10 @@ send:
   enabled: false
   # Khi true: kiểm tra mọi thứ, ghi nhật ký send_attempts nhưng KHÔNG gửi thật.
   dry_run: true
-  # Chỉ được gửi tới các hội thoại này. Danh sách rỗng = không được gửi tới ai.
-  # NÊN DÙNG zalo_thread_id (xem list_conversations), nhất là với nhóm: tên do người khác đặt và đổi được.
-  # conversation_id (số dòng của một DB) KHÔNG được nhận. Tên chỉ được chấp nhận khi đúng một hội thoại mang
-  # tên đó (thêm "user:" / "group:" để chọn loại); lần đầu dùng, tên được ghi cố định vào zalo_thread_id
-  # (bảng allowlist_bindings, mọi tiến trình dùng chung). Xem / ghi lại: ${NPX_COMMAND} allowlist [--reset "<mục>"].
+  # Quyền gửi theo từng hội thoại (Cho phép, Chỉ nháp, Chặn, Ẩn khỏi agent) nằm trong cơ sở dữ liệu: đặt ở mục
+  # Quyền gửi của trang cấu hình hoặc bằng ${NPX_COMMAND} policy. Mặc định: mọi hội thoại Chỉ nháp, nhóm chỉ khi
+  # được tag. allowlist chỉ còn để nâng cấp: lần đầu chạy bản mới, mỗi mục thành Cho phép (nhóm: Khi cần trả lời),
+  # rồi không đọc nữa. Mục là zalo_thread_id, hoặc tên khi đúng một hội thoại mang tên đó ("user:" / "group:").
   allowlist: []
   #  - "4001000000000000501"      # zalo_thread_id; với nhóm luôn dùng cách này
   #  - "user:Nguyễn Văn A"

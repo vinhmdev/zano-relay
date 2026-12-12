@@ -22,10 +22,20 @@ export class ListDraftsUseCase {
     this.messages = new MessageRepository(db, now);
   }
 
-  execute(f: { view: DraftListView | null; statuses: DraftListFilter["statuses"]; conversationId: number | null; afterId: number | null; limit: number }): DraftView[] {
+  execute(f: {
+    view: DraftListView | null; statuses: DraftListFilter["statuses"]; conversationId: number | null; afterId: number | null; limit: number;
+    hiddenConversationIds?: readonly number[];
+  }): DraftView[] {
     const statuses = f.statuses ?? (f.view === "open" ? DraftRuleService.OPEN_STATUSES : f.view === "closed" ? CLOSED_STATUSES : null);
     const order = f.view === "closed" ? "desc" : "asc";
-    return this.drafts.list({ statuses, conversationId: f.conversationId, order, afterId: f.afterId, limit: f.limit }).map((d) => this.view(d));
+    return this.drafts.list({ statuses, conversationId: f.conversationId, order, afterId: f.afterId, limit: f.limit, hiddenConversationIds: f.hiddenConversationIds ?? [] })
+      .map((d) => this.view(d));
+  }
+
+  /** One draft, or null when it does not exist or its conversation is in `hidden` (hidden from agents). */
+  get(id: number, hidden: ReadonlySet<number> = new Set()): Draft | null {
+    const d = this.drafts.get(id);
+    return d && (d.conversationId === null || !hidden.has(d.conversationId)) ? d : null;
   }
 
   view(draft: Draft): DraftView {

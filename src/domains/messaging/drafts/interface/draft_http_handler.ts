@@ -66,8 +66,8 @@ const outboundOf = (ctx: UiInstanceContext): ExecuteOutboundActionUseCase => new
   turnOnHint: { page: ProductNameConfig.cliCommandForConfig("web", ctx.config), cli: ProductNameConfig.cliCommandForConfig("config send on", ctx.config) },
   maxFileBytes: ctx.config.media.maxBytes, log: ctx.log, now: ctx.now, zalo: ctx.zalo,
   pacer: (uid) => new SharedPacingAdapter(ctx.db, `zalo:${uid}`, ctx.config.pacing.minDelayMs),
-  // the owner's approval does not read the agents' allowlist, and a draft is text only (no upload needs the listener)
-  allowed: () => ({ zaloThreadIds: new Set<string>() }), listenerReady: () => false,
+  // a draft is text only: no upload needs the listener
+  listenerReady: () => false,
 });
 
 /**

@@ -4,12 +4,13 @@ import { ListAllowlistBindingsUseCase } from "../usecases/list_allowlist_binding
 import { ResetAllowlistBindingUseCase } from "../usecases/reset_allowlist_binding_usecase.ts";
 
 /**
- * `allowlist`: show what each send.allowlist entry matches, and reset name bindings. Reset is CLI
- * only: an agent must never be able to re-bind a name to a conversation that was renamed into it.
+ * `allowlist`: show what each send.allowlist entry matched, and reset name bindings. Since per-conversation send modes the
+ * list is read once, at the upgrade, into Cho phép rows (ADR-0007 §4); `policy` is where modes change. Reset is CLI only:
+ * an agent must never be able to re-bind a name to a conversation that was renamed into it.
  */
 function register(program: Command, deps: CliDeps): void {
   program.command("allowlist")
-    .description("Xem send.allowlist khớp hội thoại nào (tên được ghi cố định vào zalo_thread_id lần đầu dùng); --reset để ghi lại")
+    .description("Xem send.allowlist cũ khớp hội thoại nào (chỉ nhập một lần thành Cho phép khi nâng cấp; đổi quyền gửi bằng lệnh policy)")
     .option("--reset <entry>", "xoá ràng buộc của một mục tên (lần gửi sau sẽ tìm lại theo tên)")
     .option("--reset-all", "xoá mọi ràng buộc tên")
     .option("--json", "xuất JSON")
@@ -26,7 +27,8 @@ function register(program: Command, deps: CliDeps): void {
           deps.out(JSON.stringify(s, null, 2));
           return;
         }
-        if (s.entries.length === 0) deps.out("send.allowlist rỗng: không gửi được tới hội thoại nào.");
+        deps.out("send.allowlist chỉ được nhập một lần thành chế độ Cho phép khi nâng cấp; xem và đổi quyền gửi bằng lệnh policy list / policy set.");
+        if (s.entries.length === 0) deps.out("send.allowlist rỗng.");
         for (const e of s.entries) {
           const what = e.kind === "zalo_thread_id" ? "zalo_thread_id"
             : e.binding ? `→ ${e.binding.threadType} ${e.binding.zaloThreadId} ("${e.binding.boundName}", ghi lúc ${new Date(e.binding.boundAt).toISOString()})`

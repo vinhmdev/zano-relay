@@ -17,10 +17,11 @@ import { MessageMapper } from "../../../src/domains/messaging/messages/index.ts"
 import { ListenerLeaseRepository } from "../../../src/domains/sync/listener_leases/index.ts";
 import { SyncRunRepository } from "../../../src/domains/sync/sync_runs/index.ts";
 import { IngestPayloadUseCase } from "../../../src/domains/sync/ingest/index.ts";
-import { FRIEND_A, FRIEND_B, GROUP_ID, MSG, OWN_ID, phoneSync, STRANGER, T0, userMsg } from "../../fixtures/zalo_payload_fixture.ts";
+import { FRIEND_A, FRIEND_B, GROUP_ID, groupMsg, MSG, OWN_ID, phoneSync, STRANGER, T0, userMsg } from "../../fixtures/zalo_payload_fixture.ts";
 import { count, memoryDb, one, tempDir } from "../../support/database_fixture.ts";
 import { isolatedHome } from "../../support/home_fixture.ts";
 import { callTool, connectInMemory, loadTestConfig, photoAt, SEND_ON, seedArchive, testContext } from "../../support/mcp_fixture.ts";
+import { setPolicy } from "../../support/send_policy_fixture.ts";
 import { localOnly, startMediaServer } from "../../support/media_server_fixture.ts";
 
 isolatedHome();
@@ -44,6 +45,14 @@ async function setup(yaml = "", extraMessages: Parameters<typeof seedArchive>[1]
   const client = await connectInMemory(t.ctx);
   return { ...t, db, accountId, config, mcp: client, dir: tmp.dir, done: async () => { await client.close(); db.close(); tmp.cleanup(); } };
 }
+
+/** A group message from Lê Khách a minute ago: a group write may answer only a message of the last 24 h (in_response_to). */
+const recentGroupMessage = () => groupMsg("8000000000198", { uidFrom: STRANGER, dName: "Lê Khách", content: "Tối nay mấy giờ họp?", ts: String(Date.now() - 60_000) });
+
+/** A group message from a minute ago that tags the owner: the default group trigger (mention_only) lets agents answer it. */
+const recentOwnerTag = () => groupMsg("8000000000197", {
+  uidFrom: FRIEND_A, content: "@Chủ Tài Khoản tối nay về không?", ts: String(Date.now() - 60_000), mentions: [{ uid: OWN_ID, pos: 0, len: 14, type: 0 }],
+});
 
 /** Some fields of a tool result object, for one deepEqual. */
 function pick(o: unknown, ...keys: string[]): Record<string, unknown> {
@@ -453,23 +462,30 @@ describe("MCP write tools: the send switch (send.enabled, re-read on every write
   });
 });
 
-describe("MCP write tools: allowlist, dry run, limits, audit, pacing", () => {
-  test("not allow-listed → refused and audited; nothing sent", async () => {
+describe("MCP write tools: send modes, dry run, limits, audit, pacing", () => {
+  test("a draft_only conversation (the default) → refused with a pointer to create_draft and audited; nothing sent", async () => {
     const s = await setup(SEND_ON(["Nguyễn Văn Đạt"]));
     try {
       const r = await callTool(s.mcp, "send_message", { conversation: "Trần Thị Bích", text: "xin chào" });
       assert.equal(r.isError, true);
       assert.equal(r.data.status, "refused");
-      assert.match(String(r.data.reason), /allowlist/);
+      assert.match(String(r.data.reason), /chế độ Chỉ nháp: agent không gửi thẳng được\. Gọi create_draft/);
       assert.equal(s.client.count("sendMessage"), 0);
       assert.equal(count(s.db, "send_attempts", "status = 'refused' AND action = 'send_message'"), 1);
+      // react, recall and mark-read are not drafts: refused in draft_only with their own words
+      const react = await callTool(s.mcp, "react_to_message", { message: "8000000000001", reaction: "heart" });
+      assert.equal(react.data.status, "sent", "Nguyễn Văn Đạt came from the allowlist: Cho phép");
+      const read = await callTool(s.mcp, "mark_conversation_read", { conversation: "Trần Thị Bích" });
+      assert.match(String(read.data.reason), /chỉ được tạo nháp tin nhắn \(create_draft\), không đánh dấu đã đọc/);
       // an unresolvable target is audited too
       await callTool(s.mcp, "send_message", { conversation: "không tồn tại", text: "x" });
       assert.equal(count(s.db, "send_attempts", "status = 'refused' AND account_id IS NULL"), 1);
-      // the name entry is now bound for every process, and get_sync_status shows it (review round 2, plausible 1)
+      // the allowlist was imported once as Cho phép rows; get_sync_status points at the modes instead of listing it
+      assert.deepEqual(s.db.prepare("SELECT zalo_thread_id, mode, updated_by FROM conversation_policies").all().map((r) => ({ ...r })),
+        [{ zalo_thread_id: FRIEND_A, mode: "auto_send", updated_by: "import" }]);
       const st = await callTool(s.mcp, "get_sync_status");
-      const allow = (st.data.send as { allowlist: Array<{ entry: string; kind: string; bound_to: { thread_type: string; zalo_thread_id: string } | null }> }).allowlist;
-      assert.deepEqual(allow.map((e) => [e.entry, e.kind, e.bound_to?.zalo_thread_id ?? null]), [["Nguyễn Văn Đạt", "name", "7001000000000000101"]]);
+      assert.match(String((st.data.send as { send_modes: string }).send_modes), /draft_only = create_draft only/);
+      assert.equal((st.data.send as { allowlist?: unknown }).allowlist, undefined);
     } finally {
       await s.done();
     }
@@ -568,7 +584,7 @@ describe("MCP write tools: allowlist, dry run, limits, audit, pacing", () => {
   });
 
   test("react_to_message, mark_conversation_read and group mentions use the stored payloads", async () => {
-    const s = await setup(SEND_ON(["Nguyễn Văn Đạt", "Gia đình 🏡"]));
+    const s = await setup(SEND_ON(["Nguyễn Văn Đạt", "Gia đình 🏡"]), [recentGroupMessage(), recentOwnerTag()]);
     try {
       const r = await callTool(s.mcp, "react_to_message", { message: "8000000000001", reaction: "heart" });
       assert.equal(r.data.status, "sent");
@@ -577,11 +593,15 @@ describe("MCP write tools: allowlist, dry run, limits, audit, pacing", () => {
       assert.equal(read.data.status, "sent");
       const seen = (s.client.calls.find((c) => c.method === "sendSeenEvent")?.args[0] as Array<{ msgId: string; idTo: string }>)[0];
       assert.equal(seen?.msgId, "8000000000001");
-      const mention = await callTool(s.mcp, "send_message", { conversation: "Gia đình 🏡", text: "@Lê Khách tối nay 7h", mentions: ["Lê Khách"] });
-      assert.equal(mention.data.status, "sent");
+      // a group send answers a message (in_response_to) that tags the owner
+      const mention = await callTool(s.mcp, "send_message", { conversation: "Gia đình 🏡", text: "@Lê Khách tối nay 7h", mentions: ["Lê Khách"], in_response_to: "8000000000197" });
+      assert.equal(mention.data.status, "sent", String(mention.data.reason));
       const content = s.client.calls.filter((c) => c.method === "sendMessage").at(-1)?.args[0] as { mentions: Array<{ pos: number; len: number }> };
       assert.deepEqual(content.mentions, [{ uid: "7001000000000000909", pos: 0, len: "@Lê Khách".length }]);
-      const badMention = await callTool(s.mcp, "send_message", { conversation: "Gia đình 🏡", text: "không có tag", mentions: ["Lê Khách"] });
+      // owner answer 5: a group message that does not tag the owner lets an agent only draft, even in Cho phép
+      const untagged = await callTool(s.mcp, "send_message", { conversation: "Gia đình 🏡", text: "7h nhé", in_response_to: "8000000000198" });
+      assert.match(String(untagged.data.reason), /không tag chủ tài khoản nên agent chỉ được tạo nháp/);
+      const badMention = await callTool(s.mcp, "send_message", { conversation: "Gia đình 🏡", text: "không có tag", mentions: ["Lê Khách"], in_response_to: "8000000000197" });
       assert.equal(badMention.data.status, "refused");
     } finally {
       await s.done();
@@ -651,7 +671,7 @@ describe("MCP write tools: allowlist, dry run, limits, audit, pacing", () => {
     // 1×1 GIF89a
     fs.writeFileSync(path.join(uploads, "a.gif"), Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64"));
     const yaml = SEND_ON(["Nguyễn Văn Đạt", "Gia đình 🏡"], `  upload_dirs: [${JSON.stringify(uploads)}]\n`).replace("per_minute: 3", "per_minute: 2");
-    const s = await setup(yaml);
+    const s = await setup(yaml, [recentGroupMessage(), recentOwnerTag()]);
     try {
       // review plausible 5: no listener needed, dimensions probed
       const gif = await callTool(s.mcp, "send_image", { conversation: "nguyen van dat", path: path.join(uploads, "a.gif") });
@@ -666,23 +686,99 @@ describe("MCP write tools: allowlist, dry run, limits, audit, pacing", () => {
       // refused row does not use up the per-minute slot
       const real = s.client.ownId;
       (s.client as { ownId: string }).ownId = "7999999999999999999";
-      const wrong = await callTool(s.mcp, "send_message", { conversation: "Gia đình 🏡", text: "x" });
+      const wrong = await callTool(s.mcp, "send_message", { conversation: "Gia đình 🏡", text: "x", in_response_to: "8000000000197" });
       (s.client as { ownId: string }).ownId = real;
       assert.equal(wrong.data.status, "refused");
       assert.match(String(wrong.data.reason), /tài khoản Zalo khác/);
 
       // mention boundary: "@Lê Khácha" is not the name "Lê Khách"; the same name twice tags both places
       const text = "@Lê Khácha ơi, @Lê Khách và @Lê Khách";
-      const m = await callTool(s.mcp, "send_message", { conversation: "Gia đình 🏡", text, mentions: ["Lê Khách", "Lê Khách"] });
+      const m = await callTool(s.mcp, "send_message", { conversation: "Gia đình 🏡", text, mentions: ["Lê Khách", "Lê Khách"], in_response_to: "8000000000197" });
       assert.equal(m.data.status, "sent", String(m.data.reason));
       const content = s.client.calls.filter((c) => c.method === "sendMessage").at(-1)?.args[0] as { mentions: Array<{ pos: number; len: number }> };
       const first = text.indexOf("@Lê Khách ");
       assert.deepEqual(content.mentions.map((x) => x.pos), [first, text.lastIndexOf("@Lê Khách")]);
-      const only = await callTool(s.mcp, "send_message", { conversation: "Gia đình 🏡", text: "@Lê Khácha thôi", mentions: ["Lê Khách"] });
+      const only = await callTool(s.mcp, "send_message", { conversation: "Gia đình 🏡", text: "@Lê Khácha thôi", mentions: ["Lê Khách"], in_response_to: "8000000000197" });
       assert.equal(only.data.status, "refused");
     } finally {
       await s.done();
       tmp.cleanup();
+    }
+  });
+});
+
+describe("send modes in the MCP tools (ADR-0007 §6, owner answer 7)", () => {
+  test("Ẩn khỏi agent: every read tool, search, range, stats and list treats the conversation as missing; writes and drafts are refused as not found; contacts stay", async () => {
+    const s = await setup(SEND_ON(["Gia đình 🏡"]), [recentOwnerTag()]);
+    try {
+      // a draft made before the owner hid the group: no longer listed to agents
+      const before = await callTool(s.mcp, "create_draft", { conversation: "Gia đình 🏡", text: "dạ", reason: "r", in_response_to: "8000000000197" });
+      assert.equal(before.isError, false, JSON.stringify(before.data));
+      setPolicy(s.db, GROUP_ID, { isHiddenFromMcp: true });
+      const leaks = (r: { data: Record<string, unknown> }): boolean => JSON.stringify(r.data).includes(GROUP_ID) || JSON.stringify(r.data).includes("Gia đình");
+      const reads: Array<[string, Record<string, unknown>]> = [
+        ["list_conversations", {}], ["search_messages", { query: "họp" }], ["search_messages", { query: "vâng" }], ["list_groups", {}],
+        ["list_messages_in_range", { since: "2026-11-30" }], ["list_active_conversations", { since: "2026-11-30" }], ["get_stats", {}],
+        ["list_attachments", {}], ["list_drafts", {}], ["list_drafts", { view: "closed" }],
+      ];
+      for (const [tool, args] of reads) {
+        const r = await callTool(s.mcp, tool, args);
+        assert.equal(r.isError, false, `${tool}: ${JSON.stringify(r.data)}`);
+        assert.equal(leaks(r), false, `${tool} must not show the hidden group: ${JSON.stringify(r.data)}`);
+      }
+      for (const [tool, args] of [
+        ["get_messages", { conversation: "Gia đình 🏡" }], ["get_messages", { conversation: GROUP_ID }], ["get_message", { message: "8000000000101" }],
+        ["get_group_members", { group: "Gia đình 🏡" }], ["list_attachments", { conversation: "Gia đình 🏡" }],
+      ] as const) {
+        const r = await callTool(s.mcp, tool, args);
+        assert.equal(r.isError, true, `${tool} ${JSON.stringify(args)}`);
+        assert.equal(leaks({ data: { error: String(r.data.error).replace(/"Gia đình 🏡"|4001000000000000501/g, "") } }), false);
+      }
+      const draft = await callTool(s.mcp, "create_draft", { conversation: "Gia đình 🏡", text: "x", reason: "r", in_response_to: "8000000000197" });
+      assert.equal(draft.isError, true);
+      const send = await callTool(s.mcp, "send_message", { conversation: "Gia đình 🏡", text: "x", in_response_to: "8000000000197" });
+      assert.deepEqual(send.data, { error: "Không tìm thấy hội thoại \"Gia đình 🏡\"", not_found: true }, "the same answer as a conversation that does not exist");
+      assert.equal(count(s.db, "send_attempts", "status = 'refused' AND account_id IS NULL AND action = 'send_message'"), 1, "audited like an unknown target");
+      assert.equal(s.client.count("sendMessage"), 0);
+      // contacts are people, not conversations: still listed (ADR-0007 §6 as built)
+      const contacts = await callTool(s.mcp, "list_contacts", {});
+      assert.ok(JSON.stringify(contacts.data).includes("Lê Khách"));
+      // shown again once the owner unhides it, with its mode
+      setPolicy(s.db, GROUP_ID, { isHiddenFromMcp: false });
+      const list = await callTool(s.mcp, "list_conversations", {});
+      const group = (list.data.conversations as Array<{ zalo_thread_id: string; send_mode: string; group_trigger?: string }>).find((c) => c.zalo_thread_id === GROUP_ID);
+      assert.deepEqual([group?.send_mode, group?.group_trigger], ["auto_send", "needs_answer"]);
+    } finally {
+      await s.done();
+    }
+  });
+
+  test("Chặn: agents still read, but send, react, mark read and drafts are refused; the owner's own Cloud is never written by an agent", async () => {
+    const s = await setup(SEND_ON(["Nguyễn Văn Đạt"]), [userMsg("8000000000401", { uidFrom: "0", idTo: OWN_ID, content: "ghi chú", ts: String(Date.now() - 60_000) })]);
+    try {
+      setPolicy(s.db, FRIEND_A, { mode: "blocked" });
+      const read = await callTool(s.mcp, "get_messages", { conversation: "nguyen van dat" });
+      assert.equal(read.isError, false);
+      const list = await callTool(s.mcp, "list_conversations", {});
+      assert.equal((list.data.conversations as Array<{ zalo_thread_id: string; send_mode: string }>).find((c) => c.zalo_thread_id === FRIEND_A)?.send_mode, "blocked");
+      for (const [tool, args] of [
+        ["send_message", { conversation: "nguyen van dat", text: "x" }], ["react_to_message", { message: "8000000000001", reaction: "heart" }],
+        ["mark_conversation_read", { conversation: "nguyen van dat" }],
+      ] as const) {
+        const r = await callTool(s.mcp, tool, args);
+        assert.equal(r.data.status, "refused", tool);
+        assert.match(String(r.data.reason), /chế độ Chặn/, tool);
+      }
+      const draft = await callTool(s.mcp, "create_draft", { conversation: "nguyen van dat", text: "x", reason: "r" });
+      assert.match(String(draft.data.error ?? draft.data.reason), /chế độ Chặn/);
+      // the owner's Cloud, even set to Cho phép
+      setPolicy(s.db, OWN_ID, { mode: "auto_send" });
+      const cloud = await callTool(s.mcp, "send_message", { conversation: OWN_ID, text: "x" });
+      assert.equal(cloud.data.status, "refused");
+      assert.match(String(cloud.data.reason), /Cloud của tôi/);
+      assert.equal(s.client.count("sendMessage"), 0);
+    } finally {
+      await s.done();
     }
   });
 });
@@ -1464,10 +1560,12 @@ describe("MCP draft tools (ADR-0007 §7.1)", () => {
   });
 
   test("list_drafts pages with a cursor and filters by conversation and status; an agent's own send is audited as origin mcp", async () => {
-    const s = await setup(SEND_ON(["Nguyễn Văn Đạt"]));
+    const s = await setup(SEND_ON(["Nguyễn Văn Đạt"]), [recentOwnerTag()]);
     try {
       for (const [conversation, text] of [["nguyen van dat", "a"], ["gia dinh", "b"], ["nguyen van dat", "c"]]) {
-        assert.equal((await callTool(s.mcp, "create_draft", { conversation, text, reason: "r" })).isError, false);
+        const anchor = conversation === "gia dinh" ? { in_response_to: "8000000000197" } : {};
+        const r = await callTool(s.mcp, "create_draft", { conversation, text, reason: "r", ...anchor });
+        assert.equal(r.isError, false, JSON.stringify(r.data));
       }
       const first = await callTool(s.mcp, "list_drafts", { limit: 2 });
       assert.deepEqual((first.data.drafts as Array<{ text: string }>).map((d) => d.text), ["a", "b"]);

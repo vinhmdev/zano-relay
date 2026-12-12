@@ -51,6 +51,8 @@ function imageContent(ctx: McpToolContext, media: DownloadAttachmentUseCase, f: 
 
 /** MCP tools list_attachments, get_attachment, download_media. */
 function register(server: McpServer, ctx: McpToolContext): void {
+  // conversations the owner hid from agents ("Ẩn khỏi agent") are treated as missing by every read
+  const hidden = (): ReadonlySet<number> => ctx.hiddenConversationIds?.() ?? new Set<number>();
   server.registerTool("list_attachments", {
     title: "List attachments",
     description: "Liệt kê ảnh, tệp, video, ghi âm đã nhận/gửi. Lists stored attachments (newest first) of one conversation, one message "
@@ -71,12 +73,12 @@ function register(server: McpServer, ctx: McpToolContext): void {
     let conversationId: number | null = null;
     let messageId: number | null = null;
     if (conversation) {
-      const r = resolved(new ResolveConversationUseCase(ctx.db).execute(conversation), "hội thoại", conversation, describeConversation);
+      const r = resolved(new ResolveConversationUseCase(ctx.db, hidden()).execute(conversation), "hội thoại", conversation, describeConversation);
       if ("error" in r) return r.error;
       conversationId = r.value.id;
     }
     if (message) {
-      const r = resolved(new GetMessageUseCase(ctx.db).execute(message), "tin nhắn", message, describeMessage);
+      const r = resolved(new GetMessageUseCase(ctx.db, hidden()).execute(message), "tin nhắn", message, describeMessage);
       if ("error" in r) return r.error;
       messageId = r.value.id;
     }
@@ -84,7 +86,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     const media = useCase(ctx);
     const rows = media.listAttachments({
       conversationId, messageId, kinds: kinds ?? null, since: since === undefined ? null : TimeService.parseTime(since),
-      until: until === undefined ? null : TimeService.parseTime(until), limit: limit + 1, offset,
+      until: until === undefined ? null : TimeService.parseTime(until), limit: limit + 1, offset, hiddenConversationIds: [...hidden()],
     });
     return ok({
       attachments: rows.slice(0, limit).map((a) => {
@@ -107,7 +109,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     },
     annotations: DOWNLOAD,
   }, async ({ message, ordinal, download }) => {
-    const r = resolved(new GetMessageUseCase(ctx.db).execute(message), "tin nhắn", message, describeMessage);
+    const r = resolved(new GetMessageUseCase(ctx.db, hidden()).execute(message), "tin nhắn", message, describeMessage);
     if ("error" in r) return r.error;
     const media = useCase(ctx);
     const a = media.getAttachment(r.value.id, ordinal);
@@ -149,13 +151,13 @@ function register(server: McpServer, ctx: McpToolContext): void {
     const media = useCase(ctx);
     if (message !== undefined) {
       if (since !== undefined || until !== undefined || kinds !== undefined) return fail("since/until/kinds chỉ dùng với conversation");
-      const r = resolved(new GetMessageUseCase(ctx.db).execute(message), "tin nhắn", message, describeMessage);
+      const r = resolved(new GetMessageUseCase(ctx.db, hidden()).execute(message), "tin nhắn", message, describeMessage);
       if ("error" in r) return r.error;
       outcomes = ordinal === undefined ? await media.executeAll(r.value.id) : [await media.execute(r.value.id, ordinal)];
       if (outcomes.length === 0) return fail(`Tin nhắn ${r.value.id} không có tệp nào tải được`, { not_found: true });
       summary = { message_id: r.value.id };
     } else {
-      const c = resolved(new ResolveConversationUseCase(ctx.db).execute(conversation as string), "hội thoại", conversation as string, describeConversation);
+      const c = resolved(new ResolveConversationUseCase(ctx.db, hidden()).execute(conversation as string), "hội thoại", conversation as string, describeConversation);
       if ("error" in c) return c.error;
       const from = since === undefined ? null : TimeService.parseTime(since);
       const to = until === undefined ? null : TimeService.parseTime(until);

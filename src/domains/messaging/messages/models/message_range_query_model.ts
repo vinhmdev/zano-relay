@@ -17,4 +17,6 @@ export interface MessageRangeQuery {
   limit: number;
   /** the last row of the previous page */
   after: { sentAt: number; id: number } | null;
+  /** conversations hidden from agents ("Ẩn khỏi agent"): their messages are left out */
+  hiddenConversationIds?: readonly number[];
 }

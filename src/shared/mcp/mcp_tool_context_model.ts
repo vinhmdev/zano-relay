@@ -46,6 +46,15 @@ export interface McpToolContext {
   /** send_file's wait for Zalo's upload confirmation. Production leaves it unset (2 minutes); tests shorten it. */
   readonly uploadTimeoutMs?: number;
   /**
+   * The conversations (local ids) the owner hid from agents ("Ẩn khỏi agent", messaging/send_policies): every read tool
+   * treats them as missing. Read from the database on every call; composed in bootstrap. Unset: none hidden.
+   */
+  hiddenConversationIds?(): ReadonlySet<number>;
+  /** The same conversations by Zalo thread id (a group's is its Zalo group id), for directory tools that list groups. */
+  hiddenZaloThreadIds?(): ReadonlySet<string>;
+  /** A conversation's send mode and group trigger as agents may see them (ADR-0007 §6); composed in bootstrap. */
+  sendPolicyOf?(c: { accountId: number; threadType: "user" | "group"; zaloThreadId: string }): { sendMode: string; groupTrigger: string | null };
+  /**
    * Extra top-level blocks of `get_sync_status` from features the sync domain must not import (the
    * webhook outbox, ADR-0004). Composed in bootstrap; read-only.
    */

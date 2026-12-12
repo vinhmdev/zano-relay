@@ -27,6 +27,9 @@ export interface MockInstanceFixture {
   pingTargets: { items: Schemas["PingTarget"][]; upcoming_kinds: Array<"claude_code_channel" | "api_key_runner"> };
   /** the Nháp screen's drafts (ADR-0007 §7.5), open and closed */
   drafts?: Schemas["Draft"][];
+  /** the Quyền gửi screen's conversations (ADR-0007 §6, §12 item 5) and its history, newest first */
+  policies?: Schemas["ConversationPolicyRow"][];
+  policyChanges?: Schemas["PolicyChange"][];
 }
 
 /** A draft as the server returns it; the fields a test changes are given. */
@@ -61,17 +64,54 @@ export function createDraftFixtures(nowMs: number): Schemas["Draft"][] {
 
 const HOUR_MS = 3_600_000;
 
-/** The send settings of a mock instance (ADR-0010): config.yaml as the source, the send switch off, 2 allow-listed conversations. */
+/** A conversation on Quyền gửi; without its own row it follows the default (draft_only, groups mention_only). */
+function policy(nowMs: number, p: Pick<Schemas["ConversationPolicyRow"], "conversation_id" | "name"> & Partial<Schemas["ConversationPolicyRow"]>): Schemas["ConversationPolicyRow"] {
+  const isGroup = p.thread_type === "group";
+  return {
+    thread_type: "user", zalo_thread_id: `${7_100_000_000_000_000 + p.conversation_id}`, last_message_at: nowMs - p.conversation_id * 60_000,
+    mode: "draft_only", group_trigger: isGroup ? "mention_only" : null, is_explicit: false, is_trigger_explicit: false, is_hidden_from_mcp: false,
+    is_owner_cloud: false, version: null, ...p,
+  };
+}
+
+/** Two 1-1 chats, the owner's Cloud, a group with its own mode and a hidden one, and the allowlist import in the history. */
+export function createPolicyFixtures(nowMs: number): { policies: Schemas["ConversationPolicyRow"][]; policyChanges: Schemas["PolicyChange"][] } {
+  return {
+    policies: [
+      policy(nowMs, { conversation_id: 11, name: "Trần Thị Bích", mode: "auto_send", is_explicit: true, version: 1 }),
+      policy(nowMs, { conversation_id: 12, name: "Gia đình", thread_type: "group", group_trigger: "mention_only" }),
+      policy(nowMs, { conversation_id: 13, name: "Anh Hùng" }),
+      policy(nowMs, { conversation_id: 15, name: "Nhóm dự án", thread_type: "group", mode: "auto_send", is_explicit: true, group_trigger: "needs_answer", is_trigger_explicit: true, version: 1 }),
+      policy(nowMs, { conversation_id: 16, name: "Hồ sơ riêng", mode: "blocked", is_explicit: true, is_hidden_from_mcp: true, version: 2 }),
+      policy(nowMs, { conversation_id: 17, name: "Cloud của tôi", is_owner_cloud: true }),
+    ],
+    policyChanges: [
+      {
+        id: 3, subject: "conversation_policy", thread_type: "user", zalo_thread_id: "7100000000000000016", target_label: "Hồ sơ riêng",
+        before: { mode: "draft_only", is_hidden_from_mcp: false }, after: { mode: "blocked", is_hidden_from_mcp: true }, changed_by: "cli", changed_at: nowMs - 2 * HOUR_MS,
+      },
+      {
+        id: 2, subject: "conversation_policy", thread_type: "group", zalo_thread_id: "7100000000000000015", target_label: "Nhóm dự án",
+        before: null, after: { mode: "auto_send", group_trigger: "needs_answer", is_hidden_from_mcp: false }, changed_by: "import", changed_at: nowMs - 30 * HOUR_MS,
+      },
+      {
+        id: 1, subject: "send_policy_defaults", thread_type: null, zalo_thread_id: null, target_label: null, before: null,
+        after: { default_user_mode: "draft_only", default_group_mode: "draft_only", default_group_trigger: "mention_only" }, changed_by: "import", changed_at: nowMs - 30 * HOUR_MS,
+      },
+    ],
+  };
+}
+
+/** The send settings of a mock instance (ADR-0010, ADR-0007 §6): the send switch off, the built-in defaults from the database. */
 export function sendSettings(overrides: Partial<Schemas["SendSettings"]> = {}): Schemas["SendSettings"] {
   return {
-    version: 0,
-    source: "config",
+    version: 1,
+    source: "database",
     is_send_enabled: false,
-    allowlist_count: 2,
     cli_command: "npx github:vinhmdev/zano-relay config send on|off",
     config_problem: null,
-    default_user_mode: "blocked",
-    default_group_mode: "blocked",
+    default_user_mode: "draft_only",
+    default_group_mode: "draft_only",
     default_group_trigger: "mention_only",
     config: {
       is_dry_run: false,
@@ -204,6 +244,7 @@ export function createInstanceFixtures(nowMs: number): Record<string, MockInstan
         },
       ],
       drafts: createDraftFixtures(nowMs),
+      ...createPolicyFixtures(nowMs),
       pingTargets: {
         items: [
           {
@@ -254,7 +295,6 @@ export function createInstanceFixtures(nowMs: number): Record<string, MockInstan
         last_sync_finished_at: null,
         webhook: { is_configured: false, pending_delivery_count: 0, failed_delivery_count: 0 },
         send: sendSettings({
-          allowlist_count: 0,
           cli_command: "npx github:vinhmdev/zano-relay --instance cong-viec config send on|off",
           config: {
             is_dry_run: true,

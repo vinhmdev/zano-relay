@@ -17,14 +17,16 @@ import { IngestPayloadUseCase } from "../../../sync/ingest/index.ts";
 import type { Conversation } from "../../conversations/index.ts";
 import { ConversationRepository } from "../../conversations/index.ts";
 import { MessageRepository, type Message, type StoredMessage } from "../../messages/index.ts";
+import { GetSendPolicyUseCase, SendPolicyRuleService, type AgentWriteContext, type SendPolicy } from "../../send_policies/index.ts";
 import { SendAttemptRepository } from "../adapters/send_attempt_repository.ts";
 import { SendSettingsRepository } from "../adapters/send_settings_repository.ts";
 import { UploadFileAdapter } from "../adapters/upload_file_adapter.ts";
 import { OutboundRefusedError, type OutboundAction, type SendAttemptInput, type SendOrigin } from "../models/send_attempt_model.ts";
 import type { ReactionName } from "../models/reaction_name_model.ts";
 import { RawMessageService } from "../services/raw_message_service.ts";
-import { SendPolicyService, type AllowedTargets } from "../services/send_policy_service.ts";
+import { SendPolicyService } from "../services/send_policy_service.ts";
 import { CheckTextMessageUseCase } from "./check_text_message_usecase.ts";
+import { ImportAllowlistUseCase } from "./import_allowlist_usecase.ts";
 
 /** How long send_file waits for Zalo to confirm the upload over the websocket. */
 const UPLOAD_CONFIRM_TIMEOUT_MS = 120_000;
@@ -32,7 +34,10 @@ const UPLOAD_CONFIRM_TIMEOUT_MS = 120_000;
 /** What the outbound pipeline needs from its host process. */
 export interface OutboundDeps {
   db: Db;
-  /** the values read at start; `send.enabled` is NOT taken from here but re-read from `configFile` on every write */
+  /**
+   * the values read at start; `send.enabled` is NOT taken from here but re-read from `configFile` on every write, and
+   * `send.allowlist` only feeds the one-time import into per-conversation modes (ImportAllowlistUseCase)
+   */
   send: ResolvedConfig["send"];
   /** the config.yaml this process runs with: its `send.enabled` is the send switch (ADR-0010) */
   configFile: string;
@@ -44,8 +49,6 @@ export interface OutboundDeps {
   now(): number;
   zalo(): Promise<ZaloClient>;
   pacer(ownUid: string): Pacer;
-  /** the allowlist as Zalo thread ids (ResolveAllowlistUseCase; name entries bound once, in allowlist_bindings) */
-  allowed(): AllowedTargets;
   /** true only where this process owns the listener and it is connected with its cipher key (file uploads finish over it) */
   listenerReady(): boolean;
   /** send_file: give up waiting for Zalo's upload confirmation after this long (default UPLOAD_CONFIRM_TIMEOUT_MS) */
@@ -53,7 +56,11 @@ export interface OutboundDeps {
 }
 
 export type OutboundRequest =
-  | { action: "send_message"; conversation: Conversation; text: string; mentions: string[]; quote: StoredMessage | null; dryRun: boolean }
+  | {
+    action: "send_message"; conversation: Conversation; text: string; mentions: string[]; quote: StoredMessage | null; dryRun: boolean;
+    /** the incoming message an agent answers (`in_response_to`); required in groups for origin mcp (ADR-0007 §6 step 5) */
+    inResponseTo?: StoredMessage | null;
+  }
   | { action: "send_image"; conversation: Conversation; path: string; caption: string; dryRun: boolean }
   | { action: "send_file"; conversation: Conversation; path: string; dryRun: boolean }
   | { action: "react_to_message"; message: StoredMessage; reaction: ReactionName; dryRun: boolean }
@@ -62,9 +69,8 @@ export type OutboundRequest =
 
 /**
  * Who asks, and for what (ADR-0007 §6). Default: an agent over MCP. `owner_ui` (a draft the owner sends on the config
- * page) passes the agents' gates (the send switch and the allowlist: the owner's click is the approval), never the others: dry
- * run, rate limits, account check and pacing apply to every origin. Per-conversation modes (Cho phép / Chỉ nháp / Chặn,
- * not built yet) will be read here for both origins.
+ * page) passes the agents' gates (the send switch, Chỉ nháp, the group trigger, "Ẩn khỏi agent": the owner's click is the
+ * approval), never the others: Chặn, dry run, rate limits, account check and pacing apply to every origin.
  */
 export interface OutboundOrigin {
   origin: SendOrigin;
@@ -94,7 +100,8 @@ function withTimeout<T>(work: Promise<T>, ms: number, reason: string): Promise<T
 
 /**
  * The single path every write goes through, for every origin (OutboundOrigin): send switch (config.yaml, re-read; agents only)
- * → target and allowlist → action checks → dry run or
+ * → target → send mode of the conversation (ADR-0007 §6: Chặn refuses every origin; for agents also "Ẩn khỏi agent", the
+ * owner's "Cloud của tôi", Chỉ nháp and the group trigger) → action checks → dry run or
  * rate limit (audited as pending in the same transaction) → login and account check → shared
  * pacing → send switch again → zca-js call → audit result, and sent messages stored with source 'sent' so the
  * listener's echo of the same msgId merges into that row.
@@ -165,9 +172,8 @@ export class ExecuteOutboundActionUseCase {
       const switchRefusal = isOwnerApproved ? null : this.sendSwitchRefusal();
       if (switchRefusal !== null) throw new OutboundRefusedError(switchRefusal);
       if (!conv) throw new OutboundRefusedError("không tìm thấy hội thoại của tin nhắn");
-      if (!isOwnerApproved && !SendPolicyService.isAllowed(this.deps.allowed(), { zaloThreadId: conv.zaloThreadId })) {
-        throw new OutboundRefusedError(`hội thoại "${conv.name}" (id ${conv.id}) không có trong send.allowlist`);
-      }
+      const refusal = this.policyRefusal(req, conv, isOwnerApproved);
+      if (refusal !== null) throw new OutboundRefusedError(refusal);
       prepared = this.prepare(req, conv);
     } catch (err) {
       if (!(err instanceof OutboundRefusedError)) throw err;
@@ -210,12 +216,37 @@ export class ExecuteOutboundActionUseCase {
     }
   }
 
+  /**
+   * Why the conversation's send mode refuses this write now, or null (ADR-0007 §6 steps 3 to 5). Read from the database on
+   * every call. The one-time import of `send.allowlist` runs first when this account has not had it yet.
+   */
+  private policyRefusal(req: OutboundRequest, conv: Conversation, isOwnerApproved: boolean): string | null {
+    new ImportAllowlistUseCase(this.deps.db, this.deps.log, this.deps.send.allowlist, () => this.deps.now()).execute(conv.accountId);
+    const policy: SendPolicy = new GetSendPolicyUseCase(this.deps.db).execute({ accountId: conv.accountId, threadType: conv.threadType, zaloThreadId: conv.zaloThreadId });
+    if (isOwnerApproved) {
+      return policy.mode === "blocked"
+        ? `hội thoại "${conv.name}" đang ở chế độ Chặn: đổi chế độ ở mục Quyền gửi trước khi gửi`
+        : null;
+    }
+    // hidden from agents: as if it did not exist, like every read tool
+    if (policy.isHiddenFromMcp) return "không tìm thấy hội thoại";
+    const owner = ListAccountsUseCase.execute(this.deps.db).find((a) => a.id === conv.accountId);
+    // the owner's own "Cloud của tôi" is the drafts' approval channel, never an agent's target (ADR-0007 §6 step 3)
+    if (owner && conv.threadType === "user" && conv.zaloThreadId === owner.zaloUid) return "agent không gửi vào \"Cloud của tôi\" của chủ tài khoản";
+    let anchor: AgentWriteContext["anchor"] = null;
+    if (req.action === "send_message" && req.inResponseTo) anchor = this.textCheck.anchor(conv, req.inResponseTo, owner?.zaloUid ?? null);
+    return SendPolicyRuleService.agentWriteRefusal(policy, { action: req.action, threadType: conv.threadType, conversationId: conv.id, conversationName: conv.name, anchor });
+  }
+
   // ---------------------------------------------------------------------------------------------
 
   /** Tool arguments for the audit row: ids and text, never file bytes. */
   private redact(req: OutboundRequest): Record<string, unknown> {
     switch (req.action) {
-      case "send_message": return { text: req.text, mentions: req.mentions, quote_message_id: req.quote?.id ?? null, dry_run: req.dryRun };
+      case "send_message": return {
+        text: req.text, mentions: req.mentions, quote_message_id: req.quote?.id ?? null,
+        ...(req.inResponseTo ? { in_response_to_message_id: req.inResponseTo.id } : {}), dry_run: req.dryRun,
+      };
       case "send_image": return { path: req.path, caption: req.caption, dry_run: req.dryRun };
       case "send_file": return { path: req.path, dry_run: req.dryRun };
       case "react_to_message": return { message_id: req.message.id, reaction: req.reaction, dry_run: req.dryRun };
