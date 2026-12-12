@@ -115,7 +115,7 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
     await within(antigravity).findByTestId("snippet-antigravity");
     expect(within(antigravity).getByText("Dán vào file ~/.gemini/config/mcp_config.json", { exact: false })).toBeTruthy();
     // the rule that keeps other servers in the file is visible next to the copy button, not hidden (review b9d0863 #1)
-    const warning = within(vscode).getByText('File đã có nội dung: chỉ thêm mục "zano-relay" vào phần "servers", đừng thay cả file.');
+    const warning = within(vscode).getByText('File đã có nội dung: chỉ thêm (hoặc thay) mục "zano-relay" trong phần "servers", đừng thay cả file.');
     expect(warning.closest("[hidden]")).toBeNull();
     fireEvent.click(within(vscode).getByRole("button", { name: "Xem nội dung" }));
     expect(within(vscode).getByRole("button", { name: "Sao chép đường dẫn", description: "File cần dán vào" })).toBeTruthy();
@@ -191,6 +191,7 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
                   { instance: "default", entry_name: "zano-relay", transport: "stdio" as const, status: "outdated" as const, detail: `Tham số khác: ${argv}` },
                   { instance: null, entry_name: "zano-relay-old", transport: null, status: "outdated" as const, detail: "Tên không ứng với instance nào đang có." },
                   { instance: null, entry_name: "zano-relay-test", transport: null, status: "outdated" as const, detail: "Đường dẫn Node không còn (/opt/homebrew/Cellar/node/22.1.0/bin/node)" },
+                  { instance: "cong-viec", entry_name: "zano-relay-cong-viec", transport: "stdio" as const, status: "current" as const, detail: "Chỉ đọc (mcp --read-only): agent chỉ có công cụ đọc, không đồng bộ, không tải tệp, không gửi tin." },
                 ],
               }
             : app,
@@ -204,7 +205,8 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
     expect(within(claude).getByText("Lệnh chạy khác với cách kết nối mới.")).toBeTruthy();
     expect(within(claude).getByText("Đường dẫn Node.js trong mục này không còn trên máy.")).toBeTruthy();
     expect(within(claude).getByText("Tên không ứng với instance nào đang có.")).toBeTruthy();
-    for (const hidden of [argv, "/opt/homebrew/Cellar/node/22.1.0/bin/node", "zano-relay-old", "zano-relay-test"]) {
+    expect(within(claude).getByText("Chỉ đọc: agent chỉ có công cụ đọc, không đồng bộ, không tải tệp, không gửi tin.")).toBeTruthy();
+    for (const hidden of [argv, "/opt/homebrew/Cellar/node/22.1.0/bin/node", "zano-relay-old", "zano-relay-test", "mcp --read-only"]) {
       expect(within(claude).getByText(hidden).closest("[hidden]"), hidden).not.toBeNull();
     }
     // two "Mục Zano-relay khác" rows stay apart: each has its own (i) with its name and a copy button
@@ -264,7 +266,7 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
     const shown = await within(codex).findByTestId("snippet-codex");
     expect(shown.textContent).toContain('command = "npx"');
     expect(within(codex).getByText("Dán vào file ~/.codex/config.toml", { exact: false })).toBeTruthy();
-    expect(within(codex).getByText("File đã có nội dung: thêm vào cuối file, đừng thay cả file.")).toBeTruthy();
+    expect(within(codex).getByText("File đã có nội dung: thêm vào cuối file; đã có [mcp_servers.zano-relay] thì thay khối đó. Đừng thay cả file.")).toBeTruthy();
     expect(codex.textContent).toContain("/Users/u/.codex/config.toml");
     expect(within(codex).queryByLabelText("Kiểu kết nối")).toBeNull();
   });

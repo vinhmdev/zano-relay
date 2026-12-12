@@ -147,8 +147,11 @@ function pasteNote(snippet: AgentAppSnippet): string | null {
  */
 function pasteWarning(snippet: AgentAppSnippet): string | null {
   if (snippet.action !== "paste_into_file") return null;
-  if (snippet.format === "toml") return "File đã có nội dung: thêm vào cuối file, đừng thay cả file.";
-  return `File đã có nội dung: chỉ thêm mục "${snippet.entry_name}" vào phần "${snippet.file_key ?? "mcpServers"}", đừng thay cả file.`;
+  // the replace case is said too: a second [mcp_servers.<name>] table makes the whole TOML file unreadable (re-review S1)
+  if (snippet.format === "toml") {
+    return `File đã có nội dung: thêm vào cuối file; đã có [mcp_servers.${snippet.entry_name}] thì thay khối đó. Đừng thay cả file.`;
+  }
+  return `File đã có nội dung: chỉ thêm (hoặc thay) mục "${snippet.entry_name}" trong phần "${snippet.file_key ?? "mcpServers"}", đừng thay cả file.`;
 }
 
 /** The file to paste into, as a Chi tiết item with its own Sao chép button; none for a command. */
@@ -411,6 +414,7 @@ const DETAIL_PATTERNS: ReadonlyArray<{ pattern: RegExp; line: string; label: str
   { pattern: /^Không còn file (.+)$/s, line: "File Zano-relay mà mục này trỏ tới không còn.", label: "File không còn" },
   { pattern: /^Thiếu (--instance \S+): (.+)$/s, line: "Lệnh chưa ghi tên instance, nên có thể mở nhầm tài khoản Zalo khác.", label: "Phần còn thiếu" },
   { pattern: /^Mở instance khác \((.*)\)$/s, line: "Mục này mở một instance khác.", label: "Instance mục này mở" },
+  { pattern: /^Chỉ đọc \((mcp --read-only)\): (.+)$/s, line: "Chỉ đọc: agent chỉ có công cụ đọc, không đồng bộ, không tải tệp, không gửi tin.", label: "Tuỳ chọn trong lệnh" },
 ];
 
 function splitDetail(detail: string): { line: string; item: DetailItem | null } {

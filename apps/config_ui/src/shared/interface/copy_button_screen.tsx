@@ -78,7 +78,7 @@ export function CopyButtonScreen({ value, label = "Sao chép", describedBy, onCo
       </button>
       <span class="copy__status small" role="status" aria-live="polite">
         {state.kind === "copied" ? <span class="sr-only">Đã sao chép</span> : null}
-        {state.kind === "error" ? <span class="text-bad">Trình duyệt không cho sao chép: chọn chữ trong khung bên dưới rồi bấm Cmd+C.</span> : null}
+        {state.kind === "error" ? <span class="text-bad">Trình duyệt không cho sao chép: chọn chữ trong khung giá trị rồi bấm Cmd+C.</span> : null}
       </span>
     </span>
   );

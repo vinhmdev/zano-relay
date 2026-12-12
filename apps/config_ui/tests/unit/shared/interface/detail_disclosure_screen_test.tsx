@@ -93,7 +93,7 @@ describe("DetailDisclosureScreen (owner rule 12/12/2026: long code and paths one
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Sao chép lệnh" }));
-    expect((await screen.findByText(/Trình duyệt không cho sao chép/)).textContent).toContain("chọn chữ trong khung bên dưới rồi bấm Cmd+C");
+    expect((await screen.findByText(/Trình duyệt không cho sao chép/)).textContent).toContain("chọn chữ trong khung giá trị rồi bấm Cmd+C");
     expect(screen.getByRole("button", { name: "Xem lệnh" }).getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText(COMMAND).closest("[hidden]")).toBeNull();
     expect(screen.getByRole("button", { name: "Sao chép lệnh" })).toBeTruthy();

@@ -99,7 +99,7 @@ Mục **Kết nối** có hai phần:
 
 - **Ứng dụng agent**: ứng dụng nào trên máy đã có Zano-relay, và với mỗi ứng dụng một bước: chạy một lệnh trong
   Terminal, hoặc dán vào file nào. Bấm **Sao chép lệnh** hay **Sao chép nội dung**, rồi làm đúng dòng in đậm phía trên
-  nút. File đã có nội dung thì chỉ thêm mục của Zano-relay, đừng thay cả file. Lời nhắc này nằm ngay dưới bước dán.
+  nút. File đã có nội dung thì chỉ thêm (hoặc thay) mục của Zano-relay, đừng thay cả file. Lời nhắc này nằm ngay dưới bước dán.
   **Xem lệnh** và **Xem nội dung** cho đọc trước, kèm đường dẫn đầy đủ của file. Ứng dụng chưa cài nằm trong
   **Chưa cài trên máy này**, kèm liên kết tải. Kết nối HTTP nằm trong **Tuỳ chọn nâng cao**; với kiểu này trang luôn che
   token, nên bước đầu là lệnh in đoạn cấu hình đầy đủ ra terminal:

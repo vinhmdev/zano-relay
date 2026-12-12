@@ -68,7 +68,7 @@ export function InstanceSwitcherScreen({ instances, selectedName, onSelect }: In
           {selected.account?.zalo_uid !== undefined && (
             <DetailDisclosureScreen
               kind="info"
-              summary="Chi tiết tài khoản"
+              summary="Chi tiết instance"
               items={[
                 { label: "Tên instance", value: selected.name },
                 { label: "Mã tài khoản Zalo", value: selected.account.zalo_uid },

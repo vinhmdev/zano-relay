@@ -215,7 +215,7 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
       </nav>
       <main class="app__main">
         {state.instancesError.value !== null && <p class="notice notice--bad">{state.instancesError.value}</p>}
-        {instances === null && state.instancesError.value === null && <p class="muted">Đang tải danh sách tài khoản…</p>}
+        {instances === null && state.instancesError.value === null && <p class="muted">Đang tải danh sách instance…</p>}
         {instances !== null && instance === null && (
           <div class="notice notice--warn stack">
             <p>Không mở được instance nào trên máy này. Chạy một lệnh trong Terminal để xem lỗi của từng instance.</p>
