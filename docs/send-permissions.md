@@ -23,7 +23,7 @@ Trong nhóm còn một điều kiện riêng, **Agent làm việc trong nhóm**:
   chỉ tạo được nháp, kể cả ở chế độ **Cho phép**.
 
 Trong nhóm, mỗi tin agent gửi hay mỗi nháp phải trả lời một tin của người khác gửi trong 24 giờ qua (tham số
-`in_response_to` của công cụ MCP). Agent không bao giờ gửi vào **Cloud của tôi** của chủ tài khoản, dù đặt chế độ nào.
+`in_response_to` của công cụ MCP).
 
 Nháp chủ tài khoản duyệt thì gửi đi ở mọi chế độ trừ **Chặn**, kể cả khi công tắc gửi tin đang tắt. Tin đó vẫn tính vào
 giới hạn gửi và theo `send.dry_run`.

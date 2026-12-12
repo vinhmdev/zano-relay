@@ -296,7 +296,7 @@ describe("send modes (ADR-0007 §6, §8.1)", () => {
     }
   });
 
-  test("blocked, hidden from agents and the owner's own Cloud never ping, even with include_self", async () => {
+  test("blocked and hidden from agents never ping, even with include_self", async () => {
     const srv = await startWebhookServer();
     const s = setup(srv.url, { includeSelf: true });
     try {
@@ -304,12 +304,11 @@ describe("send modes (ADR-0007 §6, §8.1)", () => {
       setPolicy(s.db, userKey(s.accountId, FRIEND_B), { isHiddenFromMcp: true });
       s.feed(text(1, 1000));
       s.feed(text(2, 1000, FRIEND_B));
-      s.feed(userMsg("8000000400001", { uidFrom: "0", idTo: OWN_ID, content: "ghi chú cho mình", ts: String(T0 + 1000) }));
       s.advance(30_000);
       await s.webhook.tick();
       assert.equal(srv.received.length, 0);
       assert.equal(count(s.db, "notification_batches", "pending_count > 0"), 0);
-      assert.equal(count(s.db, "messages"), 3, "still archived");
+      assert.equal(count(s.db, "messages"), 2, "still archived");
     } finally {
       await srv.close();
     }

@@ -851,19 +851,23 @@ parts of §4, §6, §8.1, §12 item 5 and §14 that concern modes.
   CLI starts after the upgrade (and is retried before each write until it has run): each `send.allowlist` entry becomes an `auto_send` row (groups get `needs_answer`, so a group
   that was allowed before keeps working without a tag), name entries through `allowlist_bindings`; it records the hash.
   A later different list logs one warning per process and is not read.
-- **Gate** (`ExecuteOutboundActionUseCase.policyRefusal`, after the target is found): Chặn refuses every origin;
+- **Gate** (`ExecuteOutboundActionUseCase.policyRefusal`, after the target is found): Chặn refuses agents and the owner;
   a hidden conversation is "not found" for agents (audited like an unknown target); `draft_only` refuses an agent's
   `send_message` with a pointer to `create_draft` and refuses every other write; in groups `send_message` needs
   `in_response_to` (another person's message in this group from the last 24 h); `mention_only` needs that message to
   tag the owner by uid; `needs_answer` without a tag refuses the send (drafts only). Owner origins skip the mode's agent
-  rules but not Chặn. `CreateDraftUseCase` applies the same rules (a draft is allowed in `draft_only` and in
+  rules but not Chặn. Zano-relay's own notices (origin `system`, posted into "Cloud của tôi") skip the mode and the
+  hidden flag entirely, so a Cloud thread set to Chặn or hidden still gets them. The owner answering ok in Cloud
+  (origin `owner_zalo`) is treated like `owner_ui`. The account's own uid is **not** "Cloud của tôi": the 2026-12-12
+  spike showed Cloud is a separate thread (sending to the own uid fails with code 114), so no rule here keys on the own
+  uid; the "Cloud của tôi" work adds its own check for agents. `CreateDraftUseCase` applies the same rules (a draft is allowed in `draft_only` and in
   `needs_answer` without a tag) and stores `trigger_kind`. Setting Chặn discards waiting drafts
   (`discard_reason` `blocked`).
 - **Reads**: bootstrap fills `McpToolContext.hiddenConversationIds` / `hiddenZaloThreadIds` per call; every read tool,
   search, range, stats, attachment and draft list drops hidden conversations, and a lookup by id or name answers "not
   found". `list_conversations` gains `send_mode` and `group_trigger`; `get_sync_status` explains the modes in the
   field `send_modes` of its `send` object instead of the allowlist.
-- **Webhook** (§8.1): Chặn, hidden and the owner's Cloud are never recorded; in a `mention_only` group only a tag of the
+- **Webhook** (§8.1): Chặn and hidden are never recorded; in a `mention_only` group only a tag of the
   owner opens a batch; the policy is read again when the batch closes. Payload gains `send_mode` and `group_trigger`.
 - **Page**: tab **Quyền gửi** (defaults, a filterable list with the mode, the group trigger and **Ẩn khỏi agent** per
   conversation, and the history); the Tổng quan send card drops the allowlist count. Paths and config keys sit behind

@@ -18,7 +18,7 @@ Chỉ tin mới lưu lần đầu do listener nhận trực tiếp, hoặc do li
 
 Chế độ gửi của hội thoại ([Đặt quyền gửi cho từng hội thoại](send-permissions.md)) cũng quyết định có báo hay không:
 
-- Hội thoại **Chặn**, hội thoại **Ẩn khỏi agent** và "Cloud của tôi" không bao giờ được báo.
+- Hội thoại **Chặn** và hội thoại **Ẩn khỏi agent** không bao giờ được báo.
 - Nhóm đặt **Chỉ khi được tag** (mặc định) chỉ mở một loạt khi có tin tag chủ tài khoản; tag @All không tính. Tin
   không tag đến sau, trong lúc loạt đang mở, vẫn được gom vào loạt đó.
 - Nhóm đặt **Khi cần trả lời** và chat 1-1 được báo mọi tin.

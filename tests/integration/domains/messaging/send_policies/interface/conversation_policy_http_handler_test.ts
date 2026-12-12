@@ -24,7 +24,7 @@ writeConfig(path.join(home, ".config", "zano-relay", "config.yaml"),
 interface Json { readonly [key: string]: Json }
 const str = (v: unknown): string => (typeof v === "string" ? v : JSON.stringify(v) ?? "");
 interface Reply { status: number; body: string; json: Json }
-type Row = { conversation_id: number; name: string; mode: string; group_trigger: string | null; is_explicit: boolean; is_hidden_from_mcp: boolean; version: number | null; is_owner_cloud: boolean; thread_type: string };
+type Row = { conversation_id: number; name: string; mode: string; group_trigger: string | null; is_explicit: boolean; is_hidden_from_mcp: boolean; version: number | null; thread_type: string };
 
 function call(port: number, method: string, p: string, o: { body?: unknown; headers?: Record<string, string> } = {}): Promise<Reply> {
   const payload = o.body === undefined ? undefined : JSON.stringify(o.body);
@@ -85,7 +85,6 @@ test("Quyền gửi on the page: the allowlist imported on first read, filters a
     assert.deepEqual(pickRow(byName.get("Nguyễn Văn Đạt")), { mode: "auto_send", is_explicit: true, version: 1, group_trigger: null, is_hidden_from_mcp: false }, "imported from the allowlist");
     assert.deepEqual(pickRow(byName.get("Trần Thị Bích")), { mode: "draft_only", is_explicit: false, version: null, group_trigger: null, is_hidden_from_mcp: false });
     assert.deepEqual(pickRow(byName.get("Gia đình 🏡")), { mode: "draft_only", is_explicit: false, version: null, group_trigger: "mention_only", is_hidden_from_mcp: false });
-    assert.equal(rows(all).find((r) => r.is_owner_cloud)?.thread_type, "user", "the owner's Cloud is marked");
     assert.equal(Number(all.json.total), rows(all).length);
 
     assert.deepEqual(rows(await api("GET", "/conversations?mode=auto_send")).map((r) => r.name), ["Nguyễn Văn Đạt"]);

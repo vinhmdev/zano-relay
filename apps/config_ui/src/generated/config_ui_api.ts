@@ -2026,8 +2026,6 @@ export interface components {
             is_trigger_explicit?: boolean;
             /** @description "Ẩn khỏi agent": every MCP read tool, search, list and ping treats the conversation as missing; writes and drafts are refused as not found. Independent of the mode. */
             is_hidden_from_mcp: boolean;
-            /** @description the owner's own "Cloud của tôi": agents never write there, whatever its mode */
-            is_owner_cloud?: boolean;
             /** @description the conversation's own row; null when it has none (send null back to create it) */
             version?: number | null;
             pending_draft_count?: number;

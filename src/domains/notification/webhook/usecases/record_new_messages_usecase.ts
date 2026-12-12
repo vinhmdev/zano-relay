@@ -11,7 +11,7 @@ import { NotificationRuleService } from "../services/notification_rule_service.t
  * The ingest hook: adds each notifiable new message to its conversation's batch, in one short
  * transaction, and does nothing else (no HTTP, no waiting). The delivery loop turns due batches into
  * deliveries. Returns how many messages were added. Besides the webhook's own rules, the conversation's send mode
- * filters (ADR-0007 §8.1): nothing from a blocked or hidden conversation or from the owner's "Cloud của tôi"; in a
+ * filters (ADR-0007 §8.1): nothing from a blocked or hidden conversation; in a
  * `mention_only` group only a message that tags the owner opens a batch (@All does not count).
  */
 export class RecordNewMessagesUseCase {
@@ -49,7 +49,6 @@ export class RecordNewMessagesUseCase {
         const batch = this.batches.getBatch(m.conversationId);
         if (!NotificationRuleService.isNotifiable(m, this.settings, batch, t, storedSince)) continue;
         const own = this.ownUid(m.accountId);
-        if (m.threadType === "user" && m.zaloThreadId === own) continue;
         const mentionsSelf = own !== null && m.mentionUids.includes(own);
         const policy = policies.execute({ accountId: m.accountId, threadType: m.threadType, zaloThreadId: m.zaloThreadId });
         if (!SendPolicyRuleService.isPingable(policy, mentionsSelf, (batch?.pendingCount ?? 0) > 0)) continue;

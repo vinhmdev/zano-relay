@@ -26,7 +26,7 @@ function modeSelect(name: string): HTMLSelectElement {
 describe("SendPolicyScreen: Quyền gửi (ADR-0007 §6, §12 item 5)", () => {
   afterEach(() => cleanup());
 
-  it("lists every conversation with its mode, the default ones as Mặc định, the hidden one and the owner's Cloud marked", async () => {
+  it("lists every conversation with its mode, the default ones as Mặc định, the hidden one marked", async () => {
     setUp();
     await screen.findByTestId("policy-11");
     expect(modeSelect("Trần Thị Bích").value).toBe("auto_send");
@@ -36,8 +36,7 @@ describe("SendPolicyScreen: Quyền gửi (ADR-0007 §6, §12 item 5)", () => {
     expect((screen.getByRole("combobox", { name: "Khi nào agent làm việc trong Nhóm dự án" }) as HTMLSelectElement).value).toBe("needs_answer");
     expect(screen.queryByRole("combobox", { name: "Khi nào agent làm việc trong Anh Hùng" })).toBeNull();
     expect(screen.getByTestId("policy-16").textContent).toContain("Ẩn khỏi agent");
-    expect(screen.getByTestId("policy-17").textContent).toContain("Cloud của tôi: agent không gửi");
-    expect(screen.getByText("6 hội thoại")).toBeTruthy();
+    expect(screen.getByText("5 hội thoại")).toBeTruthy();
   });
 
   it("a new mode is saved at once with the row's version (null: it had none) and said in a notice", async () => {

@@ -63,7 +63,6 @@ Cách bật và giới hạn: [Bật gửi tin](send-messages.md).
 - Trong nhóm, `send_message` phải có `in_response_to`: `message_id` của tin người khác gửi trong nhóm đó trong 24 giờ qua.
   Nhóm **Chỉ khi được tag** (`mention_only`) chỉ nhận tin có tag chủ tài khoản (@All không tính). Nhóm
   **Khi cần trả lời** (`needs_answer`) nhận tin không tag, nhưng khi đó chỉ `create_draft` được, `send_message` bị từ chối.
-- Không công cụ nào ghi vào "Cloud của tôi" (hội thoại của chính tài khoản).
 - `undo_message` thu hồi tin của chính tài khoản với mọi người.
 - `send_image` nhận JPEG, PNG, WebP, GIF.
 - `send_file` chỉ chạy trong daemon khi listener đang kết nối. Zalo không xác nhận trong 2 phút thì công cụ báo `failed`

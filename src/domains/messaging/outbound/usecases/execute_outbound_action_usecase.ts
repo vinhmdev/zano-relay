@@ -69,8 +69,9 @@ export type OutboundRequest =
 
 /**
  * Who asks, and for what (ADR-0007 §6). Default: an agent over MCP. `owner_ui` (a draft the owner sends on the config
- * page) passes the agents' gates (the send switch, Chỉ nháp, the group trigger, "Ẩn khỏi agent": the owner's click is the
- * approval), never the others: Chặn, dry run, rate limits, account check and pacing apply to every origin.
+ * page) and `owner_zalo` (the owner answering ok in "Cloud của tôi") pass the agents' gates (the send switch, Chỉ nháp, the
+ * group trigger, "Ẩn khỏi agent": the owner's approval), never Chặn. `system` (Zano-relay's own notices in "Cloud của
+ * tôi") skips the send mode and "Ẩn khỏi agent" entirely. Dry run, rate limits, account check and pacing apply to every origin.
  */
 export interface OutboundOrigin {
   origin: SendOrigin;
@@ -100,8 +101,8 @@ function withTimeout<T>(work: Promise<T>, ms: number, reason: string): Promise<T
 
 /**
  * The single path every write goes through, for every origin (OutboundOrigin): send switch (config.yaml, re-read; agents only)
- * → target → send mode of the conversation (ADR-0007 §6: Chặn refuses every origin; for agents also "Ẩn khỏi agent", the
- * owner's "Cloud của tôi", Chỉ nháp and the group trigger) → action checks → dry run or
+ * → target → send mode of the conversation (ADR-0007 §6: Chặn refuses agents and the owner; for agents also "Ẩn khỏi
+ * agent", Chỉ nháp and the group trigger; Zano-relay's own notices, origin `system`, skip the mode) → action checks → dry run or
  * rate limit (audited as pending in the same transaction) → login and account check → shared
  * pacing → send switch again → zca-js call → audit result, and sent messages stored with source 'sent' so the
  * listener's echo of the same msgId merges into that row.
@@ -172,7 +173,7 @@ export class ExecuteOutboundActionUseCase {
       const switchRefusal = isOwnerApproved ? null : this.sendSwitchRefusal();
       if (switchRefusal !== null) throw new OutboundRefusedError(switchRefusal);
       if (!conv) throw new OutboundRefusedError("không tìm thấy hội thoại của tin nhắn");
-      const refusal = this.policyRefusal(req, conv, isOwnerApproved);
+      const refusal = this.policyRefusal(req, conv, by.origin);
       if (refusal !== null) throw new OutboundRefusedError(refusal);
       prepared = this.prepare(req, conv);
     } catch (err) {
@@ -217,10 +218,14 @@ export class ExecuteOutboundActionUseCase {
   }
 
   /**
-   * Why the conversation's send mode refuses this write now, or null (ADR-0007 §6 steps 3 to 5). Read from the database on
-   * every call. The one-time import of `send.allowlist` runs first when this account has not had it yet.
+   * Why the conversation's send mode refuses this write now, or null (ADR-0007 §6 steps 4 and 5). Read from the database on
+   * every call. The one-time import of `send.allowlist` runs first when this account has not had it yet. Zano-relay's own
+   * notices (origin `system`, posted into "Cloud của tôi") skip the mode and the hidden flag entirely, so a Cloud thread
+   * set to Chặn or hidden still gets them; owner origins (`owner_ui`, `owner_zalo`) skip the agents' rules but not Chặn.
    */
-  private policyRefusal(req: OutboundRequest, conv: Conversation, isOwnerApproved: boolean): string | null {
+  private policyRefusal(req: OutboundRequest, conv: Conversation, origin: OutboundOrigin["origin"]): string | null {
+    if (origin === "system") return null;
+    const isOwnerApproved = origin === "owner_ui" || origin === "owner_zalo";
     new ImportAllowlistUseCase(this.deps.db, this.deps.log, this.deps.send.allowlist, () => this.deps.now()).execute(conv.accountId);
     const policy: SendPolicy = new GetSendPolicyUseCase(this.deps.db).execute({ accountId: conv.accountId, threadType: conv.threadType, zaloThreadId: conv.zaloThreadId });
     if (isOwnerApproved) {
@@ -231,8 +236,6 @@ export class ExecuteOutboundActionUseCase {
     // hidden from agents: as if it did not exist, like every read tool
     if (policy.isHiddenFromMcp) return "không tìm thấy hội thoại";
     const owner = ListAccountsUseCase.execute(this.deps.db).find((a) => a.id === conv.accountId);
-    // the owner's own "Cloud của tôi" is the drafts' approval channel, never an agent's target (ADR-0007 §6 step 3)
-    if (owner && conv.threadType === "user" && conv.zaloThreadId === owner.zaloUid) return "agent không gửi vào \"Cloud của tôi\" của chủ tài khoản";
     let anchor: AgentWriteContext["anchor"] = null;
     if (req.action === "send_message" && req.inResponseTo) anchor = this.textCheck.anchor(conv, req.inResponseTo, owner?.zaloUid ?? null);
     return SendPolicyRuleService.agentWriteRefusal(policy, { action: req.action, threadType: conv.threadType, conversationId: conv.id, conversationName: conv.name, anchor });

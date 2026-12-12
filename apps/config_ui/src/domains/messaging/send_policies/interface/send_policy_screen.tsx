@@ -210,7 +210,6 @@ function PolicyRow({ instance, row, defaults, sendPolicyApi, onDone }: PolicyRow
       <div class="entries__line">
         <span class="policy-row__name">
           <strong>{row.name}</strong> <span class="muted small">{isGroup ? "Nhóm" : "Chat 1-1"}</span>
-          {row.is_owner_cloud === true && <span class="pill pill--info">Cloud của tôi: agent không gửi</span>}
           {row.is_hidden_from_mcp && <span class="pill pill--warn">Ẩn khỏi agent</span>}
         </span>
         <span class="muted small">

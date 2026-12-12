@@ -70,11 +70,11 @@ function policy(nowMs: number, p: Pick<Schemas["ConversationPolicyRow"], "conver
   return {
     thread_type: "user", zalo_thread_id: `${7_100_000_000_000_000 + p.conversation_id}`, last_message_at: nowMs - p.conversation_id * 60_000,
     mode: "draft_only", group_trigger: isGroup ? "mention_only" : null, is_explicit: false, is_trigger_explicit: false, is_hidden_from_mcp: false,
-    is_owner_cloud: false, version: null, ...p,
+    version: null, ...p,
   };
 }
 
-/** Two 1-1 chats, the owner's Cloud, a group with its own mode and a hidden one, and the allowlist import in the history. */
+/** Three 1-1 chats, a group with its own mode and a hidden one, and the allowlist import in the history. */
 export function createPolicyFixtures(nowMs: number): { policies: Schemas["ConversationPolicyRow"][]; policyChanges: Schemas["PolicyChange"][] } {
   return {
     policies: [
@@ -83,7 +83,6 @@ export function createPolicyFixtures(nowMs: number): { policies: Schemas["Conver
       policy(nowMs, { conversation_id: 13, name: "Anh Hùng" }),
       policy(nowMs, { conversation_id: 15, name: "Nhóm dự án", thread_type: "group", mode: "auto_send", is_explicit: true, group_trigger: "needs_answer", is_trigger_explicit: true, version: 1 }),
       policy(nowMs, { conversation_id: 16, name: "Hồ sơ riêng", mode: "blocked", is_explicit: true, is_hidden_from_mcp: true, version: 2 }),
-      policy(nowMs, { conversation_id: 17, name: "Cloud của tôi", is_owner_cloud: true }),
     ],
     policyChanges: [
       {

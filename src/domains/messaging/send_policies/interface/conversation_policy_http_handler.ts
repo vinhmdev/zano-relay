@@ -49,8 +49,6 @@ function describeRow(v: ConversationPolicyView): Record<string, unknown> {
     conversation_id: c.id, thread_type: c.threadType, zalo_thread_id: c.zaloThreadId, name: c.name, last_message_at: c.lastMessageAt,
     mode: p.mode, group_trigger: p.groupTrigger, is_explicit: p.isExplicitMode, is_trigger_explicit: p.isExplicitTrigger,
     is_hidden_from_mcp: p.isHiddenFromMcp, version: v.version,
-    // agents never write to the owner's own "Cloud của tôi", whatever its mode (ADR-0007 §6 step 3)
-    is_owner_cloud: v.isOwnerCloud,
   };
 }
 

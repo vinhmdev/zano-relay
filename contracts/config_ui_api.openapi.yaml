@@ -69,7 +69,7 @@ info:
     `source: database`: the defaults come from the database (1-1 draft_only; groups draft_only with mention_only until
     the owner changes them) with their `version`; `config.is_allowlist_ignored` is real. SendSettingsUpdate takes the
     switch and/or the defaults (with `version`). ConversationPolicyRow gains `is_hidden_from_mcp` ("Ẩn khỏi agent"),
-    `is_trigger_explicit` and `is_owner_cloud`; ConversationPolicyUpdate takes `version` (null when the conversation had no
+    `is_trigger_explicit`; ConversationPolicyUpdate takes `version` (null when the conversation had no
     row), `mode` (null = back to the default), `group_trigger` and `is_hidden_from_mcp`; a change to blocked answers with
     `discarded_draft_count`. PolicyChange `subject` `send_settings` is renamed `send_policy_defaults`.
 servers:
@@ -1310,7 +1310,6 @@ components:
           description: >-
             "Ẩn khỏi agent": every MCP read tool, search, list and ping treats the conversation as missing; writes and drafts
             are refused as not found. Independent of the mode.
-        is_owner_cloud: { type: boolean, description: "the owner's own \"Cloud của tôi\": agents never write there, whatever its mode" }
         version: { type: [integer, "null"], description: "the conversation's own row; null when it has none (send null back to create it)" }
         pending_draft_count: { type: integer }
         discarded_draft_count: { type: integer, description: "PUT answer only: pending drafts discarded because the mode became blocked" }

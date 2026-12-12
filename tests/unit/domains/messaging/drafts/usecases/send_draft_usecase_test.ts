@@ -55,7 +55,7 @@ test("edited before sending: the owner's text is sent, the agent's version is ke
   assert.equal(sent.mentions, undefined);
 });
 
-test("Chặn stops the owner's send too: a draft of a conversation blocked since stays pending, nothing sent; hidden or Cloud do not matter to the owner", async () => {
+test("Chặn stops the owner's send too: a draft of a conversation blocked since stays pending, nothing sent; hidden does not matter to the owner", async () => {
   const s = await setup();
   const d = s.create("Hẹn 7h nhé");
   setPolicy(s.db, FRIEND_A, { mode: "blocked" });

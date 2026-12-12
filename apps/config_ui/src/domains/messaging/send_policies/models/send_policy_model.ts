@@ -21,8 +21,6 @@ export interface ConversationPolicyRow extends SendPolicy {
   /** false: the default mode for its type applies */
   is_explicit: boolean;
   is_trigger_explicit?: boolean;
-  /** the owner's own "Cloud của tôi": agents never write there */
-  is_owner_cloud?: boolean;
   /** the conversation's own row; null when it has none */
   version?: number | null;
   discarded_draft_count?: number;

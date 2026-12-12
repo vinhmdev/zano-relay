@@ -1,7 +1,6 @@
 import type { Db } from "../../../../core/database/database_adapter.ts";
 import { TextMatchService } from "../../../../core/text/text_match_service.ts";
 import type { ThreadType } from "../../../../shared/zalo/thread_type_model.ts";
-import { ListAccountsUseCase } from "../../../identity/account/index.ts";
 import { ConversationRepository, type Conversation } from "../../conversations/index.ts";
 import type { SendMode, SendPolicy } from "../models/send_policy_model.ts";
 import { GetSendPolicyUseCase } from "./get_send_policy_usecase.ts";
@@ -22,8 +21,6 @@ export interface ConversationPolicyView {
   policy: SendPolicy;
   /** the conversation's own row; null when it has none (the defaults apply, shown to agents) */
   version: number | null;
-  /** the owner's own "Cloud của tôi": agents never write there, whatever its mode */
-  isOwnerCloud: boolean;
 }
 
 /** Every stored conversation with its effective send mode, group trigger and "Ẩn khỏi agent", newest activity first. */
@@ -37,7 +34,6 @@ export class ListConversationPoliciesUseCase {
   }
 
   execute(filter: ConversationPolicyFilter = {}): ConversationPolicyView[] {
-    const owners = new Map(ListAccountsUseCase.execute(this.db).map((a) => [a.id, a.zaloUid]));
     const versions = this.policies.rowVersions();
     const resolvers = new Map<number, ReturnType<GetSendPolicyUseCase["forAccount"]>>();
     const query = filter.query?.trim() ?? "";
@@ -55,7 +51,7 @@ export class ListConversationPoliciesUseCase {
       if (filter.mode !== undefined && policy.mode !== filter.mode) continue;
       if (filter.isExplicit !== undefined && policy.isExplicitMode !== filter.isExplicit) continue;
       if (filter.isHiddenFromMcp !== undefined && policy.isHiddenFromMcp !== filter.isHiddenFromMcp) continue;
-      views.push(this.view(c, policy, versions.get(`${c.accountId}:${c.threadType}:${c.zaloThreadId}`) ?? null, owners.get(c.accountId) ?? null));
+      views.push({ conversation: c, policy, version: versions.get(`${c.accountId}:${c.threadType}:${c.zaloThreadId}`) ?? null });
     }
     return views;
   }
@@ -65,11 +61,6 @@ export class ListConversationPoliciesUseCase {
     const c = new ConversationRepository(this.db).getConversation(conversationId);
     if (!c) return null;
     const key = { accountId: c.accountId, threadType: c.threadType, zaloThreadId: c.zaloThreadId };
-    const owner = ListAccountsUseCase.execute(this.db).find((a) => a.id === c.accountId)?.zaloUid ?? null;
-    return this.view(c, this.policies.execute(key), this.policies.rowVersion(key), owner);
-  }
-
-  private view(c: Conversation, policy: SendPolicy, version: number | null, ownerUid: string | null): ConversationPolicyView {
-    return { conversation: c, policy, version, isOwnerCloud: c.threadType === "user" && c.zaloThreadId === ownerUid };
+    return { conversation: c, policy: this.policies.execute(key), version: this.policies.rowVersion(key) };
   }
 }

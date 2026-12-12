@@ -753,7 +753,7 @@ describe("send modes in the MCP tools (ADR-0007 §6, owner answer 7)", () => {
     }
   });
 
-  test("Chặn: agents still read, but send, react, mark read and drafts are refused; the owner's own Cloud is never written by an agent", async () => {
+  test("Chặn: agents still read, but send, react, mark read and drafts are refused", async () => {
     const s = await setup(SEND_ON(["Nguyễn Văn Đạt"]), [userMsg("8000000000401", { uidFrom: "0", idTo: OWN_ID, content: "ghi chú", ts: String(Date.now() - 60_000) })]);
     try {
       setPolicy(s.db, FRIEND_A, { mode: "blocked" });
@@ -771,11 +771,6 @@ describe("send modes in the MCP tools (ADR-0007 §6, owner answer 7)", () => {
       }
       const draft = await callTool(s.mcp, "create_draft", { conversation: "nguyen van dat", text: "x", reason: "r" });
       assert.match(String(draft.data.error ?? draft.data.reason), /chế độ Chặn/);
-      // the owner's Cloud, even set to Cho phép
-      setPolicy(s.db, OWN_ID, { mode: "auto_send" });
-      const cloud = await callTool(s.mcp, "send_message", { conversation: OWN_ID, text: "x" });
-      assert.equal(cloud.data.status, "refused");
-      assert.match(String(cloud.data.reason), /Cloud của tôi/);
       assert.equal(s.client.count("sendMessage"), 0);
     } finally {
       await s.done();
