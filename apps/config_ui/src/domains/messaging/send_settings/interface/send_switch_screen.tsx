@@ -12,6 +12,13 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Đã có lỗi không rõ.";
 }
 
+/** What switching on does now; says so when no message would really go out yet (dry run, no allowed conversation; QA F3). */
+function confirmText(isDryRun: boolean, allowlistCount: number): string {
+  if (isDryRun) return "Đang chạy thử: agent gọi gửi được nhưng chưa có tin nào đi thật.";
+  if (allowlistCount === 0) return "Chưa có hội thoại nào được phép gửi, nên agent vẫn chưa gửi được tới ai.";
+  return `Agent sẽ gửi được tin thay chủ tài khoản tới ${allowlistCount} hội thoại được phép, ngay lập tức, kể cả agent đang chạy.`;
+}
+
 /**
  * The send switch "Cho phép gửi tin qua Zalo" (ADR-0010), at the top of Tổng quan: on/off with the current state,
  * saved as `send.enabled` in the instance's config.yaml. Turning it on asks once more on the card (never a browser
@@ -124,8 +131,7 @@ export function SendSwitchScreen({ instance, sendSettingsApi }: SendSwitchScreen
       {isConfirming && (
         <div class="notice notice--warn stack" role="alertdialog" aria-labelledby="send-switch-confirm" data-testid="send-switch-confirm">
           <p id="send-switch-confirm">
-            <strong>Bật gửi tin qua Zalo?</strong> Agent sẽ gửi được tin thay chủ tài khoản tới {allowlistCount} hội thoại được phép, ngay lập tức,
-            kể cả agent đang chạy.
+            <strong>Bật gửi tin qua Zalo?</strong> {confirmText(settings?.config.is_dry_run === true, allowlistCount)}
           </p>
           <div class="actions">
             <button type="button" ref={confirmButton} class="button button--primary" disabled={isSaving} onClick={() => save(true)}>

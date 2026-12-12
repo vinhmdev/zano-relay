@@ -33,7 +33,12 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
     expect(screen.getByText("do Orca quản lý")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Ứng dụng khác" })).toBeTruthy();
 
-    expect(screen.getByText("Chưa cài trên máy này (3)")).toBeTruthy();
+    const absent = screen.getByText("Chưa cài trên máy này (3)");
+    const group = absent.closest("details") as HTMLDetailsElement;
+    group.open = true;
+    fireEvent.keyDown(group, { key: "Escape" });
+    expect(group.open, "Escape closes the group like every Chi tiết (QA F5)").toBe(false);
+    expect(document.activeElement).toBe(absent);
     const cursor = card("Cursor");
     expect(within(cursor).getByText("Chưa cài")).toBeTruthy();
     const download = within(cursor).getByRole("link", { name: "Tải Cursor" });

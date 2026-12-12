@@ -498,6 +498,14 @@ function AppCard({ app, instance, agentAppApi, copyText }: { app: AgentApp; inst
   );
 }
 
+/** Escape closes the native "Chưa cài trên máy này" group like every Chi tiết (QA F5); an open Chi tiết inside closes first. */
+function closeOnEscape(event: KeyboardEvent): void {
+  const details = event.currentTarget as HTMLDetailsElement;
+  if (event.key !== "Escape" || !details.open) return;
+  details.open = false;
+  details.querySelector("summary")?.focus();
+}
+
 /** Kết nối: one card per agent app, each snippet labelled with exactly what to do with it (ADR-0007 §9, read-only). */
 export function AgentAppScreen({ instance, agentAppApi, copyText = copyTextToClipboard }: AgentAppScreenProps) {
   const [apps, setApps] = useState<AgentApp[] | null>(null);
@@ -551,7 +559,7 @@ export function AgentAppScreen({ instance, agentAppApi, copyText = copyTextToCli
         {!hasOther && <AppCard app={OTHER_APP} instance={instance} agentAppApi={agentAppApi} copyText={copyText} />}
       </div>
       {absent.length > 0 && (
-        <details class="absent">
+        <details class="absent" onKeyDown={closeOnEscape}>
           <summary>Chưa cài trên máy này ({absent.length})</summary>
           <div class="grid grid--apps">
             {absent.map((app) => (

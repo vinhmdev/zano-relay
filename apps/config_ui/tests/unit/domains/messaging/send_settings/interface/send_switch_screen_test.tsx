@@ -69,6 +69,25 @@ describe("SendSwitchScreen (ADR-0010)", () => {
     expect(requests.filter((r) => r.method === "PUT").map((r) => r.body)).toEqual([{ is_send_enabled: true }, { is_send_enabled: false }]);
   });
 
+  it("the confirm never promises '0 hội thoại … ngay lập tức': dry run or an empty allowlist is said instead (QA F3)", async () => {
+    for (const [isDryRun, count, said] of [
+      [true, 0, "Đang chạy thử: agent gọi gửi được nhưng chưa có tin nào đi thật."],
+      [false, 0, "Chưa có hội thoại nào được phép gửi, nên agent vẫn chưa gửi được tới ai."],
+    ] as const) {
+      const api: SendSettingsApi = {
+        getSendSettings: () => Promise.resolve({ ...OFF, allowlist_count: count, config: { ...OFF.config, is_dry_run: isDryRun } }),
+        setSendEnabled: () => Promise.reject(new Error("not used")),
+      };
+      const { unmount } = render(<SendSwitchScreen instance="default" sendSettingsApi={api} />);
+      await screen.findByTestId("send-switch-meaning");
+      fireEvent.click(screen.getByRole("switch"));
+      const confirm = screen.getByTestId("send-switch-confirm").textContent ?? "";
+      expect(confirm).toContain(said);
+      expect(confirm).not.toContain("ngay lập tức");
+      unmount();
+    }
+  });
+
   it("when on, says plainly what still stops a real message: dry run and an empty allowlist", async () => {
     const api: SendSettingsApi = {
       getSendSettings: () => Promise.resolve({ ...OFF, is_send_enabled: true, allowlist_count: 0, config: { ...OFF.config, is_dry_run: true } }),
