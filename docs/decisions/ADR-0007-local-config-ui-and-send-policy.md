@@ -856,8 +856,10 @@ parts of §4, §6, §8.1, §12 item 5 and §14 that concern modes.
   `send_message` with a pointer to `create_draft` and refuses every other write; in groups `send_message` needs
   `in_response_to` (another person's message in this group from the last 24 h); `mention_only` needs that message to
   tag the owner by uid; `needs_answer` without a tag refuses the send (drafts only). Owner origins skip the mode's agent
-  rules but not Chặn. Zano-relay's own notices (origin `system`, posted into "Cloud của tôi") skip the mode and the
-  hidden flag entirely, so a Cloud thread set to Chặn or hidden still gets them. The owner answering ok in Cloud
+  rules but not Chặn. Zano-relay's own notices (origin `system`) go only into the linked "Cloud của tôi" thread
+  (`OutboundDeps.isLinkedCloudThread`, filled in by the Cloud work) and are refused anywhere else; there they skip the
+  send switch, the mode and the hidden flag, so the owner gets draft notices while agent sending is off and a Cloud
+  thread set to Chặn or hidden still gets them. The owner answering ok in Cloud
   (origin `owner_zalo`) is treated like `owner_ui`. The account's own uid is **not** "Cloud của tôi": the 2026-12-12
   spike showed Cloud is a separate thread (sending to the own uid fails with code 114), so no rule here keys on the own
   uid; the "Cloud của tôi" work adds its own check for agents. `CreateDraftUseCase` applies the same rules (a draft is allowed in `draft_only` and in

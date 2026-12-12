@@ -53,6 +53,11 @@ export interface OutboundDeps {
   listenerReady(): boolean;
   /** send_file: give up waiting for Zalo's upload confirmation after this long (default UPLOAD_CONFIRM_TIMEOUT_MS) */
   uploadTimeoutMs?: number;
+  /**
+   * Whether this conversation is the account's linked "Cloud của tôi" thread, the only target of Zano-relay's own notices
+   * (origin `system`). Filled in by the "Cloud của tôi" work; left out, no conversation is, and every system send is refused.
+   */
+  isLinkedCloudThread?(conversation: Conversation): boolean;
 }
 
 export type OutboundRequest =
@@ -70,8 +75,9 @@ export type OutboundRequest =
 /**
  * Who asks, and for what (ADR-0007 §6). Default: an agent over MCP. `owner_ui` (a draft the owner sends on the config
  * page) and `owner_zalo` (the owner answering ok in "Cloud của tôi") pass the agents' gates (the send switch, Chỉ nháp, the
- * group trigger, "Ẩn khỏi agent": the owner's approval), never Chặn. `system` (Zano-relay's own notices in "Cloud của
- * tôi") skips the send mode and "Ẩn khỏi agent" entirely. Dry run, rate limits, account check and pacing apply to every origin.
+ * group trigger, "Ẩn khỏi agent": the owner's approval), never Chặn. `system` (Zano-relay's own notices) is refused
+ * everywhere but the linked "Cloud của tôi" thread (`OutboundDeps.isLinkedCloudThread`), where it skips the send switch,
+ * the send mode and "Ẩn khỏi agent". Dry run, rate limits, account check and pacing apply to every origin.
  */
 export interface OutboundOrigin {
   origin: SendOrigin;
@@ -100,7 +106,8 @@ function withTimeout<T>(work: Promise<T>, ms: number, reason: string): Promise<T
 }
 
 /**
- * The single path every write goes through, for every origin (OutboundOrigin): send switch (config.yaml, re-read; agents only)
+ * The single path every write goes through, for every origin (OutboundOrigin): send switch (config.yaml, re-read; agents only;
+ * origin system only into the linked Cloud thread)
  * → target → send mode of the conversation (ADR-0007 §6: Chặn refuses agents and the owner; for agents also "Ẩn khỏi
  * agent", Chỉ nháp and the group trigger; Zano-relay's own notices, origin `system`, skip the mode) → action checks → dry run or
  * rate limit (audited as pending in the same transaction) → login and account check → shared
@@ -167,10 +174,16 @@ export class ExecuteOutboundActionUseCase {
     };
     // the owner's own approval (a draft sent on the page) is not an agent's write: the agents' gates do not apply to it
     const isOwnerApproved = by.origin === "owner_ui" || by.origin === "owner_zalo";
+    // Zano-relay's own notices go only into the linked "Cloud của tôi" thread, and reach it while agent sending is off
+    const isSystemToCloud = by.origin === "system" && conv != null && this.deps.isLinkedCloudThread?.(conv) === true;
+    const skipsSwitch = isOwnerApproved || isSystemToCloud;
     let prepared: Prepared;
     try {
+      if (by.origin === "system" && !isSystemToCloud) {
+        throw new OutboundRefusedError("Zano-relay chỉ tự gửi thông báo vào hội thoại \"Cloud của tôi\" đã liên kết");
+      }
       // the send switch is the owner's gate on agents (ADR-0010); an owner-approved write passes it (ADR-0007 "Drafts, as built")
-      const switchRefusal = isOwnerApproved ? null : this.sendSwitchRefusal();
+      const switchRefusal = skipsSwitch ? null : this.sendSwitchRefusal();
       if (switchRefusal !== null) throw new OutboundRefusedError(switchRefusal);
       if (!conv) throw new OutboundRefusedError("không tìm thấy hội thoại của tin nhắn");
       const refusal = this.policyRefusal(req, conv, by.origin);
@@ -199,7 +212,7 @@ export class ExecuteOutboundActionUseCase {
       }
       await this.deps.pacer(client.ownId).wait();
       // the owner may have turned sending off while this write waited for login or its turn in the pacer
-      const lateRefusal = isOwnerApproved ? null : this.sendSwitchRefusal();
+      const lateRefusal = skipsSwitch ? null : this.sendSwitchRefusal();
       if (lateRefusal !== null) throw new OutboundRefusedError(lateRefusal);
       const out = await prepared.run(client);
       this.attempts.finish(slot.attemptId, "sent", { resultMsgId: out.resultMsgId, messageId: out.messageId });
