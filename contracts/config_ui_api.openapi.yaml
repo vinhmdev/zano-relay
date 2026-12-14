@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Zano-relay config UI API
-  version: 0.8.0
+  version: 0.9.0
   description: |
     Local HTTP API served by `zano-relay web` on 127.0.0.1 for the on-demand config page. ADR-0007. Phase A is built
     (x-phase: a): instances, status, login, daemon restart, sync, phone sync, agent-app detection and snippets, ping
@@ -72,6 +72,16 @@ info:
     `is_trigger_explicit`; ConversationPolicyUpdate takes `version` (null when the conversation had no
     row), `mode` (null = back to the default), `group_trigger` and `is_hidden_from_mcp`; a change to blocked answers with
     `discarded_draft_count`. PolicyChange `subject` `send_settings` is renamed `send_policy_defaults`.
+
+    0.9.0 (draft review in Zalo "Cloud của tôi", 2026-12-14, ADR-0007 §7.2 to §7.4): `GET, PUT
+    /instances/{instance}/cloud-review` read and flip the Cloud review switch, `cloud_review.enabled` in the instance's
+    config.yaml (off by default; the daemon reads it every few seconds, so no restart). Draft gains `cloud_notice_at`.
+    CloudReviewSettings gains `link` (CloudLink: the line the owner types once in "Cloud của tôi" so the daemon learns
+    that thread, the linked thread's name, `confirming` until the owner confirms on the page that it is "Cloud của tôi",
+    and `foreign` when someone else wrote there); `POST /instances/{instance}/cloud-review/link/confirm` confirms it and
+    `DELETE /instances/{instance}/cloud-review/link` undoes the link. `is_dry_run` is `send.dry_run` as the file says now. A draft the owner sends with "ok" in Cloud goes straight to `sending` with `decided_via` `owner_zalo`;
+    "huỷ" discards it the same way. No grace period: status `approved` and `send_after` stay in the schema but are
+    never set. The notices and replies run in the daemon, not in this API.
 servers:
   - url: http://127.0.0.1:{port}/api/v1
     variables:
@@ -696,6 +706,85 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/cloud-review:
+    x-phase: a
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    get:
+      tags: [drafts-ui]
+      summary: The Cloud review switch ("Duyệt nháp trong Cloud của tôi") as config.yaml says now
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CloudReviewSettings" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [drafts-ui]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CloudReviewUpdate" }
+      description: >-
+        Turns the Cloud review on or off by writing `cloud_review.enabled` into the instance's config.yaml (a YAML
+        document edit: comments and other keys kept; atomic, 0600). Turning it on while "Cloud của tôi" is not linked
+        opens a link code (`link.line`). 409 `refused` when the file cannot be read or written. Guarded by the same Host, Origin, Sec-Fetch-Site and JSON checks as every write.
+      responses:
+        "200":
+          description: Saved; the daemon acts on it at its next tick
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CloudReviewSettings" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/cloud-review/link:
+    x-phase: a
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    delete:
+      tags: [drafts-ui]
+      summary: Undo the link to "Cloud của tôi" ("Bỏ nối")
+      description: >-
+        Forgets the linked thread and the open link code; the pending drafts lose their notices, so each gets a new one
+        in the thread linked next. While the switch is on a new code opens at once (`link.line`). Nothing is sent. 409
+        `refused` when the instance has no logged-in account. Guarded like every write.
+      responses:
+        "200":
+          description: Unlinked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CloudReviewSettings" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /instances/{instance}/cloud-review/link/confirm:
+    x-phase: a
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    post:
+      tags: [drafts-ui]
+      summary: Confirm that the linked thread is "Cloud của tôi"
+      description: >-
+        The owner checked the name the page shows (`link.thread_name`) and says it is his "Cloud của tôi". Until then the
+        daemon posts and reads nothing there: the link line typed by mistake in a chat with a person whose messages were
+        never stored here would otherwise send that person the notices. A new link needs a new confirmation. 409
+        `refused` when nothing is linked, the link is not the one the page showed (`linked_at`), or someone else wrote in
+        that thread (`foreign`). Guarded like every write.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CloudLinkConfirm" }
+      responses:
+        "200":
+          description: Confirmed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CloudReviewSettings" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 
   /agent-apps:
     x-phase: a
@@ -1380,8 +1469,54 @@ components:
         discard_note: { type: [string, "null"], description: "0.7.0: free text the owner gave with the discard (agents cannot discard a draft)" }
         short_code: { type: string, description: "3 characters, shown in the Cloud notice" }
         cloud_notice_status: { type: string, enum: [none, sent, digest, failed] }
-        send_after: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }], description: "end of the grace period after a Cloud reply" }
+        cloud_notice_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }], description: "0.9.0: when its notice (or the digest naming it) went to \"Cloud của tôi\"" }
+        send_after: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }], description: "unused (a grace period that was dropped before release); always null" }
         send_attempt_id: { type: [integer, "null"] }
+
+    CloudReviewSettings:
+      type: object
+      required: [is_enabled, is_dry_run, config_file, config_problem, link]
+      properties:
+        is_enabled:
+          type: boolean
+          description: >-
+            `cloud_review.enabled` in config.yaml as the file says now. On: the daemon posts each new draft (or a digest
+            above 5 in 10 minutes or 20 in an hour) to the owner's "Cloud của tôi" and acts on his replies there
+            ("ok" sends the draft, "huỷ" discards it, as a reply to its notice).
+        is_dry_run: { type: boolean, description: "send.dry_run as this page read it: while on, the daemon pauses the Cloud review" }
+        config_file: { type: string }
+        config_problem: { type: [string, "null"], description: "why config.yaml cannot be read now (then is_enabled is false, as the daemon reads it)" }
+        link: { $ref: "#/components/schemas/CloudLink" }
+
+    CloudLink:
+      type: object
+      required: [state, line, linked_at, thread_name]
+      description: >-
+        Where linking "Cloud của tôi" stands. Its thread id is learnt from the owner, never guessed: while the Cloud
+        review is on and nothing is linked, a code is open and the owner types `line` there once. `confirming`: linked,
+        waiting for the owner to confirm on the page that the named thread is "Cloud của tôi" (POST
+        …/cloud-review/link/confirm); nothing is posted there before. `foreign`: linked, but someone other than the
+        account wrote in that thread since, so the daemon posts and reads nothing there until the owner undoes the link
+        (DELETE …/cloud-review/link).
+      properties:
+        state: { type: string, enum: [linked, confirming, foreign, waiting, none] }
+        line: { type: [string, "null"], description: "while waiting: the line to type in Cloud của tôi, such as \"Zano K7M4\"; while confirming: the line the owner typed in the linked thread, which he looks for in Cloud của tôi before confirming" }
+        linked_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }] }
+        thread_name: { type: [string, "null"], description: "linked, confirming or foreign: the linked thread's name as stored, null when none is known (never its id)" }
+
+    CloudLinkConfirm:
+      type: object
+      additionalProperties: false
+      required: [linked_at]
+      properties:
+        linked_at: { $ref: "#/components/schemas/EpochMs", description: "the link's linked_at as the page showed it" }
+
+    CloudReviewUpdate:
+      type: object
+      additionalProperties: false
+      required: [is_enabled]
+      properties:
+        is_enabled: { type: boolean }
 
     DraftDetail:
       allOf:

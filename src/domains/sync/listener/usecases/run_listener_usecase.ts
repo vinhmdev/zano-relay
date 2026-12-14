@@ -73,6 +73,8 @@ export class RunListenerUseCase {
   private holdsLease = false;
   /** websocket connected and its cipher key received (between 'cipher_key' and 'disconnected'/'closed') */
   private ready = false;
+  /** when the current connection got its cipher key (catch-up is asked then); null while not ready */
+  private readyAt: number | null = null;
   private readonly isAlive: (pid: number) => boolean;
   /** closes since the last connection that stayed up `stableMs`; drives the limit and the backoff */
   private consecutiveFailures = 0;
@@ -224,14 +226,17 @@ export class RunListenerUseCase {
     // the 510/511 answers to a catch-up request are encrypted with this key: ask only once it is here
     this.on("cipher_key", () => {
       this.ready = true;
+      this.readyAt = this.now();
       if (this.opts.catchUp) this.askForNewerMessages();
     });
     this.on("disconnected", (code, reason) => {
       this.ready = false;
+      this.readyAt = null;
       this.onDisconnected(code, reason);
     });
     this.on("closed", (code) => {
       this.ready = false;
+      this.readyAt = null;
       this.onClosed(code);
     });
     this.on("error", (err) => this.log.warn("Listener báo lỗi", err));
@@ -383,6 +388,11 @@ export class RunListenerUseCase {
   /** Owned here, connected and holding its cipher key: uploads and catch-up can complete over it. */
   isReady(): boolean {
     return this.ownsListener() && this.ready;
+  }
+
+  /** How long the current connection has been ready (it asked for what it missed then), by this listener's clock; null while not ready. */
+  readyForMs(): number | null {
+    return this.isReady() && this.readyAt !== null ? this.now() - this.readyAt : null;
   }
 
   /** Ask the server for messages newer than the newest stored ones (MCP catch_up_messages). false when not ready. */

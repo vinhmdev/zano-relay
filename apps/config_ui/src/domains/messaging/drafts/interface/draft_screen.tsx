@@ -2,6 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import { ApiRequestError } from "../../../../core/http/api_client_adapter.ts";
 import { DateTimeFormatService } from "../../../../shared/format/date_time_format_service.ts";
 import { DetailDisclosureScreen } from "../../../../shared/interface/detail_disclosure_screen.tsx";
+import { CloudReviewSwitchScreen } from "./cloud_review_switch_screen.tsx";
 import type { Draft, DraftApi, DraftContextMessage, DraftListView, DraftSendResult } from "../models/draft_model.ts";
 
 export interface DraftScreenProps {
@@ -42,11 +43,12 @@ function resultNotice(result: DraftSendResult): Notice {
 /** How a closed draft ended, as the owner reads it. */
 function outcomeOf(draft: Draft): { label: string; tone: string } {
   const isEdited = draft.original_text !== undefined && draft.original_text !== draft.text;
-  if (draft.status === "sent") return { label: isEdited ? "Đã gửi, chủ tài khoản đã sửa" : "Đã gửi nguyên văn", tone: "ok" };
+  const via = draft.decided_via === "owner_zalo" ? " (duyệt trong Cloud)" : "";
+  if (draft.status === "sent") return { label: `${isEdited ? "Đã gửi, chủ tài khoản đã sửa" : "Đã gửi nguyên văn"}${via}`, tone: "ok" };
   if (draft.status === "failed") return { label: "Gửi lỗi", tone: "bad" };
   if (draft.status === "expired") return { label: "Hết hạn sau 24 giờ", tone: "neutral" };
   const byReason: Record<NonNullable<Draft["discard_reason"]>, string> = {
-    owner: "Chủ tài khoản đã bỏ",
+    owner: draft.decided_via === "owner_zalo" ? "Chủ tài khoản đã bỏ trong Cloud" : "Chủ tài khoản đã bỏ",
     agent: "Agent đã rút lại",
     owner_replied: "Tự đóng: chủ tài khoản đã tự trả lời",
     blocked: "Tự đóng: hội thoại bị chặn",
@@ -80,6 +82,20 @@ interface OpenDraftCardProps {
 
 type CardMode = "view" | "edit" | "stale" | "discard";
 
+/** Where the draft's notice in "Cloud của tôi" stands, in plain words; nothing while it has none. */
+function CloudPill({ draft }: { draft: Draft }) {
+  const code = draft.short_code === undefined ? "" : `, mã ${draft.short_code}`;
+  const testId = `draft-${draft.id}-cloud`;
+  if (draft.cloud_notice_status === "sent") return <span class="pill pill--neutral" data-testid={testId}>Đã gửi vào Cloud{code}</span>;
+  if (draft.cloud_notice_status === "digest") {
+    return <span class="pill pill--neutral" data-testid={testId} title="Tin gom chỉ để báo; duyệt nháp này ở đây">Đã báo trong tin gom{code}</span>;
+  }
+  if (draft.cloud_notice_status === "failed") {
+    return <span class="pill pill--warn" data-testid={testId} title="Zano-relay thử lại sau 10 phút; vẫn duyệt được ở đây">Chưa gửi được vào Cloud</span>;
+  }
+  return null;
+}
+
 /** One waiting draft: its text, the agent's reason, Gửi / Sửa rồi gửi / Bỏ. Confirmations stay on the card (no browser dialog). */
 function OpenDraftCard({ instance, draft, draftApi, onDone }: OpenDraftCardProps) {
   const [mode, setMode] = useState<CardMode>("view");
@@ -91,7 +107,7 @@ function OpenDraftCard({ instance, draft, draftApi, onDone }: OpenDraftCardProps
   const [context, setContext] = useState<DraftContextMessage[] | null>(null);
   const [isContextOpen, setIsContextOpen] = useState(false);
   const newerCount = draft.newer_message_count ?? 0;
-  const isSending = draft.status === "sending" || draft.status === "approved";
+  const isSending = draft.status === "sending";
   const isLocked = isBusy || isSending;
 
   const send = async (text: string, isStaleConfirmed: boolean): Promise<void> => {
@@ -157,6 +173,7 @@ function OpenDraftCard({ instance, draft, draftApi, onDone }: OpenDraftCardProps
         <span>Hết hạn lúc {DateTimeFormatService.formatAt(draft.expires_at)}</span>
         {draft.client_label !== null && draft.client_label !== undefined && <span>Agent: {draft.client_label}</span>}
         {isSending && <span class="pill pill--info">Đang gửi</span>}
+        <CloudPill draft={draft} />
         {newerCount > 0 && <span class="pill pill--warn">{newerCount} tin mới sau nháp này</span>}
       </div>
       {draft.reason !== null && draft.reason !== undefined && (
@@ -352,6 +369,7 @@ export function DraftScreen({ instance, draftApi, onChanged }: DraftScreenProps)
           cấu hình), tin không đi thật.
         </DetailDisclosureScreen>
       </p>
+      <CloudReviewSwitchScreen instance={instance} draftApi={draftApi} />
       <div class="segmented" role="tablist" aria-label="Loại nháp">
         {VIEW_TABS.map((item) => (
           <button

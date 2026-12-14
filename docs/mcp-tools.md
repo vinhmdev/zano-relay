@@ -9,7 +9,7 @@ Tra cứu các công cụ Zano-relay đưa cho agent qua MCP. Cách thêm Zano-r
 | Đọc | `list_conversations`, `get_messages`, `get_message`, `search_messages`, `list_messages_in_range`, `list_active_conversations`, `list_contacts`, `get_contact`, `list_groups`, `get_group_members`, `list_attachments`, `get_stats`, `get_sync_status`, `get_archive_coverage` | Chỉ đọc cơ sở dữ liệu trên máy |
 | Đồng bộ | `sync_now`, `catch_up_messages`, `sync_from_phone` | Gọi Zalo. Xem mục Đồng bộ |
 | Tệp đính kèm | `list_attachments`, `get_attachment`, `download_media` | Tải tệp về máy. Xem mục Tệp đính kèm |
-| Nháp | `list_drafts` | Chỉ đọc. Nháp sinh ra từ `send_message` vào hội thoại Chỉ nháp; chỉ chủ tài khoản gửi, sửa hay bỏ. Xem mục Nháp |
+| Nháp | `list_drafts` | Chỉ đọc. Nháp sinh ra từ `send_message` vào hội thoại Chỉ nháp; chỉ chủ tài khoản gửi, sửa hay bỏ, trên trang cấu hình hoặc trong "Cloud của tôi". Xem mục Nháp |
 | Gửi | `send_message`, `send_image`, `send_file`, `react_to_message`, `undo_message`, `mark_conversation_read` | Có trong mọi server trừ `--read-only`. Xem mục Gửi |
 
 Quy tắc chung của các công cụ đọc:
@@ -153,7 +153,10 @@ Quy tắc chung của ba công cụ:
 ## Nháp
 
 Nháp là tin agent gửi bằng `send_message` mà Zano-relay giữ lại chờ chủ tài khoản duyệt (mục Gửi). Agent chỉ đọc được
-nháp; không công cụ nào tạo, sửa, bỏ, gửi hay duyệt nháp. Chủ tài khoản gửi, sửa hoặc bỏ trên trang cấu hình.
+nháp; không công cụ nào tạo, sửa, bỏ, gửi hay duyệt nháp. Chủ tài khoản gửi, sửa hoặc bỏ trên trang cấu hình, hoặc gửi
+(`ok`) hay bỏ (`huỷ`) bằng câu trả lời trong "Cloud của tôi"
+([Duyệt nháp trong "Cloud của tôi"](config-page.md#duyệt-nháp-trong-cloud-của-tôi)). Không công cụ gửi nào viết được vào
+"Cloud của tôi" hay vào hội thoại với chính tài khoản.
 
 | Công cụ | Tham số | Kết quả |
 |---|---|---|

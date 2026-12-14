@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CreateDraftUseCase, DraftRefusedError } from "../../../../../../src/domains/messaging/drafts/index.ts";
 import { GetMessageUseCase, type StoredMessage } from "../../../../../../src/domains/messaging/messages/index.ts";
-import { OutboundRefusedError } from "../../../../../../src/domains/messaging/outbound/index.ts";
+import { CloudThreadRepository, OutboundRefusedError } from "../../../../../../src/domains/messaging/outbound/index.ts";
 import type { OutboundDeps, OutboundOrigin } from "../../../../../../src/domains/messaging/outbound/usecases/execute_outbound_action_usecase.ts";
 import { FRIEND_A, FRIEND_B, GROUP_ID, MSG, OWN_ID, userMsg } from "../../../../../fixtures/zalo_payload_fixture.ts";
 import { count, memoryDb, one } from "../../../../../support/database_fixture.ts";
@@ -14,6 +14,9 @@ import { seedArchive } from "../../../../../support/mcp_fixture.ts";
 import { setPolicy } from "../../../../../support/send_policy_fixture.ts";
 import { ConversationRepository } from "../../../../../../src/domains/messaging/conversations/index.ts";
 import { MessageRepository } from "../../../../../../src/domains/messaging/messages/index.ts";
+
+/** A message FRIEND_A sent, in the 1-1 chat that stands in for "Cloud của tôi" where a test links it. */
+const MSG_FRIEND_A = "8000000000902";
 
 /**
  * The send pipeline on the seeded archive, with the send switch read from a real temp config file (on or off).
@@ -25,7 +28,7 @@ async function setup(isSendEnabled: boolean, cloudThreadId?: string, isDraftStor
   writeFileSync(configFile, `send:\n  enabled: ${isSendEnabled}\n`, { mode: 0o600 });
   const db = memoryDb();
   // a note the owner wrote to the account's own uid: a 1-1 conversation whose thread id is that uid
-  await seedArchive(db, [userMsg("8000000000901", { uidFrom: "0", idTo: OWN_ID, content: "ghi chú" }), MSG.groupTagsOwner(), MSG.groupTagsAll()]);
+  await seedArchive(db, [userMsg("8000000000901", { uidFrom: "0", idTo: OWN_ID, content: "ghi chú" }), userMsg(MSG_FRIEND_A, { content: "chào" }), MSG.groupTagsOwner(), MSG.groupTagsAll()]);
   const clock = draftClock();
   // what bootstrap wires: messaging/drafts stores the draft, a refused draft comes back as the send's refusal
   const saveAsDraft: OutboundDeps["saveAsDraft"] = (input) => {
@@ -49,13 +52,68 @@ async function setup(isSendEnabled: boolean, cloudThreadId?: string, isDraftStor
   return { db, client, outbound, send, origin, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
-test("the account's own uid is not \"Cloud của tôi\" here: an agent's send to it follows its mode like any 1-1 chat (Cloud is a separate thread)", async () => {
+test("the thread with the account's own uid is never written to, whatever the origin or mode (Zalo refuses it, code 114, spike S1)", async () => {
   const s = await setup(true);
   try {
     setPolicy(s.db, OWN_ID, { mode: "auto_send" });
-    const r = await s.send(OWN_ID, { origin: "mcp" });
-    assert.equal(r.status, "sent", r.reason ?? "");
-    assert.doesNotMatch(r.reason ?? "", /Cloud/);
+    for (const origin of ["mcp", "owner_ui", "owner_zalo", "system"] as const) {
+      const r = await s.send(OWN_ID, { origin });
+      assert.equal(r.status, "refused", origin);
+      assert.match(r.reason ?? "", origin === "system" ? /Cloud của tôi/ : /chính tài khoản này/, origin);
+    }
+    assert.equal(s.client.count("sendMessage"), 0);
+  } finally {
+    s.done();
+  }
+});
+
+test("the linked \"Cloud của tôi\" is the approval channel: no agent or owner origin writes there, with sending ON and Cho phép (ADR-0007 §6 step 3)", async () => {
+  const s = await setup(true, FRIEND_A);
+  try {
+    setPolicy(s.db, FRIEND_A, { mode: "auto_send" });
+    const conversation = conversationOf(s.db, FRIEND_A);
+    const msg = message(s.db, MSG_FRIEND_A);
+    for (const origin of ["mcp", "owner_ui", "owner_zalo"] as const) {
+      const requests = [
+        { action: "send_message" as const, conversation, text: "ok", mentions: [], quote: null, dryRun: false },
+        { action: "mark_conversation_read" as const, conversation, dryRun: false },
+        { action: "react_to_message" as const, message: msg, reaction: "like" as const, dryRun: false },
+        { action: "undo_message" as const, message: msg, dryRun: false },
+      ];
+      for (const req of requests) {
+        const r = await s.outbound.execute(req, { origin });
+        assert.equal(r.status, "refused", `${origin} ${req.action}`);
+        assert.match(r.reason ?? "", /kênh duyệt nháp/);
+      }
+    }
+    assert.equal(s.client.calls.length, 0);
+  } finally {
+    s.done();
+  }
+});
+
+test("left unset, isLinkedCloudThread follows the link in cloud_threads once the owner confirmed it: system posts reach that thread only, outside the agents' rate limits", async () => {
+  const s = await setup(false);
+  try {
+    const cloud = conversationOf(s.db, FRIEND_A);
+    const clouds = new CloudThreadRepository(s.db);
+    clouds.link(cloud.accountId, FRIEND_A, message(s.db, MSG_FRIEND_A).id, 1);
+    // linked but not confirmed on the page: it may be a person's chat, so nothing of Zano-relay's goes there
+    const early = await s.send(FRIEND_A, { origin: "system" });
+    assert.equal(early.status, "refused");
+    assert.match(early.reason ?? "", /Cloud của tôi/);
+    // and no agent writes there either: it is refused as the approval channel, not by the switch
+    assert.match((await s.send(FRIEND_A, { origin: "mcp" })).reason ?? "", /kênh duyệt nháp/);
+    assert.equal(clouds.confirm(cloud.accountId, 2), true);
+    for (let i = 0; i < 3; i++) assert.equal((await s.send(FRIEND_A, { origin: "system" })).status, "sent");
+    assert.equal((await s.send(FRIEND_A, { origin: "mcp" })).status, "refused");
+    const away = await s.send(FRIEND_B, { origin: "system" });
+    assert.equal(away.status, "refused");
+    assert.match(away.reason ?? "", /Cloud của tôi/);
+    assert.equal(count(s.db, "send_attempts", "origin = 'system' AND status = 'sent'"), 3);
+    // a new link (a new line typed) needs a new confirmation
+    clouds.link(cloud.accountId, FRIEND_A, null, 3);
+    assert.equal((await s.send(FRIEND_A, { origin: "system" })).status, "refused");
   } finally {
     s.done();
   }

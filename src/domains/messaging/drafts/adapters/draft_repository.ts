@@ -1,7 +1,7 @@
 import type { Db } from "../../../../core/database/database_adapter.ts";
 import { SqlValueService } from "../../../../core/database/sql_value_service.ts";
 import type { ThreadType } from "../../../../shared/zalo/thread_type_model.ts";
-import { DRAFT_LIMITS, type Draft, type DraftDecidedVia, type DraftDiscardReason, type DraftStatus, type DraftTriggerKind } from "../models/draft_model.ts";
+import { DRAFT_LIMITS, type CloudNoticeStatus, type Draft, type DraftDecidedVia, type DraftDiscardReason, type DraftStatus, type DraftTriggerKind } from "../models/draft_model.ts";
 
 type Row = Record<string, unknown>;
 const { textOrNull, intOrNull } = SqlValueService;
@@ -29,7 +29,8 @@ const toDraft = (r: Row): Draft => ({
   quoteMessageId: intOrNull(r.quote_message_id), inResponseToMessageId: intOrNull(r.in_response_to_message_id),
   triggerKind: String(r.trigger_kind) as DraftTriggerKind, reason: textOrNull(r.reason), clientLabel: textOrNull(r.client_label),
   version: Number(r.version), createdAt: Number(r.created_at), updatedAt: Number(r.updated_at), expiresAt: Number(r.expires_at),
-  shortCode: String(r.short_code), cloudNoticeStatus: String(r.cloud_notice_status) as Draft["cloudNoticeStatus"], sendAfter: intOrNull(r.send_after),
+  shortCode: String(r.short_code), cloudNoticeStatus: String(r.cloud_notice_status) as CloudNoticeStatus, cloudMsgId: textOrNull(r.cloud_msg_id),
+  cloudCliMsgId: textOrNull(r.cloud_cli_msg_id), cloudNoticeAt: intOrNull(r.cloud_notice_at), cloudNoticeSeenMessageId: intOrNull(r.cloud_notice_seen_message_id), cloudReplyMsgId: textOrNull(r.cloud_reply_msg_id), sendAfter: intOrNull(r.send_after),
   decidedAt: intOrNull(r.decided_at), decidedVia: textOrNull(r.decided_via) as DraftDecidedVia | null,
   discardReason: textOrNull(r.discard_reason) as DraftDiscardReason | null, discardNote: textOrNull(r.discard_note), sendAttemptId: intOrNull(r.send_attempt_id),
 });
@@ -64,6 +65,13 @@ export interface DraftChange {
   discardReason?: DraftDiscardReason | null;
   discardNote?: string | null;
   sendAttemptId?: number | null;
+  cloudNoticeStatus?: CloudNoticeStatus;
+  cloudMsgId?: string | null;
+  cloudCliMsgId?: string | null;
+  cloudNoticeAt?: number | null;
+  cloudNoticeSeenMessageId?: number | null;
+  cloudReplyMsgId?: string | null;
+  sendAfter?: number | null;
 }
 
 /** Which drafts a list returns. Statuses are effective ones (an expired pending draft is `expired`). */
@@ -81,7 +89,8 @@ export interface DraftListFilter {
 
 const CHANGE_COLUMNS: Record<keyof DraftChange, string> = {
   status: "status", text: "text", originalText: "original_text", mentions: "mentions_json", decidedAt: "decided_at", decidedVia: "decided_via",
-  discardReason: "discard_reason", discardNote: "discard_note", sendAttemptId: "send_attempt_id",
+  discardReason: "discard_reason", discardNote: "discard_note", sendAttemptId: "send_attempt_id", cloudNoticeStatus: "cloud_notice_status",
+  cloudMsgId: "cloud_msg_id", cloudCliMsgId: "cloud_cli_msg_id", cloudNoticeAt: "cloud_notice_at", cloudNoticeSeenMessageId: "cloud_notice_seen_message_id", cloudReplyMsgId: "cloud_reply_msg_id", sendAfter: "send_after",
 };
 
 /** Owns `drafts`: the drafts agents propose and what became of each. */
@@ -154,6 +163,84 @@ export class DraftRepository {
   openShortCodes(accountId: number): Set<string> {
     const rows = this.db.prepare("SELECT short_code FROM drafts WHERE account_id = ? AND status IN ('pending', 'approved', 'sending')").all(accountId) as Row[];
     return new Set(rows.map((r) => String(r.short_code)));
+  }
+
+  /**
+   * Pending drafts that need a notice: none yet, or one that did not go out (`failed`) at least `retryAfterMs` ago, so a
+   * passing refusal (the listener reconnecting, Zalo down) is tried again while the draft is open.
+   */
+  listWaitingForNotice(accountId: number, retryAfterMs: number): Draft[] {
+    return this.selectWhere(`account_id = :account AND status = 'pending' AND expires_at > :now
+      AND (cloud_notice_status = 'none' OR (cloud_notice_status = 'failed' AND cloud_notice_at <= :retryBefore)) ORDER BY id`,
+    { account: accountId, retryBefore: this.now() - retryAfterMs });
+  }
+
+  /** Drafts whose notice (or digest) is the Cloud message with this msgId or cliMsgId: one, or several for a digest. */
+  listByCloudMessage(accountId: number, msgId: string | null, cliMsgId: string | null): Draft[] {
+    if (msgId === null && cliMsgId === null) return [];
+    return this.selectWhere("account_id = :account AND ((:msg IS NOT NULL AND cloud_msg_id = :msg) OR (:cli IS NOT NULL AND cloud_cli_msg_id = :cli)) ORDER BY id",
+      { account: accountId, msg: msgId, cli: cliMsgId });
+  }
+
+  /**
+   * The draft a short code names: the open one, else the newest closed one with that code made in the last `withinMs`
+   * (a code is unique among open drafts only, ADR-0007 §7.2).
+   */
+  findByShortCode(accountId: number, shortCode: string, withinMs: number): Draft | null {
+    const open = this.selectWhere("account_id = :account AND short_code = :code AND status IN ('pending', 'approved', 'sending') AND NOT (status = 'pending' AND expires_at <= :now)",
+      { account: accountId, code: shortCode });
+    if (open[0]) return open[0];
+    return this.selectWhere("account_id = :account AND short_code = :code AND created_at > :since ORDER BY id DESC LIMIT 1",
+      { account: accountId, code: shortCode, since: this.now() - withinMs })[0] ?? null;
+  }
+
+  /** Whether any notice or digest went out at or after `sinceMs` (a command typed without a quote then gets a hint, not silence). */
+  hasNoticeSince(accountId: number, sinceMs: number): boolean {
+    return this.db.prepare("SELECT 1 FROM drafts WHERE account_id = ? AND cloud_notice_status IN ('sent', 'digest') AND cloud_notice_at >= ? LIMIT 1")
+      .get(accountId, sinceMs) !== undefined;
+  }
+
+  /** Pending drafts not yet expired, oldest first. */
+  listPending(accountId: number): Draft[] {
+    return this.selectWhere("account_id = :account AND status = 'pending' AND expires_at > :now ORDER BY id", { account: accountId });
+  }
+
+  /** When the last digest went out, or null. */
+  lastDigestAt(accountId: number): number | null {
+    const r = this.db.prepare("SELECT MAX(cloud_notice_at) AS at FROM drafts WHERE account_id = ? AND cloud_notice_status = 'digest'").get(accountId) as Row;
+    return intOrNull(r.at);
+  }
+
+  /**
+   * Record that a draft's notice (or the digest naming it) went out, only if the draft is still at `version` and pending.
+   * Bookkeeping: the version does not change, so the owner's page keeps working on what it shows. False when the draft
+   * changed meanwhile (the agent edited it: its new text gets a notice of its own).
+   */
+  markNotice(id: number, version: number, notice: { status: "sent" | "digest" | "failed"; msgId: string | null; at: number; seenMessageId: number | null }): boolean {
+    const r = this.db.prepare(`UPDATE drafts SET cloud_notice_status = ?, cloud_msg_id = ?, cloud_cli_msg_id = NULL, cloud_notice_at = ?,
+      cloud_notice_seen_message_id = ? WHERE id = ? AND version = ? AND status = 'pending'`)
+      .run(notice.status, notice.msgId, notice.at, notice.seenMessageId, id, version);
+    return Number(r.changes) === 1;
+  }
+
+  /**
+   * Notice and digest posts that went out since `sinceMs` (one per distinct Cloud message; a draft whose notice came
+   * again counts its latest only), for the notice cap.
+   */
+  countNoticePostsSince(accountId: number, sinceMs: number): number {
+    return Number((this.db.prepare(`SELECT COUNT(DISTINCT cloud_msg_id) AS n FROM drafts WHERE account_id = ?
+      AND cloud_notice_status IN ('sent', 'digest') AND cloud_msg_id IS NOT NULL AND cloud_notice_at > ?`).get(accountId, sinceMs) as Row).n);
+  }
+
+  /** Forget the notices of the account's pending drafts (Cloud unlinked): each gets a new one once Cloud is linked again. */
+  forgetNotices(accountId: number): void {
+    this.db.prepare(`UPDATE drafts SET cloud_notice_status = 'none', cloud_msg_id = NULL, cloud_cli_msg_id = NULL, cloud_notice_at = NULL,
+      cloud_notice_seen_message_id = NULL WHERE account_id = ? AND status = 'pending'`).run(accountId);
+  }
+
+  private selectWhere(where: string, params: Record<string, string | number | null>): Draft[] {
+    const rows = this.db.prepare(`SELECT *, ${EFFECTIVE_STATUS} AS effective_status FROM drafts WHERE ${where}`).all({ ...params, now: this.now() }) as Row[];
+    return rows.map(toDraft);
   }
 
   /**

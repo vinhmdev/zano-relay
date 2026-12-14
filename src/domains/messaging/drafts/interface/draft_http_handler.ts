@@ -41,7 +41,8 @@ const describe = (v: DraftView): Record<string, unknown> => {
     text: d.text, original_text: d.originalText, mentions: d.mentions, quote_message_id: d.quoteMessageId, in_response_to_message_id: d.inResponseToMessageId,
     trigger_kind: d.triggerKind, reason: d.reason, client_label: d.clientLabel, newer_message_count: v.newerMessageCount,
     created_at: d.createdAt, expires_at: d.expiresAt, decided_at: d.decidedAt, decided_via: d.decidedVia, discard_reason: d.discardReason,
-    discard_note: d.discardNote, short_code: d.shortCode, cloud_notice_status: d.cloudNoticeStatus, send_after: d.sendAfter, send_attempt_id: d.sendAttemptId,
+    discard_note: d.discardNote, short_code: d.shortCode, cloud_notice_status: d.cloudNoticeStatus, cloud_notice_at: d.cloudNoticeAt, send_after: d.sendAfter,
+    send_attempt_id: d.sendAttemptId,
   };
 };
 

@@ -25,7 +25,7 @@ import { GroupToolHandler } from "../domains/directory/groups/index.ts";
 import { MediaToolHandler } from "../domains/media/media_files/index.ts";
 import { ConversationRepository, ConversationToolHandler } from "../domains/messaging/conversations/index.ts";
 import { MessageRepository, MessageToolHandler } from "../domains/messaging/messages/index.ts";
-import { ImportAllowlistUseCase, OutboundRefusedError, OutboundToolHandler } from "../domains/messaging/outbound/index.ts";
+import { CloudThreadRepository, ImportAllowlistUseCase, OutboundRefusedError, OutboundToolHandler } from "../domains/messaging/outbound/index.ts";
 import { ListHiddenConversationsUseCase } from "../domains/messaging/send_policies/index.ts";
 import { CreateDraftUseCase, DraftRefusedError, DraftToolHandler } from "../domains/messaging/drafts/index.ts";
 import { GetWebhookStatusUseCase } from "../domains/notification/webhook/index.ts";
@@ -80,7 +80,9 @@ export interface McpContextOptions {
 
 /** The conversations hidden from agents ("Ẩn khỏi agent"), read from the database now: local ids and Zalo thread ids. */
 function hiddenConversations(db: Db): { ids: Set<number>; zaloThreadIds: Set<string> } {
-  const keys = ListHiddenConversationsUseCase.execute(db);
+  // the owner's linked "Cloud của tôi" too: it is the approval channel, with excerpts of other conversations in it
+  const clouds = new CloudThreadRepository(db).listAll().map((c) => ({ accountId: c.accountId, threadType: "user" as const, zaloThreadId: c.zaloThreadId }));
+  const keys = [...ListHiddenConversationsUseCase.execute(db), ...clouds];
   const ids = new Set<number>();
   if (keys.length > 0) {
     const conversations = new ConversationRepository(db);

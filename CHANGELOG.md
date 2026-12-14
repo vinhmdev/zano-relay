@@ -27,7 +27,15 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 - `send_message` trong nhóm nhận `in_response_to`: tin agent đang trả lời.
 - Nháp chủ tài khoản gửi đi được cả khi công tắc **Cho phép gửi tin qua Zalo** đang tắt và với hội thoại Chỉ nháp,
   nhưng vẫn tính vào giới hạn số tin và theo chế độ chạy thử. Hội thoại Chặn thì không gửi được.
-- Nhật ký gửi ghi ai gửi (agent hay chủ tài khoản) và nháp nào.
+- Duyệt nháp ngay trong "Cloud của tôi" trên Zalo: bật công tắc **Duyệt nháp trong "Cloud của tôi"** ở mục **Nháp**
+  (khoá `cloud_review.enabled`, mặc định tắt), rồi gửi dòng nối thẻ hiện (ví dụ `Zano K7M4`) vào "Cloud của tôi" một
+  lần. Tiến trình nghe tin nền đăng mỗi nháp mới vào "Cloud của tôi" kèm mã 3 ký tự; trả lời tin đó `ok` để gửi hoặc
+  `huỷ` để bỏ, câu khác không gửi gì. Sửa nháp thì sửa trên trang. Nhiều nháp cùng lúc thì gộp thành một tin chỉ để báo.
+  Thẻ ghi tên hội thoại đã nối và chờ chủ tài khoản xác nhận đó là "Cloud của tôi" rồi mới đăng tin vào đó; có nút
+  **Bỏ nối** khi nối nhầm.
+  Xem [Duyệt nháp trong "Cloud của tôi"](docs/config-page.md#duyệt-nháp-trong-cloud-của-tôi).
+- Nháp tự đóng khi chủ tài khoản tự trả lời trong hội thoại đó (khi tiến trình nghe tin nền đang chạy).
+- Nhật ký gửi ghi ai gửi (agent, chủ tài khoản trên trang, chủ tài khoản trong "Cloud của tôi" hay Zano-relay) và nháp nào.
 - `SECURITY.md` và `CHANGELOG.md`.
 - Báo lỗ hổng bảo mật riêng tư qua nút **Report a vulnerability** ở tab Security của repo.
 - Công cụ MCP `search_messages` lọc được theo người gửi, loại hội thoại (người hay nhóm), khoảng ngày, và xếp tin mới

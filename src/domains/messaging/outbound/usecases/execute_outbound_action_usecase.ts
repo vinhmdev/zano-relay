@@ -18,6 +18,7 @@ import type { Conversation } from "../../conversations/index.ts";
 import { ConversationRepository } from "../../conversations/index.ts";
 import { MessageRepository, type Message, type StoredMessage } from "../../messages/index.ts";
 import { GetSendPolicyUseCase, SendPolicyRuleService, type AgentWriteContext, type AgentWriteDecision, type SendPolicy } from "../../send_policies/index.ts";
+import { CloudThreadRepository } from "../adapters/cloud_thread_repository.ts";
 import { SendAttemptRepository } from "../adapters/send_attempt_repository.ts";
 import { SendSettingsRepository } from "../adapters/send_settings_repository.ts";
 import { UploadFileAdapter } from "../adapters/upload_file_adapter.ts";
@@ -55,7 +56,8 @@ export interface OutboundDeps {
   uploadTimeoutMs?: number;
   /**
    * Whether this conversation is the account's linked "Cloud của tôi" thread, the only target of Zano-relay's own notices
-   * (origin `system`). Filled in by the "Cloud của tôi" work; left out, no conversation is, and every system send is refused.
+   * (origin `system`), and the one thread no other origin may write to. Left out, the link in `cloud_threads` decides
+   * (messaging/drafts records it when the owner types the link code there); with no link, every system send is refused.
    */
   isLinkedCloudThread?(conversation: Conversation): boolean;
   /**
@@ -85,7 +87,8 @@ export type OutboundRequest =
  * page) and `owner_zalo` (the owner answering ok in "Cloud của tôi") pass the agents' gates (the send switch, Chỉ nháp, the
  * group trigger, "Ẩn khỏi agent": the owner's approval), never Chặn. `system` (Zano-relay's own notices) is refused
  * everywhere but the linked "Cloud của tôi" thread (`OutboundDeps.isLinkedCloudThread`), where it skips the send switch,
- * the send mode and "Ẩn khỏi agent". Dry run, rate limits, account check and pacing apply to every origin.
+ * the send mode and "Ẩn khỏi agent"; no other origin may write there (§6 step 3). Dry run, account check and pacing apply
+ * to every origin, the rate limits to every origin but `system` (the Cloud review caps its own posts, ADR-0007 §7.2).
  */
 export interface OutboundOrigin {
   origin: SendOrigin;
@@ -187,8 +190,10 @@ export class ExecuteOutboundActionUseCase {
     };
     // the owner's own approval (a draft sent on the page) is not an agent's write: the agents' gates do not apply to it
     const isOwnerApproved = by.origin === "owner_ui" || by.origin === "owner_zalo";
-    // Zano-relay's own notices go only into the linked "Cloud của tôi" thread, and reach it while agent sending is off
-    const isSystemToCloud = by.origin === "system" && conv != null && this.deps.isLinkedCloudThread?.(conv) === true;
+    const cloud = conv == null ? { isLinked: false, isConfirmed: false } : this.cloudLinkOf(conv);
+    // Zano-relay's own notices go only into the linked "Cloud của tôi" thread, once the owner confirmed it, and reach it
+    // while agent sending is off
+    const isSystemToCloud = by.origin === "system" && cloud.isConfirmed;
     const skipsSwitch = isOwnerApproved || isSystemToCloud;
     let prepared: Prepared;
     let isDraft: boolean;
@@ -197,6 +202,8 @@ export class ExecuteOutboundActionUseCase {
         throw new OutboundRefusedError("Zano-relay chỉ tự gửi thông báo vào hội thoại \"Cloud của tôi\" đã liên kết");
       }
       if (!conv) throw new OutboundRefusedError("không tìm thấy hội thoại của tin nhắn");
+      const cloudRefusal = this.cloudRefusal(conv, by.origin, cloud.isLinked);
+      if (cloudRefusal !== null) throw new OutboundRefusedError(cloudRefusal);
       const decision = this.policyDecision(req, conv, by.origin);
       if (decision.kind === "refuse") throw new OutboundRefusedError(decision.reason);
       // a draft sends nothing: the owner approves it, so the send switch does not apply (ADR-0007 "Send modes, as built")
@@ -295,6 +302,34 @@ export class ExecuteOutboundActionUseCase {
   }
 
   // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Whether this conversation is the account's linked "Cloud của tôi" thread (`OutboundDeps.isLinkedCloudThread`, or by
+   * default the 1-1 thread recorded in `cloud_threads`, which this domain owns), and whether the owner confirmed it.
+   * A link not confirmed may be a person's chat: `system` cannot post there yet, and no other origin can write there either.
+   */
+  private cloudLinkOf(conv: Conversation): { isLinked: boolean; isConfirmed: boolean } {
+    if (this.deps.isLinkedCloudThread) {
+      const isLinked = this.deps.isLinkedCloudThread(conv);
+      return { isLinked, isConfirmed: isLinked };
+    }
+    const cloud = new CloudThreadRepository(this.deps.db).get(conv.accountId);
+    const isLinked = conv.threadType === "user" && cloud !== null && conv.zaloThreadId === cloud.zaloThreadId;
+    return { isLinked, isConfirmed: isLinked && cloud?.confirmedAt != null };
+  }
+
+  /**
+   * "Cloud của tôi" is where the owner approves drafts (ADR-0007 §6 step 3, a hard rule): only Zano-relay's own `system`
+   * posts go there, so no agent or owner origin can post, react, recall or mark read in the approval channel. The
+   * account's own uid is refused for every origin (Zalo refuses it anyway, code 114, spike S1).
+   */
+  private cloudRefusal(conv: Conversation, origin: SendOrigin, isCloud: boolean): string | null {
+    const account = ListAccountsUseCase.execute(this.deps.db).find((a) => a.id === conv.accountId);
+    const isOwnUid = conv.threadType === "user" && account !== undefined && conv.zaloThreadId === account.zaloUid;
+    if (isOwnUid) return "không gửi vào hội thoại với chính tài khoản này";
+    if (isCloud && origin !== "system") return "\"Cloud của tôi\" của chủ tài khoản là kênh duyệt nháp: chỉ Zano-relay ghi vào đó, agent không gửi hay thao tác được";
+    return null;
+  }
 
   /** Tool arguments for the audit row: ids and text, never file bytes. */
   private redact(req: OutboundRequest): Record<string, unknown> {

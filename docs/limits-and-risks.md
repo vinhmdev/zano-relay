@@ -75,6 +75,19 @@ của các instance được tách khỏi nhau. Đọc trước khi dùng với 
   Claude Code, Codex, Cursor) chạy bằng chính tài khoản máy của chủ tài khoản, nên về kỹ thuật vẫn chạy được
   `config send on`, sửa `config.yaml` hoặc gọi API của trang cấu hình. Khi đang bật gửi tin, duyệt từng lệnh agent chạy,
   và xem nhật ký `send_attempts` khi nghi có gì lạ.
+- Duyệt nháp trong "Cloud của tôi" (`cloud_review.enabled`) đã thử một lần với tài khoản thật (spike S1, 2026-12-12):
+  tiến trình nghe tin nhận câu trả lời kèm tin được trích dẫn. "Cloud của tôi" không thu hồi hay sửa được tin, nên `ok`
+  gửi ngay, không có thời gian chờ để đổi ý. Khi bật, ai cầm được điện thoại hay máy đang đăng nhập Zalo của chủ tài khoản cũng duyệt được nháp, kể cả khi công tắc
+  **Cho phép gửi tin qua Zalo** tắt. Agent không viết được vào "Cloud của tôi": mọi công cụ gửi bị từ chối ở hội thoại đó,
+  công cụ đọc không thấy hội thoại đó, và tin Zano-relay tự đăng không bao giờ được đọc như câu trả lời.
+- Zano-relay nhận ra "Cloud của tôi" từ dòng nối chủ tài khoản gõ. Gõ nhầm dòng đó vào chat với một người chưa từng nhắn
+  (hoặc tin của họ chưa đồng bộ về máy) thì người đó nhận dòng nối, và chat đó bị nối nhầm. Zano-relay không gửi gì vào
+  hội thoại đã nối cho tới khi chủ tài khoản xác nhận trên thẻ ở mục **Nháp**, nơi ghi tên hội thoại đó; bấm nhầm
+  **Đúng, là Cloud của tôi** thì tin nháp sẽ gửi tới người đó. Khi có người khác nhắn trong hội thoại đã nối, Zano-relay
+  ngừng gửi vào đó và thẻ báo đỏ.
+- Trong tin nháp, mỗi dòng của nháp bắt đầu bằng `│ `; dòng không có dấu đó là chữ của Zano-relay. Nháp rất dài có thể
+  bị Zalo thu gọn: đọc hết trước khi trả lời `ok`, hoặc duyệt trên trang. Giờ của máy lệch quá 2 phút so với Zalo thì
+  `ok` có thể bị coi là tới trễ.
 - File cấu hình chứa HTTP token: ai có token và vào được máy này thì gọi được mọi công cụ qua HTTP. Giữ 0600, đổi token
   bằng `npx github:vinhmdev/zano-relay init-config --force` (tạo token mới, ghi đè cả tệp) hoặc sửa tay.
 - Bảo mật file phiên: `THƯ-MỤC-DỮ-LIỆU/session.json` (xem [Dữ liệu trên máy](data-and-backup.md)) nhạy cảm như mật khẩu: nó cho phép đăng nhập tài khoản Zalo mà không cần mật khẩu hay

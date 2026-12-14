@@ -10,14 +10,17 @@ import type { Logger } from "../core/logging/logger_adapter.ts";
 import { ConfigError, type ResolvedConfig } from "../shared/config/app_config.ts";
 import type { ListenerControl } from "../shared/mcp/mcp_tool_context_model.ts";
 import type { ZaloClient } from "../shared/zalo/zalo_client_model.ts";
+import { ListAccountsUseCase } from "../domains/identity/account/index.ts";
 import { LoginUnavailableError, SessionExpiredError, TrackLoginStreakUseCase } from "../domains/identity/session/index.ts";
+import { RunCloudReviewUseCase } from "../domains/messaging/drafts/index.ts";
+import { ExecuteOutboundActionUseCase } from "../domains/messaging/outbound/index.ts";
 import { DownloadAttachmentUseCase } from "../domains/media/media_files/index.ts";
 import { RunWebhookUseCase, type WebhookRunDeps } from "../domains/notification/webhook/index.ts";
 import { AccountSyncBusyError, DEFAULT_PERIODIC_SYNC, PeriodicSyncUseCase, SyncNowUseCase } from "../domains/sync/account_sync/index.ts";
 import { ServePhoneSyncRequestsUseCase, type PhoneSyncOutcome } from "../domains/sync/phone_sync_requests/index.ts";
 import { CheckListenerFreeUseCase, ListenerBlockedError, RunListenerUseCase, type ListenerSummary } from "../domains/sync/listener/index.ts";
 import { McpModule, type HttpHandle } from "./mcp_module.ts";
-import { PAGE_COMMAND } from "../shared/config/product_name_config.ts";
+import { PAGE_COMMAND, ProductNameConfig } from "../shared/config/product_name_config.ts";
 
 export interface DaemonOptions {
   db: Db;
@@ -56,6 +59,10 @@ export interface DaemonOptions {
   now?: () => number;
   /** test seam: how often the config UI's phone sync requests are looked for (ADR-0007 §5) */
   phoneSyncPollMs?: number;
+  /** test seam: how often drafts and "Cloud của tôi" are looked at (ADR-0007 §7.2) */
+  cloudReviewPollMs?: number;
+  /** tests: how long the listener must have been connected before Cloud replies are read (default 20 s) */
+  cloudReviewCatchUpSettleMs?: number;
 }
 
 export type DaemonOutcome =
@@ -176,6 +183,32 @@ async function runPhoneSync(syncNow: SyncNowUseCase, since: number): Promise<Pho
   }
 }
 
+/**
+ * Draft review in "Cloud của tôi" (ADR-0007 §7.2 to §7.4): only the listener's owner hears the owner's replies there,
+ * so it lives here. Notices and answers go out as origin `system`, approved drafts as `owner_zalo`, through the same
+ * write pipeline as the MCP tools. `isLinkedCloudThread` is left to its default, the link in `cloud_threads` that this
+ * loop records, so `system` posts reach that thread only.
+ */
+function createCloudReview(o: DaemonOptions, ctx: ReturnType<typeof McpModule.createContext>, client: ZaloClient, control: ListenerControl, listener: RunListenerUseCase): RunCloudReviewUseCase | null {
+  const account = ListAccountsUseCase.execute(o.db).find((a) => a.zaloUid === client.ownId);
+  if (!account) {
+    // never stop the listener for this: the Cloud review just stays off in this run
+    o.log.warn(`Duyệt nháp trong "Cloud của tôi" không chạy: không có tài khoản ${client.ownId} trong kho lưu trữ`);
+    return null;
+  }
+  const outbound = new ExecuteOutboundActionUseCase({
+    db: o.db, send: o.config.send, configFile: o.config.source.path,
+    turnOnHint: { page: ProductNameConfig.cliCommandForConfig("web", o.config), cli: ProductNameConfig.cliCommandForConfig("config send on", o.config) },
+    maxFileBytes: o.config.media.maxBytes, log: o.log, now: () => ctx.now(), zalo: () => Promise.resolve(client), pacer: (uid) => ctx.pacer(uid),
+    listenerReady: () => control.ready(),
+  });
+  return new RunCloudReviewUseCase(
+    { db: o.db, accountId: account.id, ownUid: client.ownId, outbound, listenerReadyForMs: () => listener.readyForMs(), log: o.log, now: () => ctx.now() },
+    { configFile: o.config.source.path, isDryRun: o.config.send.dryRun, ...(o.cloudReviewPollMs ? { pollMs: o.cloudReviewPollMs } : {}),
+      ...(o.cloudReviewCatchUpSettleMs !== undefined ? { catchUpSettleMs: o.cloudReviewCatchUpSettleMs } : {}) },
+  );
+}
+
 async function run(o: DaemonOptions): Promise<DaemonOutcome> {
   let http: HttpHandle | null = null;
   const wantsListener = o.config.listener.mode !== "off";
@@ -250,6 +283,8 @@ async function run(o: DaemonOptions): Promise<DaemonOutcome> {
     ...(o.phoneSyncPollMs ? { pollMs: o.phoneSyncPollMs } : {}),
   });
 
+  const cloudReview = createCloudReview(o, ctx, client, control, listener);
+
   const uninstall = o.onStop(() => listener.stop("signal"));
   let lost = false;
   try {
@@ -267,6 +302,7 @@ async function run(o: DaemonOptions): Promise<DaemonOutcome> {
       }
       periodic?.start();
       phoneSyncs.start();
+      cloudReview?.start();
       webhook?.start();
       o.onReady?.({ http, listener: control });
     }
@@ -279,6 +315,7 @@ async function run(o: DaemonOptions): Promise<DaemonOutcome> {
     throw err;
   } finally {
     uninstall();
+    await cloudReview?.stop();
     await phoneSyncs.stop();
     await periodic?.stop();
     // the HTTP MCP closes first: the hold below can last hours, and agents must not keep talking to a

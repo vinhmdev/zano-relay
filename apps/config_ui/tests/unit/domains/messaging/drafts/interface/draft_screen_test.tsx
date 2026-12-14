@@ -20,11 +20,12 @@ function postsTo(requests: ReturnType<typeof setUp>["requests"], suffix: string)
 describe("DraftScreen: Nháp (ADR-0007 §7.5, §12)", () => {
   afterEach(() => cleanup());
 
-  it("lists the waiting drafts grouped by conversation, with the agent's reason and the newer-message warning", async () => {
+  it("lists the waiting drafts grouped by conversation, with the newer-message warning and no empty reason line", async () => {
     setUp();
     const first = await screen.findByTestId("draft-31");
     expect(first.textContent).toContain("Khoảng 7h anh về nhé.");
-    expect(first.textContent).toContain("Lý do của agent: Chị Bích hỏi giờ về");
+    // a send_message the mode held back has no reason: no "Lý do" line at all
+    expect(first.textContent).not.toContain("Lý do của agent");
     expect(first.textContent).toContain("Agent: claude-code");
     expect(screen.getByRole("region", { name: "Trần Thị Bích" })).toBeTruthy();
     const group = screen.getByRole("region", { name: "Gia đình" });
@@ -114,14 +115,26 @@ describe("DraftScreen: Nháp (ADR-0007 §7.5, §12)", () => {
     expect(list.textContent).toContain("Tối nay mấy giờ về?");
   });
 
+  it("each draft says where its Cloud notice stands in plain words; the Cloud switch sits above the list", async () => {
+    setUp();
+    expect((await screen.findByTestId("draft-32-cloud")).textContent).toBe("Đã gửi vào Cloud, mã M3X");
+    expect(screen.getByTestId("draft-33-cloud").textContent).toBe("Chưa gửi được vào Cloud");
+    expect(screen.getByTestId("draft-33-cloud").getAttribute("title")).toContain("thử lại sau 10 phút");
+    expect(screen.queryByTestId("draft-31-cloud")).toBeNull();
+    // a draft whose notice did not go out is still sent or discarded here as usual
+    expect((within(screen.getByTestId("draft-33")).getByRole("button", { name: "Gửi" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(await screen.findByRole("switch", { name: 'Duyệt nháp trong "Cloud của tôi"' })).toBeTruthy();
+  });
+
   it("the closed view tells how each draft ended; an instance with none says so", async () => {
     setUp();
     await screen.findByTestId("draft-31");
     fireEvent.click(screen.getByRole("tab", { name: "Đã xử lý" }));
     expect((await screen.findByTestId("draft-30")).textContent).toContain("Đã gửi, chủ tài khoản đã sửa");
-    const withdrawn = screen.getByTestId("draft-29");
-    expect(withdrawn.textContent).toContain("Agent đã rút lại");
-    expect(withdrawn.textContent).toContain("Lý do bỏ: Lan đã đổi lịch.");
+    const discarded = screen.getByTestId("draft-29");
+    expect(discarded.textContent).toContain("Chủ tài khoản đã bỏ trong Cloud");
+    expect(discarded.textContent).not.toContain("Lý do bỏ");
+    expect(screen.getByTestId("draft-28").textContent).toContain("Đã gửi nguyên văn (duyệt trong Cloud)");
 
     cleanup();
     setUp(MOCK_INSTANCE.work);

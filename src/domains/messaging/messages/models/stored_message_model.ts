@@ -13,7 +13,7 @@ export interface StoredMessage {
   kind: MessageKind;
   msgType: string;
   contentText: string | null;
-  quote: { msgId: string | null; text: string | null } | null;
+  quote: { msgId: string | null; cliMsgId: string | null; text: string | null } | null;
   replyToMessageId: number | null;
   sentAt: number;
   isUndone: boolean;

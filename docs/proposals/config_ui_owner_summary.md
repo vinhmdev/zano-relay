@@ -42,6 +42,10 @@ công tắc chính giữ đúng trạng thái đang tắt; nên nâng cấp xong
 
 ## Duyệt nháp: trên Zalo "Cloud của tôi" (tức thì) và trên trang (xem cả loạt)
 
+> Đã đổi ngày 2026-12-12 theo quyết định của anh: chỉ hai lệnh, `ok` để gửi và `huỷ` để bỏ, trả lời vào đúng tin nháp;
+> câu khác không gửi gì, sửa nháp trên trang; không chờ 10 giây, không thu hồi. Xem
+> [Duyệt nháp trong "Cloud của tôi"](../config-page.md#duyệt-nháp-trong-cloud-của-tôi).
+
 - Agent soạn nháp → tiến trình nền gửi một tin vào **Cloud của tôi**, ví dụ:
 
   ```

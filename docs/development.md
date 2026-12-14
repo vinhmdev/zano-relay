@@ -613,11 +613,12 @@ src/
 migrations/                  0001_init.sql, 0002_mcp_server.sql, 0003_allowlist_bindings.sql, 0004_webhook_notifications.sql,
                              0005_login_unavailable_streak.sql, 0006_listener_kicked_incident.sql,
                              0007_phone_sync_requests.sql đến 0010_backfill_phone_sync_run_range.sql, 0011_drafts.sql,
-                             0012_send_policies.sql
+                             0012_send_policies.sql, 0013_cloud_review.sql
 docs/                        README.md (mục lục), hướng dẫn người dùng, development.md, database.md, glossary.md, domain-map.md,
                              decisions/, known-violations.md, documentation-standard.md, launchd/
 tests/                       unit/ và integration/ soi gương src/ (<tên>_test.ts), fixtures/, support/
-scripts/                     dry_run_script.ts, qa_daemon_script.ts, structure_check_script.ts
+scripts/                     dry_run_script.ts, qa_daemon_script.ts, structure_check_script.ts,
+                             spike_s1_cloud_reply_script.ts (spike S1 trên tài khoản thật, chỉ chạy khi chủ tài khoản đồng ý)
 .dependency-cruiser.cjs      luật hướng import (make boundaries)
 Makefile                     lệnh `make` (make help)
 ```

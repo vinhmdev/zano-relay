@@ -69,6 +69,11 @@ interface InstanceState {
   phoneRequests: Map<number, { request: Schemas["PhoneSyncRequest"]; requestedAt: number }>;
   /** the send switch as the mock config.yaml says (ADR-0010) */
   isSendEnabled: boolean;
+  /** the Cloud review switch as the mock config.yaml says (`cloud_review.enabled`, ADR-0007 §7.2) */
+  isCloudReviewEnabled: boolean;
+  /** linking "Cloud của tôi": a code opens when the switch is turned on; the owner "types" it by the second look after that */
+  cloudLink: Schemas["CloudLink"];
+  cloudLinkPolls: number;
   /** the Nháp screen's drafts; the fake changes them as the owner sends or discards */
   drafts: Schemas["Draft"][];
   /** Quyền gửi: the conversations, their history (newest first) and the defaults, as the owner changes them */
@@ -157,6 +162,9 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       syncRuns: new Map(),
       phoneRequests: new Map(),
       isSendEnabled: fixture.status?.send.is_send_enabled ?? false,
+      isCloudReviewEnabled: false,
+      cloudLink: { state: "none", line: null, linked_at: null, thread_name: null },
+      cloudLinkPolls: 0,
       drafts: (fixture.drafts ?? []).map((draft) => ({ ...draft })),
       policies: (fixture.policies ?? []).map((row) => ({ ...row })),
       policyChanges: (fixture.policyChanges ?? []).map((change) => ({ ...change })),
@@ -439,6 +447,33 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       }
       if (typeof update.is_send_enabled === "boolean") state.isSendEnabled = update.is_send_enabled;
       return json(200, sendSettingsView(state));
+    }
+    // ADR-0007 §7.2: the Cloud review switch, as the real server writes cloud_review.enabled
+    if (route === "GET cloud-review" || route === "PUT cloud-review" || route === "DELETE cloud-review/link" || route === "POST cloud-review/link/confirm") {
+      const send = fixture.status?.send;
+      if (send === undefined) return error(422, "instance_unavailable", "Instance này không mở được.");
+      if (method === "PUT") {
+        const update = body as Partial<Schemas["CloudReviewUpdate"]> | undefined;
+        if (typeof update?.is_enabled !== "boolean") return error(422, "invalid_request", "Yêu cầu không hợp lệ: is_enabled phải là true hoặc false");
+        state.isCloudReviewEnabled = update.is_enabled;
+        if (update.is_enabled && state.cloudLink.state === "none") state.cloudLink = { state: "waiting", line: "Zano K7M4", linked_at: null, thread_name: null };
+      } else if (method === "POST") {
+        if (state.cloudLink.state !== "confirming") return error(409, "refused", "chưa nối hội thoại nào để xác nhận");
+        if ((body as { linked_at?: unknown } | undefined)?.linked_at !== state.cloudLink.linked_at) return error(409, "refused", "hội thoại đã nối đã đổi từ lúc trang mở");
+        state.cloudLink = { ...state.cloudLink, state: "linked", line: null };
+      } else if (method === "DELETE") {
+        // Bỏ nối: a new code at once while the switch is on
+        state.cloudLinkPolls = 0;
+        state.cloudLink = state.isCloudReviewEnabled
+          ? { state: "waiting", line: "Zano P3RA", linked_at: null, thread_name: null }
+          : { state: "none", line: null, linked_at: null, thread_name: null };
+      } else if (state.cloudLink.state === "waiting" && ++state.cloudLinkPolls >= 2) {
+        // the owner typed the line: linked, and the page asks him to confirm the name it shows
+        state.cloudLink = { state: "confirming", line: "Zano K7M4", linked_at: now(), thread_name: null };
+      }
+      return json(200, {
+        is_enabled: state.isCloudReviewEnabled, is_dry_run: send.config.is_dry_run, config_file: send.config.config_file, config_problem: null, link: state.cloudLink,
+      });
     }
     if (route === "GET login") return json(200, loginState(state));
     if (route === "POST login") {

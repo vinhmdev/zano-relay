@@ -11,6 +11,8 @@
   `policy`; the owner's answers to Q3 to Q10 of 2026-12-12; see "Send modes, as built"). **Routing rule confirmed by the
   owner 2026-12-14**: an agent's `send_message` into Chỉ nháp becomes a draft instead of being refused, and the agent
   draft tools `create_draft`, `edit_draft`, `discard_draft` are removed (see "Send modes, as built", routing rule).
+  **Cloud review built 2026-12-14** on top of send modes (a notice per draft in "Cloud của tôi", "ok" sends, "huỷ"
+  discards; see "Cloud review, as built").
 - **Amended 2026-12-11 by [ADR-0010](ADR-0010-send-switch-on-page-and-cli.md)**: the send switch is `send.enabled` in
   config.yaml, re-read on every write and flipped from the page (Tổng quan) and `config send on|off`; the separate
   database "MCP send switch" (`send_settings.is_mcp_send_enabled`) of §4 is dropped, and no MCP tool reads or changes the
@@ -292,6 +294,9 @@ There is **no `send_draft` tool**: an agent cannot approve anything. Approval ex
 
 #### 7.2 Getting a draft into "Cloud của tôi"
 
+> As built (2026-12-12): "Cloud của tôi" is not the own-uid thread; its id is learnt from a line the owner types there
+> once. See "Cloud review, as built".
+
 - The **daemon** posts the notices (it is 24/7 and is the only process that hears the owner's replies over the
   listener). It looks for pending drafts without a notice every 3 s (one indexed query; the drafts table is the outbox,
   like `webhook_deliveries` in ADR-0004) and sends the notice as origin `system` to the account's own Cloud
@@ -320,6 +325,9 @@ There is **no `send_draft` tool**: an agent cannot approve anything. Approval ex
   and the account (the group's id set in the UI). This is spike S1 in "Before building".
 
 #### 7.3 Mapping a reply in Cloud back to its draft
+
+> Replaced as built (2026-12-12): only a quote-reply to the current notice counts, with exactly two commands, "ok" and
+> "huỷ"; no codes in replies, no custom text, no grace period, no recall or edit. See "Cloud review, as built".
 
 The daemon's listener sees every message in the Cloud conversation. A message counts as an **owner reply** only if it
 is from the account's own uid **and** its `msgId` is not one Zano-relay sent (`send_attempts.result_msg_id`,
@@ -823,8 +831,111 @@ Built for release 0.1.1 on the owner's request of 2026-12-11 ("Build Zano-relay 
   claim was left by a process that died mid-send: it reads as `failed`, and the next `create_draft` records it.
 - Not built yet, with their extension points: per-conversation Allow / Draft / Block modes (`CreateDraftUseCase`'s
   target check is where `blocked` refuses; `trigger_kind` and `discard_reason` `blocked` / `owner_replied` /
-  `replaced` are stored but unused), and review in "Cloud của tôi" (`short_code`, `cloud_*`, `send_after`,
-  `decided_via` `owner_zalo`). Media drafts are out of scope.
+  `replaced` are stored but unused), and review in "Cloud của tôi" (`short_code`, `cloud_*`, `decided_via`
+  `owner_zalo`; `send_after` stayed unused, see "Cloud review, as built"). Media drafts are out of scope.
+
+## Cloud review, as built (2026-12-12, landed 2026-12-14)
+
+Built for release 0.1.1 on the owner's brief of 2026-12-12 ("Build Zano-relay draft review in Zalo Cloud của tôi"),
+then changed after spike S1 and the owner's decision the same day ("tôi nghĩ 2 lệnh là đủ dùng rồi"), and landed after
+send modes, under the routing rule of 2026-12-14 (every draft is an agent's `send_message` into Chỉ nháp). It replaces the
+reply rules of §7.3: **no grace period, no custom text, no short code in replies, no recall or edit**. Owner decisions
+kept from the brief: text-only drafts, a draft sent from Cloud counts against the live limits (2/min, 5/h), and it is
+sent even with the agents' send switch off.
+
+### Spike S1 (2026-12-12, the owner's account, approved step by step)
+
+- A send to the account's own uid is refused by Zalo (`ZaloApiError` code 114, "Tham số không hợp lệ"); nothing went
+  out. "Cloud của tôi" is **not** the own-uid thread: it is a 1-1 thread with a Zalo-owned account (`zCloud`, mini
+  profile type ZOA), with a thread id of its own. The owner's notes there are stored with `is_self`, source `listen`.
+- One fixed text sent there (`--cloud-thread`, after a read-only check) arrived; the owner's replies to it ("ok", and two
+  more) were stored by the listener with `quote_msg_id` = the notice's msgId and `quote_cli_msg_id` = its cliMsgId.
+- "Cloud của tôi" offers **no recall and no edit** on the phone: no undo or edit event came.
+
+### As built
+
+- **Switch**: `cloud_review.enabled` in `config.yaml` (default `false`), re-read by the daemon every round (3 s) like
+  `send.enabled` (ADR-0010). The **Nháp** tab has the switch (`GET` / `PUT /instances/{i}/cloud-review`; turning on asks
+  on the card first). Off, an unreadable config, or `send.dry_run: true` (as the daemon started, or as the file says
+  now): nothing is posted and every Cloud message that arrives meanwhile is skipped, so turning it on never replays
+  old replies.
+- **Linking "Cloud của tôi"** (`LinkCloudThreadUseCase`, tables `cloud_threads` and `cloud_review_state`, migration
+  `0013_cloud_review.sql`): its thread id is learnt from the owner, never hardcoded. While the switch is on and nothing
+  is linked, a 4-character code is open (short-code alphabet, at least one digit) and the Nháp card shows the line to
+  type, such as "Zano K7M4". The daemon reads the account's own live notes stored after the code was opened and links
+  the 1-1 thread whose note folds to that line (case, diacritics and trailing punctuation ignored), unless it is the
+  own uid, anyone else ever wrote in that thread (then it logs a warning and waits), the note was sent more than 2
+  minutes before the code opened (Zalo's clock against this Mac's), or Zano-relay sent that text itself (its msgId is in
+  `send_attempts`, so an agent's send of the line never links). A person whose messages were never stored here cannot
+  be told apart from Cloud that way (QA round 3, blocker), so the link waits for the owner: the card names the thread
+  the line was typed in ("chưa rõ tên" when none is known, never its id; a chat with a non-friend whose messages were
+  never stored has none, like Cloud itself may) and the line typed there, and asks the owner to find that line in his
+  "Cloud của tôi" on the phone before he confirms (a Zalo profile-type check of the peer, zCloud being a Zalo-owned
+  account, is not used: unverified on a real account);
+  only `POST /instances/{i}/cloud-review/link/confirm` (`cloud_threads.confirmed_at`; the body names the `linked_at`
+  the page showed, so a stale tab cannot confirm another link) lets anything be posted or read there, and the default
+  `isLinkedCloudThread` refuses `system` posts to a thread not confirmed; every other origin is refused there, confirmed
+  or not. A new link needs a new
+  confirmation. The page then names the linked thread ("Đã nối với hội thoại «…»"), also while the switch is off, and
+  offers **Bỏ nối** (`DELETE /instances/{i}/cloud-review/link`): the link
+  and the open code are forgotten, pending drafts lose their notices (each gets a new one in the thread linked next), and
+  a new code opens while the switch is on. If a message from anyone else is stored in the linked thread after the link
+  (it may be a person's chat linked by mistake: a new chat, or a person whose messages were never synced), the daemon
+  stops posting and reading there (logged once) and the card says so in red until the owner unlinks. The linked thread
+  is hidden from every MCP read tool, like "Ẩn khỏi agent".
+- **Who writes where** (`ExecuteOutboundActionUseCase`): `OutboundDeps.isLinkedCloudThread` defaults to the link in
+  `cloud_threads` (tests may pass their own). Only origin `system` (notices, digests, answers) writes to the linked
+  Cloud thread, and `system` writes nowhere else (the send-modes gate); `cloudRefusal` refuses every other origin there,
+  so MCP tools and the page cannot send, react, recall or mark read in it, and refuses the own-uid thread for every
+  origin (Zalo refuses it anyway). These checks run before the mode, so an agent's send to either thread is refused,
+  never turned into a draft; `CreateDraftUseCase` refuses both threads too.
+- **Notices**: one per pending draft that has none yet, whatever made it, so every `send_message` the mode turned into
+  a draft gets one (code, target, the message it answers, the draft, the agent's reason when the row has one (a
+  diverted `send_message` has none), the messages from the other side since the draft, and the line `Trả lời tin này: "ok" để gửi · "huỷ" để bỏ. Muốn sửa thì sửa trên
+  trang Nháp.`). Every line of the draft starts with `│ ` in the notice, so text an agent wrote can never pass for one of
+  Zano-relay's own lines (the mark is not sent). `system` posts are outside the live limits; notices and digests (not
+  Zano-relay's answers, which follow the owner's own replies) have their own cap: 5 per 10 minutes and 20 per hour;
+  above it, the waiting drafts go in one **digest**, at most one every 10 minutes. A digest only informs: it points to
+  the page, and a reply to it is answered "tin gom chỉ để báo". A notice Zalo does not take is `failed` and is tried
+  again after 10 minutes while the draft is pending; the page says "Chưa gửi được vào Cloud".
+- **Two commands** (`CloudReplyService.command`), only as a reply (quote) to the draft's **current** notice:
+  - `ok` sends the draft as that notice shows it: `SendDraftUseCase.executeFromCloud` claims `pending` → `sending` by
+    version, with `decided_via = owner_zalo` and the reply's msgId in `cloud_reply_msg_id`, and sends with origin
+    `owner_zalo` (the send switch and the mode's agent rules skipped, never Chặn; limits, dry run, account check and
+    pacing apply). Then an answer:
+    sent, refused (back to `pending`), dry run (back to `pending`) or failed.
+  - `huỷ`, `huy`, `bỏ`, `bo` discard it (`discard_reason = owner`, `decided_via = owner_zalo`).
+  - Case, diacritics and a trailing "." or "!" are ignored ("OK!", "Bỏ."). Anything else ("oke", "gửi đi", a question
+    such as "ok?", a new sentence) sends nothing and gets one hint naming the two commands; editing is done on the Nháp page.
+- **"ok" never sends what the owner did not see**: a draft's text changes only when the owner sends an edited version
+  from the page (agents cannot edit since 2026-12-14), and that send forgets the notice, so if it is refused or a dry
+  run the draft gets a new notice and an "ok" to the old one sends nothing; a reply to an older notice, or to one of
+  Zano-relay's answers, gets the current notice again; any message stored in the conversation after the notice was
+  written (`drafts.cloud_notice_seen_message_id`: the conversation's newest row id, read before the text, so one stored
+  while the notice waited for the pacer counts; by row order only, so history caught up late counts even when its time
+  is before the draft; from anyone: the other side, the owner's own reply typed within the 10 s before his own-reply
+  rule closes the draft, another draft sent there, so two drafts for one question never both go out on an "ok" each)
+  gets the notice again with that message in it. A notice lists what came after the draft was written: messages sent
+  or stored since then (history caught up late carries an earlier time), from the other side ("có N tin mới") and from
+  the account ("đã có N tin gửi đi từ tài khoản này"); an "ok" stored more than 2
+  minutes after it was typed (the daemon was down) sends nothing and says so; a draft no longer pending gets "đã gửi /
+  đã bỏ … lúc HH:MM". A command typed without a quote gets "giữ tin nháp, chọn Trả lời…" while a notice went out in
+  the last 30 minutes; other notes, and replies to the owner's own notes, are left alone.
+- **Reading replies**: `cloud_review_state.last_message_id` is the last Cloud message looked at; the first round after
+  linking starts after the link note. Replies wait (they are not skipped) while the listener is down and for 20 s after
+  it gets its cipher key: its catch-up of what it missed comes in one batch per thread type, so an "ok" in the 1-1 batch
+  is not read before the group batch that may hold a new message in the draft's group. Only messages from the account, from live sources (`listen`, its catch-up, cloud
+  history; never phone sync or our own sends) count. Zano-relay's own posts are told apart by
+  `send_attempts.result_msg_id` and by their first words ("Nháp <mã>" or "Zano-relay:"). A quote is matched to a
+  notice through the stored Cloud message (by msgId or cliMsgId), so a quote that carries only the cliMsgId works.
+- **Owner replied himself** (§7.4): a message from the account in the target conversation after the draft, not one
+  Zano-relay sent (phone sync counts too: it only discards), at least 10 s old, discards the conversation's pending drafts with reason `owner_replied`, `decided_via
+  auto`, no Cloud post. This runs every round whatever the switch says.
+- **Unused columns**: status `approved`, `send_after` and `cloud_cli_msg_id` (migration 0011) are never set; the
+  contract keeps them for compatibility.
+- **Answers are uncapped**: each owner reply gets at most one answer, so they follow his own pace.
+- **Discard on block** (§7.4): setting a conversation to Chặn discards its waiting drafts (send modes,
+  `discard_reason` `blocked`); a Cloud reply to such a draft is answered "đã đóng vì hội thoại bị chặn".
 
 ## Send modes, as built (2026-12-12)
 
@@ -842,7 +953,7 @@ parts of §4, §6, §8.1, §12 item 5 and §14 that concern modes.
 | Q7 | In a group, `needs_answer` without a tag of the owner only drafts |
 | Q8 | Limits stay 2 messages a minute and 5 an hour; approved drafts count |
 | Q9 | Chặn = no ping and no write for agents, who can still read. A separate per-conversation switch **Ẩn khỏi agent** (`is_hidden_from_mcp`) hides the conversation from every MCP read tool, search and export |
-| Q10 | Cloud reply grace 10 s (built by the "Cloud của tôi" work, not here) |
+| Q10 | Cloud reply grace 10 s (superseded on 2026-12-12 by the two commands, no grace: see "Cloud review, as built") |
 
 **Routing rule (owner, 2026-12-14, "Đúng, làm theo"; replaces the refusal built on 2026-12-12):**
 
@@ -877,12 +988,13 @@ parts of §4, §6, §8.1, §12 item 5 and §14 that concern modes.
   A diverted send writes no `send_attempts` row: its `drafts` row is the record. The send tool no longer refuses
   `send_message` before resolving its target while sending is off, so that the mode can decide first. Owner origins
   skip the mode's agent rules but not Chặn. Zano-relay's own notices (origin `system`) go only into the linked "Cloud của tôi" thread
-  (`OutboundDeps.isLinkedCloudThread`, filled in by the Cloud work) and are refused anywhere else; there they skip the
+  (`OutboundDeps.isLinkedCloudThread`, by default the link the Cloud work records in `cloud_threads`) and are refused
+  anywhere else; there they skip the
   send switch, the mode and the hidden flag, so the owner gets draft notices while agent sending is off and a Cloud
   thread set to Chặn or hidden still gets them. The owner answering ok in Cloud
   (origin `owner_zalo`) is treated like `owner_ui`. The account's own uid is **not** "Cloud của tôi": the 2026-12-12
   spike showed Cloud is a separate thread (sending to the own uid fails with code 114), so no rule here keys on the own
-  uid; the "Cloud của tôi" work adds its own check for agents. `CreateDraftUseCase` checks the same rules again, refuses
+  uid; the "Cloud của tôi" work refuses it for every origin, and the linked Cloud thread for every origin but `system`. `CreateDraftUseCase` checks the same rules again, refuses
   only what they refuse, stores `trigger_kind` and `created_via` `send_message`, and keeps its limits (3 waiting per
   conversation, 60 an hour), which come back as the send's refusal. Setting Chặn discards waiting drafts
   (`discard_reason` `blocked`).
@@ -953,7 +1065,9 @@ parts of §4, §6, §8.1, §12 item 5 and §14 that concern modes.
 - **S1 (spike, real account, about an hour):** send a text from Zano-relay to the account's own uid and confirm it
   lands in "Cloud của tôi"; reply to it from the phone with Zalo's Reply and confirm the listener delivers it with
   `quote_msg_id` / `quote_cli_msg_id`; recall and edit a reply and confirm the `message_events`. Run on a named QA
-  instance, never on the owner's live daemon without his go-ahead.
+  instance, never on the owner's live daemon without his go-ahead. Done 2026-12-12 with the owner's go-ahead for each
+  step: the own uid is refused, "Cloud của tôi" is another thread, replies carry the quote, recall and edit do not
+  exist there (see "Cloud review, as built").
 - **S2:** confirm Claude Code channels' current status and whether a custom server needs a development flag, before
   promising option (4) of §8.2.
 - **S3:** before each agent-app adapter is built, confirm its file path, key names and CLI flags against that app's
@@ -978,7 +1092,8 @@ parts of §4, §6, §8.1, §12 item 5 and §14 that concern modes.
   per-conversation switch "Ẩn khỏi agent" (`is_hidden_from_mcp`) for private chats. Reason: hiding touches every read
   tool and search, and he may still want agents to search or learn from a conversation they must never write to.
 - **Q10.** Any non-command reply to a notice is sent as written after a 10 s grace (recall to cancel). Keep 10 s, or
-  require a prefix for custom text?
+  require a prefix for custom text? Answered 2026-12-12: neither. Exactly two commands, "ok" and "huỷ"; any other reply
+  sends nothing; editing is done on the page (see "Cloud review, as built").
 - **Q11. Ping for users outside Orca:** recommended default pull mode (`list_unread`), webhook documented, Claude Code
   channel as opt-in later, no built-in runner in v1. His own path stays the Orca webhook.
 - **Q12.** May the UI write other apps' MCP config files (plan, diff, backup, his click to apply), or snippets only?

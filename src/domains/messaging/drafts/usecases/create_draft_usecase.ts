@@ -2,7 +2,7 @@ import { DatabaseAdapter, type Db } from "../../../../core/database/database_ada
 import { ListAccountsUseCase } from "../../../identity/account/index.ts";
 import type { Conversation } from "../../conversations/index.ts";
 import type { StoredMessage } from "../../messages/index.ts";
-import { CheckTextMessageUseCase, OutboundRefusedError } from "../../outbound/index.ts";
+import { CheckTextMessageUseCase, CloudThreadRepository, OutboundRefusedError } from "../../outbound/index.ts";
 import { GetSendPolicyUseCase, SendPolicyRuleService, type AgentWriteContext } from "../../send_policies/index.ts";
 import { DraftRepository } from "../adapters/draft_repository.ts";
 import { DRAFT_LIMITS, DraftRefusedError, type Draft } from "../models/draft_model.ts";
@@ -89,7 +89,9 @@ export class CreateDraftUseCase {
     const account = ListAccountsUseCase.execute(this.db).find((a) => a.id === conv.accountId);
     if (!account) return "hội thoại không thuộc tài khoản Zalo nào đã đăng nhập";
     // the owner's own "Cloud của tôi" is the approval channel (ADR-0007 §6 step 3), never a target for agents
-    if (conv.threadType === "user" && conv.zaloThreadId === account.zaloUid) return "không tạo nháp vào \"Cloud của tôi\" của chủ tài khoản";
+    const cloud = new CloudThreadRepository(this.db).get(conv.accountId);
+    const isCloud = conv.threadType === "user" && (conv.zaloThreadId === account.zaloUid || conv.zaloThreadId === cloud?.zaloThreadId);
+    if (isCloud) return "không tạo nháp vào \"Cloud của tôi\" của chủ tài khoản";
     return null;
   }
 

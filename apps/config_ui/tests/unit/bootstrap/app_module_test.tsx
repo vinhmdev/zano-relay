@@ -65,7 +65,7 @@ describe("AppModule: a plain URL, no ticket and no token (ADR-0007 §3 as amende
     await screen.findByText("Đã gửi tới Trần Thị Bích.");
     await waitFor(() => expect(requests.filter((request) => request.url === "/api/v1/instances").length).toBeGreaterThan(1));
     fireEvent.click(within(screen.getByRole("navigation", { name: "Màn hình" })).getByRole("button", { name: "Tổng quan" }));
-    expect((await screen.findByText("Đang chờ duyệt")).closest(".card")?.textContent).toContain("Đang chờ duyệt1");
+    expect((await screen.findByText("Đang chờ duyệt")).closest(".card")?.textContent).toContain("Đang chờ duyệt2");
   });
 
   it("Tắt trang asks once, posts JSON to /shutdown, then shows 'Đã tắt trang cấu hình'", async () => {

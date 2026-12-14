@@ -44,14 +44,17 @@ export class SendAttemptRepository {
 
   /**
    * Count this account's recent attempts and insert the pending one in the same IMMEDIATE
-   * transaction, so concurrent processes cannot both pass the last free slot.
+   * transaction, so concurrent processes cannot both pass the last free slot. Posts to the owner's own "Cloud của tôi"
+   * (origin `system`) go to no one else: they neither count against the limits nor are held by them; the Cloud
+   * review caps them itself (ADR-0007 §7.2).
    */
   reserve(input: SendAttemptInput, limits: SendLimits): ReserveResult {
     return DatabaseAdapter.transaction(this.db, () => {
       const t = this.now();
+      if (input.origin === "system") return { ok: true, attemptId: this.insert(input, "pending", null, t) };
       const count = (sinceMs: number): number => Number((this.db.prepare(`
         SELECT COUNT(*) AS n FROM send_attempts
-        WHERE account_id IS ? AND status IN ('pending', 'sent', 'failed') AND created_at > ?`).get(input.accountId, t - sinceMs) as Row).n);
+        WHERE account_id IS ? AND origin != 'system' AND status IN ('pending', 'sent', 'failed') AND created_at > ?`).get(input.accountId, t - sinceMs) as Row).n);
       let reason: string | null = null;
       if (count(MINUTE_MS) >= limits.perMinute) reason = `vượt giới hạn ${limits.perMinute} lần/phút`;
       else if (count(HOUR_MS) >= limits.perHour) reason = `vượt giới hạn ${limits.perHour} lần/giờ`;
@@ -64,6 +67,14 @@ export class SendAttemptRepository {
     this.db.prepare(`UPDATE send_attempts SET status = ?, result_msg_id = ?, message_id = COALESCE(?, message_id), reason = ?, finished_at = ?
                      WHERE id = ? AND status = 'pending'`)
       .run(status, fields.resultMsgId ?? null, fields.messageId ?? null, fields.reason ?? null, this.now(), id);
+  }
+
+  /** Which of these Zalo msgIds Zano-relay itself sent (any origin, any process): its own posts, never the owner typing. */
+  listOwnResultMsgIds(msgIds: readonly string[]): Set<string> {
+    if (msgIds.length === 0) return new Set();
+    const rows = this.db.prepare("SELECT DISTINCT result_msg_id FROM send_attempts WHERE result_msg_id IN (SELECT value FROM json_each(?))")
+      .all(JSON.stringify(msgIds)) as Row[];
+    return new Set(rows.map((r) => String(r.result_msg_id)));
   }
 
   get(id: number): SendAttempt | null {

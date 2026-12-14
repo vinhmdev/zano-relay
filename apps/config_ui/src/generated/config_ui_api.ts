@@ -1243,6 +1243,170 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/instances/{instance}/cloud-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                instance: components["parameters"]["Instance"];
+            };
+            cookie?: never;
+        };
+        /** The Cloud review switch ("Duyệt nháp trong Cloud của tôi") as config.yaml says now */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    instance: components["parameters"]["Instance"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CloudReviewSettings"];
+                    };
+                };
+                403: components["responses"]["Error"];
+            };
+        };
+        /** @description Turns the Cloud review on or off by writing `cloud_review.enabled` into the instance's config.yaml (a YAML document edit: comments and other keys kept; atomic, 0600). Turning it on while "Cloud của tôi" is not linked opens a link code (`link.line`). 409 `refused` when the file cannot be read or written. Guarded by the same Host, Origin, Sec-Fetch-Site and JSON checks as every write. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    instance: components["parameters"]["Instance"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CloudReviewUpdate"];
+                };
+            };
+            responses: {
+                /** @description Saved; the daemon acts on it at its next tick */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CloudReviewSettings"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/instances/{instance}/cloud-review/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                instance: components["parameters"]["Instance"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Undo the link to "Cloud của tôi" ("Bỏ nối")
+         * @description Forgets the linked thread and the open link code; the pending drafts lose their notices, so each gets a new one in the thread linked next. While the switch is on a new code opens at once (`link.line`). Nothing is sent. 409 `refused` when the instance has no logged-in account. Guarded like every write.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    instance: components["parameters"]["Instance"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Unlinked */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CloudReviewSettings"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/instances/{instance}/cloud-review/link/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                instance: components["parameters"]["Instance"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm that the linked thread is "Cloud của tôi"
+         * @description The owner checked the name the page shows (`link.thread_name`) and says it is his "Cloud của tôi". Until then the daemon posts and reads nothing there: the link line typed by mistake in a chat with a person whose messages were never stored here would otherwise send that person the notices. A new link needs a new confirmation. 409 `refused` when nothing is linked, the link is not the one the page showed (`linked_at`), or someone else wrote in that thread (`foreign`). Guarded like every write.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    instance: components["parameters"]["Instance"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CloudLinkConfirm"];
+                };
+            };
+            responses: {
+                /** @description Confirmed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CloudReviewSettings"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent-apps": {
         parameters: {
             query?: never;
@@ -2108,9 +2272,38 @@ export interface components {
             short_code?: string;
             /** @enum {string} */
             cloud_notice_status?: "none" | "sent" | "digest" | "failed";
-            /** @description end of the grace period after a Cloud reply */
+            /** @description 0.9.0: when its notice (or the digest naming it) went to "Cloud của tôi" */
+            cloud_notice_at?: components["schemas"]["EpochMs"] | null;
+            /** @description unused (a grace period that was dropped before release); always null */
             send_after?: components["schemas"]["EpochMs"] | null;
             send_attempt_id?: number | null;
+        };
+        CloudReviewSettings: {
+            /** @description `cloud_review.enabled` in config.yaml as the file says now. On: the daemon posts each new draft (or a digest above 5 in 10 minutes or 20 in an hour) to the owner's "Cloud của tôi" and acts on his replies there ("ok" sends the draft, "huỷ" discards it, as a reply to its notice). */
+            is_enabled: boolean;
+            /** @description send.dry_run as this page read it: while on, the daemon pauses the Cloud review */
+            is_dry_run: boolean;
+            config_file: string;
+            /** @description why config.yaml cannot be read now (then is_enabled is false, as the daemon reads it) */
+            config_problem: string | null;
+            link: components["schemas"]["CloudLink"];
+        };
+        /** @description Where linking "Cloud của tôi" stands. Its thread id is learnt from the owner, never guessed: while the Cloud review is on and nothing is linked, a code is open and the owner types `line` there once. `confirming`: linked, waiting for the owner to confirm on the page that the named thread is "Cloud của tôi" (POST …/cloud-review/link/confirm); nothing is posted there before. `foreign`: linked, but someone other than the account wrote in that thread since, so the daemon posts and reads nothing there until the owner undoes the link (DELETE …/cloud-review/link). */
+        CloudLink: {
+            /** @enum {string} */
+            state: "linked" | "confirming" | "foreign" | "waiting" | "none";
+            /** @description while waiting: the line to type in Cloud của tôi, such as "Zano K7M4"; while confirming: the line the owner typed in the linked thread, which he looks for in Cloud của tôi before confirming */
+            line: string | null;
+            linked_at: components["schemas"]["EpochMs"] | null;
+            /** @description linked, confirming or foreign: the linked thread's name as stored, null when none is known (never its id) */
+            thread_name: string | null;
+        };
+        CloudLinkConfirm: {
+            /** @description the link's linked_at as the page showed it */
+            linked_at: components["schemas"]["EpochMs"];
+        };
+        CloudReviewUpdate: {
+            is_enabled: boolean;
         };
         DraftDetail: components["schemas"]["Draft"] & {
             /** @description up to 20 messages around the anchor, oldest first */

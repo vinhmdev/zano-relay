@@ -1,15 +1,20 @@
 import type { ThreadType } from "../../../../shared/zalo/thread_type_model.ts";
 
 /**
- * pending → sending → sent | failed (the owner sent it), pending → discarded (the owner or the agent), pending →
- * expired (24 h). `approved` is kept for the Cloud channel's grace period (ADR-0007 §7.3, not built yet).
+ * pending → sending → sent | failed (the owner sent it), pending → discarded (the owner, the agent, or by itself),
+ * pending → expired (24 h). The owner's "ok" in "Cloud của tôi" claims pending → sending like a send on the page
+ * (ADR-0007 "Cloud review, as built"). `approved` is allowed by the table (migration 0011) but never set: the grace
+ * period it was for was dropped before release.
  */
 export type DraftStatus = "pending" | "approved" | "sending" | "sent" | "failed" | "discarded" | "expired";
 
-/** Who closed a draft. `owner_zalo` and `auto` belong to the Cloud channel (not built yet). */
+/** Who closed a draft: the owner on the page or in "Cloud của tôi", the agent, Zano-relay by itself (`auto`), or expiry. */
 export type DraftDecidedVia = "owner_ui" | "owner_zalo" | "mcp" | "auto" | "expiry";
 
-/** Why a draft was discarded. `owner_replied` and `blocked` close drafts by themselves (ADR-0007 §7.4, not built yet). */
+/**
+ * Why a draft was discarded. `owner_replied`: the owner answered the conversation himself (ADR-0007 §7.4). `blocked`
+ * and `replaced` are kept for per-conversation modes (not built here).
+ */
 export type DraftDiscardReason = "owner" | "agent" | "owner_replied" | "blocked" | "replaced";
 
 /** What made the agent draft. Every draft is `direct` until group triggers (ADR-0007 §6.5) are built. */
@@ -42,7 +47,19 @@ export interface Draft {
   updatedAt: number;
   expiresAt: number;
   shortCode: string;
-  cloudNoticeStatus: "none" | "sent" | "digest" | "failed";
+  /** `none` until the daemon posts it to "Cloud của tôi"; `digest` when it went out in a digest (no notice of its own) */
+  cloudNoticeStatus: CloudNoticeStatus;
+  /** the current notice's (or the digest's) msgId in "Cloud của tôi"; an "ok" quoting it sends this draft */
+  cloudMsgId: string | null;
+  /** unused (always null): quotes are matched through the stored Cloud message, which carries the cliMsgId */
+  cloudCliMsgId: string | null;
+  /** when the notice (or digest) went out */
+  cloudNoticeAt: number | null;
+  /** the newest messages.id of its conversation when its current notice was written: "ok" sends nothing past it */
+  cloudNoticeSeenMessageId: number | null;
+  /** the owner's "ok" in "Cloud của tôi" that sent it */
+  cloudReplyMsgId: string | null;
+  /** unused (always null): the grace period was dropped before release */
   sendAfter: number | null;
   decidedAt: number | null;
   decidedVia: DraftDecidedVia | null;
@@ -50,6 +67,9 @@ export interface Draft {
   discardNote: string | null;
   sendAttemptId: number | null;
 }
+
+/** Whether the daemon posted the draft's notice to "Cloud của tôi" (ADR-0007 §7.2). */
+export type CloudNoticeStatus = "none" | "sent" | "digest" | "failed";
 
 /** A draft with what readers need around it. */
 export interface DraftView {

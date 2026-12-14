@@ -80,6 +80,9 @@ const ConfigFileSchema = z.object({
     per_hour: z.number().int().min(1).max(300).default(30),
     upload_dirs: z.array(z.string().min(1)).default([]),
   }).strict().prefault({}),
+  cloud_review: z.object({
+    enabled: z.boolean().default(false),
+  }).strict().prefault({}),
   pacing: z.object({
     min_delay_ms: z.number().int().min(MIN_DELAY_MS, `phải ≥ ${MIN_DELAY_MS} ms`).default(MIN_DELAY_MS),
   }).strict().prefault({}),
@@ -423,6 +426,14 @@ send:
   # send_image / send_file chỉ đọc tệp nằm trong các thư mục này (đường dẫn tuyệt đối hoặc ~)
   upload_dirs: []
   #  - ~/Pictures/zalo-gui
+
+cloud_review:
+  # Duyệt nháp trong "Cloud của tôi" của Zalo, TẮT mặc định. Khi bật, tiến trình nghe tin nền gửi mỗi nháp
+  # agent viết vào "Cloud của tôi" (quá 5 tin trong 10 phút hoặc 20 tin trong một giờ thì gom thành một tin);
+  # chủ tài khoản trả lời vào tin đó: "ok" để gửi, "huỷ" để bỏ; câu khác không gửi gì, sửa nháp trên trang.
+  # Bật/tắt ở mục Nháp của trang cấu hình (${NPX_COMMAND} web); lần đầu bật, gửi dòng nối trang hiện
+  # (ví dụ "Zano K7M4") vào "Cloud của tôi". Có hiệu lực ngay, không cần khởi động lại.
+  enabled: false
 
 pacing:
   # Khoảng cách tối thiểu giữa hai lời gọi API Zalo (ms). Mặc định và tối thiểu 1500.

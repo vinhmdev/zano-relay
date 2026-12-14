@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { UiModule, type UiServer } from "../../../../../../src/bootstrap/ui_module.ts";
@@ -7,6 +8,7 @@ import { DatabaseAdapter, type Db } from "../../../../../../src/core/database/da
 import { LoggerAdapter } from "../../../../../../src/core/logging/logger_adapter.ts";
 import { MigrationAdapter } from "../../../../../../src/core/database/migration_adapter.ts";
 import { CreateDraftUseCase } from "../../../../../../src/domains/messaging/drafts/usecases/create_draft_usecase.ts";
+import { CloudThreadRepository } from "../../../../../../src/domains/messaging/outbound/index.ts";
 import { GetMessageUseCase, MessageMapper } from "../../../../../../src/domains/messaging/messages/index.ts";
 import { IngestPayloadUseCase } from "../../../../../../src/domains/sync/ingest/index.ts";
 import { FRIEND_A, GROUP_ID, groupMsg, OWN_ID } from "../../../../../fixtures/zalo_payload_fixture.ts";
@@ -193,4 +195,74 @@ test("Zalo cannot be logged in to: the send is refused before the draft is claim
     assert.equal(one<{ status: string; version: number }>(db, "SELECT status, version FROM drafts WHERE id = ?", id).status, "pending");
     assert.equal(count(db, "send_attempts", "draft_id = ?", id), 0);
   });
+});
+
+test("Duyệt nháp trong Cloud: off by default; the page turns it on and off in config.yaml (other keys kept), turning it on shows the line that links Cloud; a cross-site write is refused", async () => {
+  const configFile = path.join(home, ".config", "zano-relay", "config.yaml");
+  const server = await start(async () => new FakeZaloClient());
+  const api = (method: string, body?: unknown, headers?: Record<string, string>) =>
+    call(server.port, method, "/instances/default/cloud-review", method === "GET" ? {} : { body: body ?? {}, ...(headers ? { headers } : {}) });
+  try {
+    const before = await api("GET");
+    assert.equal(before.status, 200);
+    assert.deepEqual({ ...before.json }, {
+      is_dry_run: false, config_file: configFile, is_enabled: false, config_problem: null, link: { state: "none", line: null, linked_at: null, thread_name: null },
+    });
+    const on = await api("PUT", { is_enabled: true });
+    assert.equal(on.status, 200, on.body);
+    assert.equal(on.json?.is_enabled, true);
+    // "Cloud của tôi" is not linked yet: a code is open, and the page shows the line to type there (never a thread id)
+    const link = on.json?.link as unknown as { state: string; line: string | null; linked_at: number | null };
+    assert.equal(link.state, "waiting");
+    assert.match(link.line ?? "", /^Zano [0-9A-Z]{4}$/);
+    assert.deepEqual((await api("GET")).json?.link, link, "the same code until it is typed");
+    // the line typed in a 1-1 thread with nobody else in it: "confirming" until the owner says it is "Cloud của tôi"
+    // (a thread with no stored name has no name, never its id); confirming is a guarded write
+    const confirm = (linkedAt: number, headers?: Record<string, string>) =>
+      call(server.port, "POST", "/instances/default/cloud-review/link/confirm", { body: { linked_at: linkedAt }, ...(headers ? { headers } : {}) });
+    assert.equal((await confirm(1)).status, 409, "nothing linked yet");
+    withDb((db) => {
+      const accountId = one<{ id: number }>(db, "SELECT id FROM accounts").id;
+      new CloudThreadRepository(db).link(accountId, "9001000000000000777", null, Date.now());
+    });
+    const confirming = (await api("GET")).json?.link as unknown as { state: string; thread_name: string | null; linked_at: number };
+    assert.deepEqual([confirming.state, confirming.thread_name], ["confirming", null]);
+    assert.equal((await confirm(confirming.linked_at, { origin: "http://evil.example" })).status, 403);
+    assert.equal((await confirm(confirming.linked_at - 1)).status, 409, "a stale tab's link time is refused");
+    assert.equal((await call(server.port, "POST", "/instances/default/cloud-review/link/confirm", { body: {} })).status, 422);
+    const confirmed = await confirm(confirming.linked_at);
+    assert.equal(confirmed.status, 200, confirmed.body);
+    assert.equal((confirmed.json?.link as unknown as { state: string }).state, "linked");
+    assert.equal(withDb((db) => count(db, "cloud_threads", "confirmed_at IS NOT NULL")), 1);
+    // linked to a chat where someone else wrote (here FRIEND_A's, as if typed there by mistake): named, and "foreign"
+    withDb((db) => {
+      const accountId = one<{ id: number }>(db, "SELECT id FROM accounts").id;
+      new CloudThreadRepository(db).link(accountId, FRIEND_A, null, Date.now());
+    });
+    const linked = (await api("GET")).json?.link as unknown as { state: string; line: string | null; thread_name: string | null; linked_at: number };
+    assert.deepEqual([linked.state, linked.line, linked.thread_name], ["foreign", null, "Nguyễn Văn Đạt"]);
+    assert.equal((await confirm(linked.linked_at)).status, 409, "a thread where someone else wrote cannot be confirmed");
+    assert.equal(withDb((db) => count(db, "cloud_threads", "confirmed_at IS NOT NULL")), 0, "a new link starts unconfirmed");
+    // Bỏ nối: cross-site refused; then the link is gone and, the switch being on, a new code is open
+    const unlink = (headers?: Record<string, string>) => call(server.port, "DELETE", "/instances/default/cloud-review/link", { body: {}, ...(headers ? { headers } : {}) });
+    assert.equal((await unlink({ origin: "http://evil.example" })).status, 403);
+    assert.equal(withDb((db) => count(db, "cloud_threads")), 1);
+    const unlinked = await unlink();
+    assert.equal(unlinked.status, 200, unlinked.body);
+    const fresh = unlinked.json?.link as unknown as { state: string; line: string | null };
+    assert.equal(fresh.state, "waiting");
+    assert.match(fresh.line ?? "", /^Zano [0-9A-Z]{4}$/);
+    assert.equal(withDb((db) => count(db, "cloud_threads")), 0);
+    const text = fs.readFileSync(configFile, "utf8");
+    assert.match(text, /cloud_review:\n {2}enabled: true/);
+    assert.match(text, /per_minute: 2/, "the owner's other values are kept");
+    assert.equal((await api("GET")).json?.is_enabled, true);
+    assert.equal((await api("PUT", { is_enabled: "yes" })).status, 422);
+    assert.equal((await api("PUT", { is_enabled: false, extra: 1 })).status, 422);
+    assert.equal((await api("PUT", { is_enabled: false }, { origin: "http://evil.example" })).status, 403);
+    assert.equal((await api("GET")).json?.is_enabled, true);
+    assert.equal((await api("PUT", { is_enabled: false })).json?.is_enabled, false);
+  } finally {
+    await server.close();
+  }
 });

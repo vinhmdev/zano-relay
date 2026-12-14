@@ -313,6 +313,69 @@ export class MessageRepository {
       WHERE conversation_id = ? AND sent_at >= ? AND is_self = 0 AND is_deleted = 0`).get(conversationId, sinceMs) as Row).n);
   }
 
+  /**
+   * Messages of a conversation that came after a point: sent at or after `sinceMs`, stored at or after it (history
+   * caught up late carries an earlier time), or stored after the row `afterId`. From the other side (`isSelf` false), or
+   * from the account (its own replies, and what Zano-relay sent there): how many, and the newest of them.
+   */
+  messagesAfter(conversationId: number, o: { sinceMs: number; afterId: number | null; isSelf: boolean }): { count: number; latest: StoredMessage | null } {
+    const where = `m.conversation_id = :conv AND m.is_self = :self AND m.is_deleted = 0
+      AND (m.sent_at >= :since OR m.created_at >= :since OR (:after IS NOT NULL AND m.id > :after))`;
+    const args = { conv: conversationId, self: o.isSelf ? 1 : 0, since: o.sinceMs, after: o.afterId };
+    const n = Number((this.db.prepare(`SELECT COUNT(*) AS n FROM messages m WHERE ${where}`).get(args) as Row).n);
+    if (n === 0) return { count: 0, latest: null };
+    const row = this.db.prepare(`${SELECT_STORED} WHERE ${where} ORDER BY m.sent_at DESC, m.id DESC LIMIT 1`).get(args) as Row | undefined;
+    return { count: n, latest: row ? toStoredMessage(row) : null };
+  }
+
+  /** How many messages of a conversation, from anyone, were stored after the row `afterId`, whatever their time says. */
+  countStoredAfter(conversationId: number, afterId: number): number {
+    return Number((this.db.prepare(`SELECT COUNT(*) AS n FROM messages
+      WHERE conversation_id = ? AND id > ? AND is_deleted = 0`).get(conversationId, afterId) as Row).n);
+  }
+
+  /** Messages of a conversation stored after the row `afterId` (by row id, so history stored late comes too), oldest row first. */
+  listMessagesAfterId(conversationId: number, afterId: number, limit: number): StoredMessage[] {
+    return (this.db.prepare(`${SELECT_STORED} WHERE m.conversation_id = ? AND m.id > ? ORDER BY m.id LIMIT ?`).all(conversationId, afterId, limit) as Row[])
+      .map(toStoredMessage);
+  }
+
+  /** The row of a conversation with this msgId or cliMsgId (what a quote names), or null. */
+  findInConversation(conversationId: number, msgId: string | null, cliMsgId: string | null): StoredMessage | null {
+    if (msgId === null && cliMsgId === null) return null;
+    const r = this.db.prepare(`${SELECT_STORED} WHERE m.conversation_id = :conv AND ((:msg IS NOT NULL AND m.msg_id = :msg) OR (:cli IS NOT NULL AND m.cli_msg_id = :cli))
+      ORDER BY m.id LIMIT 1`).get({ conv: conversationId, msg: msgId, cli: cliMsgId }) as Row | undefined;
+    return r ? toStoredMessage(r) : null;
+  }
+
+  /** The account's own messages in 1-1 threads stored after row `afterId` (the owner's notes, to link "Cloud của tôi"). */
+  listOwnUserThreadMessagesAfterId(accountId: number, afterId: number, limit: number): StoredMessage[] {
+    return (this.db.prepare(`${SELECT_STORED} JOIN conversations c ON c.id = m.conversation_id
+      WHERE m.account_id = ? AND m.id > ? AND m.is_self = 1 AND m.is_deleted = 0 AND c.thread_type = 'user' ORDER BY m.id LIMIT ?`)
+      .all(accountId, afterId, limit) as Row[]).map(toStoredMessage);
+  }
+
+  /** How many messages of a conversation someone other than the account wrote (stored after row `afterId`). */
+  countFromOthers(conversationId: number, afterId = 0): number {
+    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ? AND is_self = 0 AND id > ?").get(conversationId, afterId) as Row).n);
+  }
+
+  /** The newest row id of the account's archive, or 0. */
+  maxAccountMessageId(accountId: number): number {
+    return Number((this.db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE account_id = ?").get(accountId) as Row).id);
+  }
+
+  /** The newest row id of a conversation, or 0 when it has none. */
+  maxMessageId(conversationId: number): number {
+    return Number((this.db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE conversation_id = ?").get(conversationId) as Row).id);
+  }
+
+  /** The account's own messages in a conversation sent in [sinceMs, untilMs], not recalled (a draft's "the owner replied himself"). */
+  listOwnMessagesBetween(conversationId: number, sinceMs: number, untilMs: number): StoredMessage[] {
+    return (this.db.prepare(`${SELECT_STORED} WHERE m.conversation_id = ? AND m.is_self = 1 AND m.is_deleted = 0 AND m.sent_at >= ? AND m.sent_at <= ? ORDER BY m.id`)
+      .all(conversationId, sinceMs, untilMs) as Row[]).map(toStoredMessage);
+  }
+
   getStoredMessage(id: number): StoredMessage | null {
     const r = this.db.prepare(`${SELECT_STORED} WHERE m.id = ?`).get(id) as Row | undefined;
     return r ? toStoredMessage(r) : null;
@@ -344,7 +407,7 @@ export class MessageRepository {
 
 const SELECT_STORED = `
   SELECT m.id, m.account_id, m.conversation_id, m.msg_id, m.cli_msg_id, m.sender_zalo_uid, COALESCE(u.display_name, u.zalo_name) AS sender_name,
-         m.is_self, m.kind, m.msg_type, m.content_text, m.quote_msg_id, m.quote_text, m.reply_to_message_id, m.sent_at,
+         m.is_self, m.kind, m.msg_type, m.content_text, m.quote_msg_id, m.quote_cli_msg_id, m.quote_text, m.reply_to_message_id, m.sent_at,
          m.is_deleted, m.deleted_at, m.source, m.content_source,
          (SELECT json_group_array(json_object('ordinal', a.ordinal, 'kind', a.kind, 'fileName', a.file_name, 'fileSize', a.file_size,
                                               'hasUrl', json(CASE WHEN COALESCE(a.url, a.hd_url) IS NULL THEN 'false' ELSE 'true' END)))
@@ -360,7 +423,7 @@ const SELECT_STORED = `
   LEFT JOIN users u ON u.id = m.sender_user_id`;
 
 function toStoredMessage(r: Row): StoredMessage {
-  const quoted = r.quote_msg_id !== null || r.quote_text !== null;
+  const quoted = r.quote_msg_id !== null || r.quote_cli_msg_id !== null || r.quote_text !== null;
   return {
     id: Number(r.id),
     accountId: Number(r.account_id),
@@ -373,7 +436,7 @@ function toStoredMessage(r: Row): StoredMessage {
     kind: String(r.kind) as StoredMessage["kind"],
     msgType: String(r.msg_type),
     contentText: textOrNull(r.content_text),
-    quote: quoted ? { msgId: textOrNull(r.quote_msg_id), text: textOrNull(r.quote_text) } : null,
+    quote: quoted ? { msgId: textOrNull(r.quote_msg_id), cliMsgId: textOrNull(r.quote_cli_msg_id), text: textOrNull(r.quote_text) } : null,
     replyToMessageId: r.reply_to_message_id === null ? null : Number(r.reply_to_message_id),
     sentAt: Number(r.sent_at),
     isUndone: Number(r.is_deleted) === 1, // columns is_deleted / deleted_at keep their names (known-violations KV-04)

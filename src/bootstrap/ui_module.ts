@@ -35,7 +35,7 @@ import { CheckSessionUseCase, LoginHttpHandler, TrackLoginStreakUseCase, type Lo
 import { ImportAllowlistUseCase, SendSettingsHttpHandler } from "../domains/messaging/outbound/index.ts";
 import { ConversationPolicyHttpHandler } from "../domains/messaging/send_policies/index.ts";
 import { GetWebhookStatusUseCase, PingTargetHttpHandler } from "../domains/notification/webhook/index.ts";
-import { DiscardBlockedDraftsUseCase, DraftHttpHandler, ListDraftsUseCase } from "../domains/messaging/drafts/index.ts";
+import { CloudReviewHttpHandler, DiscardBlockedDraftsUseCase, DraftHttpHandler, ListDraftsUseCase } from "../domains/messaging/drafts/index.ts";
 import { GetSyncStatusUseCase, SyncHttpHandler } from "../domains/sync/account_sync/index.ts";
 import { ListenerLeaseRepository } from "../domains/sync/listener_leases/index.ts";
 import { PhoneSyncRequestHttpHandler } from "../domains/sync/phone_sync_requests/index.ts";
@@ -379,6 +379,7 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
       onBlocked: (ctx, key) => DiscardBlockedDraftsUseCase.execute(ctx.db, key, ctx.now),
     }),
     ...DraftHttpHandler.routes(),
+    ...CloudReviewHttpHandler.routes(),
     ...(o.daemonLaunchd ? DaemonLaunchdModule.routes(o.daemonLaunchd) : []),
   ];
   const agentApps = (): AgentAppDeps => o.agentApps ?? AgentAppModule.defaultDeps();

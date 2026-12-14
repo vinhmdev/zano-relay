@@ -399,6 +399,22 @@ describe("RunListenerUseCase", () => {
     assert.equal(s.ingest.messagesInserted, 3);
   });
 
+  test("readyForMs counts from the cipher key of the current connection, by the listener's clock; null before it and after a drop (Cloud review waits on it)", async () => {
+    let t = 1_000_000;
+    const { svc, l } = make({ catchUp: true }, { now: () => t });
+    l.sendCipherKey = false;
+    const done = svc.run();
+    await tick();
+    assert.equal(svc.readyForMs(), null, "connected without the key");
+    l.fire("cipher_key", "k");
+    t += 7_000;
+    assert.equal(svc.readyForMs(), 7_000);
+    l.fire("disconnected", 1006, "");
+    assert.equal(svc.readyForMs(), null, "down");
+    svc.stop();
+    await done;
+  });
+
   test("catch-up waits for cipher_key, not just 'connected', and requestCatchUp is refused until then (review plausible 1)", async () => {
     const { svc, l } = make({ catchUp: true });
     l.sendCipherKey = false;

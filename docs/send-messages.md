@@ -63,8 +63,9 @@ terminal thì vẫn chạy được lệnh bật, xem [Giới hạn và rủi ro
 
 `dry_run` trong `config.yaml` thắng tham số `dry_run` của agent: khi cấu hình đang `true`, không tin nào được gửi thật.
 
-Không bật gửi tin mà vẫn muốn agent soạn câu trả lời thì để hội thoại ở **Chỉ nháp**: tin agent gửi thành nháp, chủ tài khoản đọc rồi gửi hoặc bỏ ở
-mục [Nháp](config-page.md#nháp) của trang cấu hình. Nháp chủ tài khoản gửi đi được cả khi công tắc tắt và ở hội thoại
+Không bật gửi tin mà vẫn muốn agent soạn câu trả lời thì để hội thoại ở **Chỉ nháp**: tin agent gửi thành nháp, chủ tài
+khoản đọc rồi gửi hoặc bỏ ở mục [Nháp](config-page.md#nháp) của trang cấu hình, hoặc trả lời ngay tin nháp trong "Cloud
+của tôi" trên Zalo khi bật `cloud_review.enabled`. Nháp chủ tài khoản gửi đi được cả khi công tắc tắt và ở hội thoại
 **Chỉ nháp**, nhưng không gửi được vào hội thoại **Chặn**, và vẫn theo `dry_run` và giới hạn gửi.
 
 ## Hội thoại được gửi
@@ -89,7 +90,8 @@ Hội thoại thuộc tài khoản khác với tài khoản đang đăng nhập 
 ## Xem nhật ký gửi
 
 Mọi lần gửi, kể cả bị từ chối hay chạy thử, đều được ghi vào bảng `send_attempts`. Cột `origin` cho biết ai gửi:
-`mcp` (agent) hay `owner_ui` (chủ tài khoản gửi nháp trên trang cấu hình); `draft_id` trỏ tới nháp đã gửi. Xem 20
+`mcp` (agent), `owner_ui` (chủ tài khoản gửi nháp trên trang cấu hình), `owner_zalo` (chủ tài khoản duyệt nháp trong
+"Cloud của tôi") hay `system` (Zano-relay đăng tin nháp vào "Cloud của tôi"); `draft_id` trỏ tới nháp đã gửi. Xem 20
 lần gần nhất của instance mặc định:
 
 ```bash

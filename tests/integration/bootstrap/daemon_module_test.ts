@@ -12,15 +12,19 @@ import { DatabaseAdapter, type Db } from "../../../src/core/database/database_ad
 import { LoggerAdapter } from "../../../src/core/logging/logger_adapter.ts";
 import { MigrationAdapter } from "../../../src/core/database/migration_adapter.ts";
 import type { ResolvedConfig } from "../../../src/shared/config/app_config.ts";
-import { T0, userMsg } from "../../fixtures/zalo_payload_fixture.ts";
+import { FRIEND_A, OWN_ID, T0, userMsg } from "../../fixtures/zalo_payload_fixture.ts";
+import { MessageMapper } from "../../../src/domains/messaging/messages/index.ts";
+import { IngestPayloadUseCase } from "../../../src/domains/sync/ingest/index.ts";
+import { conversationOf } from "../../support/draft_fixture.ts";
 import { count, one, tempDir } from "../../support/database_fixture.ts";
 import { isolatedHome, writeConfig } from "../../support/home_fixture.ts";
-import { callTool, loadTestConfig, photoAt, SEND_ON, seedArchive } from "../../support/mcp_fixture.ts";
+import { callTool, connectInMemory, loadTestConfig, photoAt, SEND_ON, seedArchive, testContext } from "../../support/mcp_fixture.ts";
 import { localOnly, startMediaServer } from "../../support/media_server_fixture.ts";
 import { FakeZaloClient } from "../../support/zalo_client_fake.ts";
 import { closedPort, startWebhookServer, WEBHOOK_SECRET_PATH } from "../../support/webhook_server_fixture.ts";
 import { LoginUnavailableError, SessionExpiredError } from "../../../src/domains/identity/session/index.ts";
 import { ListenerLeaseRepository } from "../../../src/domains/sync/listener_leases/index.ts";
+import { CloudThreadRepository } from "../../../src/domains/messaging/outbound/index.ts";
 
 isolatedHome();
 
@@ -290,6 +294,49 @@ describe("daemon", () => {
       await c.close();
       d.stop();
       await d.outcome;
+    } finally {
+      s.done();
+    }
+  });
+
+  test("draft review in \"Cloud của tôi\": the daemon links Cloud from the owner's note, posts the notice of a draft an agent's send_message became, and acts on his reply (ADR-0007 §7.2)", async () => {
+    const s = await setup("sync:\n  enabled: false\nsend:\n  dry_run: false\ncloud_review:\n  enabled: true\n");
+    const CLOUD = "9001000000000000777";
+    try {
+      const d = await startDaemon(s.db, s.config, { cloudReviewPollMs: 5, cloudReviewCatchUpSettleMs: 0 });
+      try {
+        const accountId = one<{ id: number }>(s.db, "SELECT id FROM accounts").id;
+        const ingest = new IngestPayloadUseCase(s.db, accountId);
+        const ownerSays = (id: string, content: string, quoteMsgId?: string) => ingest.message(MessageMapper.fromZaloMessage(userMsg(id, {
+          uidFrom: "0", idTo: CLOUD, content, ts: String(Date.now()),
+          ...(quoteMsgId ? { quote: { ownerId: OWN_ID, cliMsgId: 0, globalMsgId: Number(quoteMsgId), cliMsgType: 1, ts: Date.now(), msg: "", attach: "", fromD: "", ttl: 0 } } : {}),
+        }), "listen", OWN_ID));
+        // an agent (its own MCP process) sends into FRIEND_A's chat, Chỉ nháp by default, with sending off: it becomes a draft
+        const agent = await connectInMemory(testContext(s.db, s.config).ctx);
+        const sent = await callTool(agent, "send_message", { conversation: String(conversationOf(s.db, FRIEND_A).id), text: "Hẹn 7h nhé" });
+        await agent.close();
+        assert.equal(sent.data.status, "drafted", JSON.stringify(sent.data));
+        const draft = one<{ id: number; shortCode: string }>(s.db, "SELECT id, short_code AS shortCode FROM drafts WHERE created_via = 'send_message'");
+        // nothing linked: a code opens; the owner types it in "Cloud của tôi" on his phone
+        await until("link code", () => count(s.db, "cloud_review_state", "link_code IS NOT NULL") === 1);
+        const code = one<{ link_code: string }>(s.db, "SELECT link_code FROM cloud_review_state").link_code;
+        ownerSays("8700000000001", `Zano ${code}`);
+        // linked, and nothing posted until the owner confirms on the page that the named thread is "Cloud của tôi"
+        await until("linked", () => count(s.db, "cloud_threads") === 1);
+        assert.equal(d.zalo.calls.filter((c) => c.method === "sendMessage").length, 0);
+        new CloudThreadRepository(s.db).confirm(accountId, Date.now());
+        await until("notice posted", () => count(s.db, "drafts", "id = ? AND cloud_notice_status = 'sent'", draft.id) === 1);
+        const notice = d.zalo.calls.find((c) => c.method === "sendMessage" && c.args[1] === CLOUD);
+        assert.match((notice?.args[0] as { msg: string }).msg, new RegExp(`^Nháp ${draft.shortCode} · Chat với `));
+        // the owner answers "huỷ" to the notice; the listener stores it
+        const noticeMsgId = one<{ cloud_msg_id: string }>(s.db, "SELECT cloud_msg_id FROM drafts WHERE id = ?", draft.id).cloud_msg_id;
+        ownerSays("8700000000002", "huỷ", noticeMsgId);
+        await until("draft discarded", () => count(s.db, "drafts", "id = ? AND status = 'discarded' AND decided_via = 'owner_zalo'", draft.id) === 1);
+        assert.equal(d.zalo.calls.filter((c) => c.method === "sendMessage" && c.args[1] !== CLOUD).length, 0, "nothing anywhere but Cloud");
+      } finally {
+        d.stop();
+        await d.outcome;
+      }
     } finally {
       s.done();
     }

@@ -14,6 +14,7 @@ import { DatabaseAdapter } from "../../../src/core/database/database_adapter.ts"
 import { MigrationAdapter } from "../../../src/core/database/migration_adapter.ts";
 import { AppConfig, type ResolvedConfig } from "../../../src/shared/config/app_config.ts";
 import { DiscardDraftUseCase } from "../../../src/domains/messaging/drafts/usecases/discard_draft_usecase.ts";
+import { CloudThreadRepository } from "../../../src/domains/messaging/outbound/index.ts";
 import { MessageMapper } from "../../../src/domains/messaging/messages/index.ts";
 import { ListenerLeaseRepository } from "../../../src/domains/sync/listener_leases/index.ts";
 import { SyncRunRepository } from "../../../src/domains/sync/sync_runs/index.ts";
@@ -761,6 +762,25 @@ describe("send modes in the MCP tools (ADR-0007 §6, owner answer 7)", () => {
       setPolicy(s.db, GROUP_ID, { isHiddenFromMcp: false });
       const list = await callTool(s.mcp, "list_conversations", {});
       assert.ok((list.data.conversations as Array<{ zalo_thread_id: string }>).some((c) => c.zalo_thread_id === GROUP_ID));
+    } finally {
+      await s.done();
+    }
+  });
+
+  test("the linked \"Cloud của tôi\" is hidden from list_conversations, search_messages and get_messages like Ẩn khỏi agent, and send_message to it is refused", async () => {
+    const CLOUD = "9001000000000000777";
+    const s = await setup(SEND_ON([]), [userMsg("8000000000501", { uidFrom: "0", idTo: CLOUD, content: "Nháp K7M · Chat với \"Lan\"", ts: String(Date.now() - 60_000) })]);
+    try {
+      const shows = async (): Promise<boolean> => JSON.stringify((await callTool(s.mcp, "list_conversations", {})).data).includes(CLOUD);
+      assert.equal(await shows(), true, "listed before the link");
+      new CloudThreadRepository(s.db).link(s.accountId, CLOUD, null, Date.now());
+      assert.equal(await shows(), false);
+      for (const [tool, args] of [["search_messages", { query: "Nháp K7M" }], ["get_messages", { conversation: CLOUD }]] as const) {
+        assert.doesNotMatch(JSON.stringify((await callTool(s.mcp, tool, args)).data), /Nháp K7M ·/, tool);
+      }
+      const send = await callTool(s.mcp, "send_message", { conversation: CLOUD, text: "ok" });
+      assert.equal(send.isError, true, JSON.stringify(send.data));
+      assert.equal(count(s.db, "drafts"), 0, "no draft for the Cloud thread");
     } finally {
       await s.done();
     }

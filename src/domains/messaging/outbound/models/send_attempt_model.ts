@@ -5,7 +5,8 @@ export type OutboundAction = "send_message" | "send_image" | "send_file" | "reac
 
 /**
  * Who asked for a write (ADR-0007 §6). `mcp`: an agent's tool call. `owner_ui`: the owner sent a draft on the config
- * page (that click is the approval). `owner_zalo` and `system` are kept for the Cloud channel (not built yet).
+ * page (that click is the approval). `owner_zalo`: the owner approved a draft by replying in "Cloud của tôi".
+ * `system`: the daemon's own posts to "Cloud của tôi" (draft notices and answers), the only origin that may write there.
  */
 export type SendOrigin = "mcp" | "owner_ui" | "owner_zalo" | "system";
 
@@ -24,7 +25,7 @@ export interface SendAttemptInput {
   request: Record<string, unknown>;
   /** default `mcp` */
   origin?: SendOrigin;
-  /** the draft this attempt sends (origin owner_ui) */
+  /** the draft this attempt sends (origins owner_ui, owner_zalo) or is about (system) */
   draftId?: number | null;
 }
 

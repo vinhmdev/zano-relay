@@ -95,6 +95,64 @@ nháp vẫn chờ. Lần gửi bị từ chối (vượt giới hạn, mất phi
 
 Trang bị tắt giữa lúc đang gửi thì sau 10 phút nháp hiện **Gửi lỗi**. Nháp đang chờ quá 24 giờ thì hết hạn. Hai tab cùng gửi một nháp thì nháp chỉ được gửi một lần; tab sau báo nháp đã đổi.
 
+### Duyệt nháp trong "Cloud của tôi"
+
+Bật công tắc này thì không cần mở trang mới duyệt được nháp: tiến trình nghe tin nền đăng mỗi nháp mới vào "Cloud của
+tôi" trên Zalo, chủ tài khoản trả lời ngay trong Zalo trên điện thoại. Công tắc mặc định tắt.
+
+Điều kiện: tiến trình nghe tin nền đang chạy ([Nghe tin nền](background-listener.md)) và `send.dry_run: false`. Khi
+`send.dry_run: true`, luồng này tạm dừng và thẻ công tắc báo như vậy.
+
+1. Ở mục **Nháp**, bấm công tắc **Duyệt nháp trong "Cloud của tôi"**, rồi bấm **Bật duyệt trong Cloud** để xác nhận.
+2. Lần bật đầu tiên, thẻ hiện **Bước cuối: nối "Cloud của tôi"** với một dòng như `Zano K7M4`. Mở Zalo trên điện thoại,
+   vào "Cloud của tôi" và gửi đúng dòng đó (chữ hoa hay thường đều được). Zano-relay nhận ra "Cloud của tôi" từ dòng
+   này. Vài giây sau thẻ hỏi **Kiểm lại trước khi dùng**, ghi tên hội thoại có dòng đó (hoặc "chưa rõ tên") và nhắc lại
+   dòng anh đã gửi. Mở "Cloud của tôi" trên điện thoại: thấy dòng đó ở đó thì bấm **Đúng, là Cloud của tôi**; không thấy
+   (ví dụ gõ nhầm vào chat với một người), bấm **Không phải, bỏ nối**, rồi gõ
+   dòng mới vào đúng "Cloud của tôi". Trước khi xác nhận, Zano-relay không gửi tin nào vào hội thoại đó. Sau đó thẻ ghi
+   **Đã nối với hội thoại «…»**.
+3. Khi tin agent gửi thành nháp, "Cloud của tôi" nhận một tin bắt đầu bằng `Nháp` và mã 3 ký tự, ví dụ:
+
+   ```text
+   Nháp K7M · Nhóm "Gia đình" · trả lời Lan (10:42)
+   » tối nay mấy giờ về?
+   ——
+   │ Khoảng 7h anh về nhé.
+   ——
+   Trả lời tin này: "ok" để gửi · "huỷ" để bỏ. Muốn sửa thì sửa trên trang Nháp.
+   ```
+
+   Mỗi dòng của nháp bắt đầu bằng `│ ` (dấu này không được gửi đi); dòng nào không có dấu đó là chữ của Zano-relay.
+
+4. Giữ tin đó, chọn **Trả lời**, rồi viết một trong hai lệnh. Chữ hoa, chữ thường, có dấu hay không đều được.
+   - `ok`: gửi nháp đúng như tin đó hiện.
+   - `huỷ` (hoặc `huy`, `bỏ`, `bo`): bỏ nháp.
+
+   Câu khác, kể cả câu hỏi như `ok?`, không gửi gì; Zano-relay nhắc lại hai lệnh. Muốn sửa nội dung thì sửa và gửi ở mục **Nháp** trên trang.
+5. Kiểm kết quả: Zano-relay trả lời trong "Cloud của tôi" bằng một dòng bắt đầu `Nháp K7M:`, ví dụ
+   `Nháp K7M: đã gửi tới "Gia đình".` "Cloud của tôi" không thu hồi được tin, nên `ok` gửi ngay.
+
+Để tránh gửi nhầm, `ok` không gửi trong các trường hợp sau; Zano-relay đăng lại tin nháp và chờ `ok` mới:
+
+- chủ tài khoản trả lời vào một tin cũ của nháp, hoặc đã sửa nháp trên trang mà lần gửi đó chưa đi (tin nháp mới hiện
+  câu đã sửa);
+- hội thoại có tin mới sau tin nháp (tin đăng lại có dòng `Lưu ý: có N tin mới…`);
+- đã có tin gửi đi trong hội thoại đó sau tin nháp, ví dụ một nháp gần giống vừa được gửi, hoặc chủ tài khoản vừa tự trả
+  lời (tin đăng lại có dòng `Lưu ý: đã có N tin gửi đi…`).
+
+`ok` tới trễ hơn 2 phút (tiến trình nghe tin nền dừng lúc đó) cũng không gửi; trả lời `ok` lần nữa nếu vẫn muốn gửi.
+Sau khi tiến trình nghe tin nền kết nối lại, Zano-relay chờ 20 giây để nhận đủ tin bị lỡ rồi mới đọc câu trả lời, nên
+`ok` lúc đó có thể chậm vài giây.
+
+Nháp duyệt trong Cloud theo đúng luật của nháp gửi trên trang: gửi được khi công tắc **Cho phép gửi tin qua Zalo** tắt
+và ở hội thoại **Chỉ nháp**, không gửi được ở hội thoại **Chặn**, vẫn tính vào `send.per_minute` và `send.per_hour`. Chủ tài khoản tự trả lời trong hội thoại thì nháp của hội thoại đó tự
+đóng. Nhiều hơn 5 tin nháp trong 10 phút hoặc 20 nháp trong một giờ thì Zano-relay gộp thành một tin liệt kê mã; tin gom chỉ
+để báo, duyệt các nháp đó trên trang. Tin nháp không gửi được vào Cloud thì trên trang hiện **Chưa gửi được vào Cloud**;
+Zano-relay thử lại sau 10 phút. Tắt công tắc thì không có tin nào đăng vào Cloud và các câu trả lời đến lúc tắt bị bỏ qua.
+Có người khác nhắn trong hội thoại đã nối thì Zano-relay ngừng gửi và đọc ở đó, thẻ báo đỏ; bấm **Bỏ nối** rồi nối lại.
+Tên hội thoại đã nối và nút **Bỏ nối** vẫn hiện khi công tắc tắt.
+Bỏ nối thì các nháp đang chờ được đăng lại vào hội thoại nối sau.
+
 ## Quyền gửi
 
 Mục **Quyền gửi** liệt kê mọi hội thoại với chế độ của nó: **Cho phép**, **Chỉ nháp** hoặc **Chặn**, với nhóm thêm

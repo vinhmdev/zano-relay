@@ -70,6 +70,8 @@ erDiagram
     conversations |o--o{ drafts : "trả lời trong"
     messages |o--o{ drafts : "trích dẫn / trả lời"
     drafts |o--o{ send_attempts : "gửi qua (draft_id)"
+    accounts ||--o| cloud_threads : "Cloud của tôi là"
+    accounts ||--o| cloud_review_state : "mã nối, đã đọc Cloud tới"
     accounts ||--o{ allowlist_bindings : "ràng buộc tên"
     accounts ||--o| send_policy_defaults : "chế độ mặc định"
     accounts ||--o{ conversation_policies : "chế độ từng hội thoại"
@@ -175,6 +177,24 @@ erDiagram
         INTEGER version
         INTEGER expires_at
         INTEGER send_attempt_id FK
+        TEXT short_code
+        TEXT cloud_msg_id
+        INTEGER cloud_notice_at "0013"
+        INTEGER cloud_notice_seen_message_id "0013"
+    }
+    cloud_threads {
+        INTEGER account_id PK
+        TEXT zalo_thread_id "0013"
+        INTEGER linked_message_id
+        INTEGER linked_at
+        INTEGER confirmed_at
+    }
+    cloud_review_state {
+        INTEGER account_id PK
+        TEXT link_code "0013"
+        INTEGER link_requested_at
+        INTEGER last_message_id
+        INTEGER updated_at
     }
     listener_leases {
         INTEGER account_id PK
@@ -397,7 +417,10 @@ gì: `pending` (đang gọi Zalo) → `sent` / `failed`, hoặc `dry_run` / `ref
 tin của mình…). `reason` ghi lý do. `request_json` là tham số đã che: với tệp chỉ lưu tên, kích thước, sha256, không lưu
 nội dung. Giới hạn `send.per_minute` / `send.per_hour` đếm các dòng `pending` + `sent` + `failed` của tài khoản
 trong mọi tiến trình dùng chung DB (đếm và chèn trong cùng `BEGIN IMMEDIATE`). Từ migration 0011, `origin` ghi ai yêu
-cầu (`mcp` mặc định, `owner_ui` khi chủ tài khoản gửi nháp trên trang cấu hình, `owner_zalo` khi chủ tài khoản trả lời ok trong "Cloud của tôi", `system` cho thông báo của chính Zano-relay vào "Cloud của tôi" đã liên kết) và `draft_id` trỏ tới nháp đó. Tin agent gửi mà thành nháp không có dòng ở đây: dòng `drafts` là bản ghi của nó.
+cầu (`mcp` mặc định, `owner_ui` khi chủ tài khoản gửi nháp trên trang cấu hình, `owner_zalo` khi chủ tài khoản trả lời
+"ok" vào tin nháp trong "Cloud của tôi", `system` khi Zano-relay tự đăng tin nháp, tin gom hay câu trả lời vào "Cloud của
+tôi" đã nối) và `draft_id` trỏ tới nháp đó. Tin agent gửi mà thành nháp không có dòng ở đây: dòng `drafts` là bản ghi của
+nó. Dòng `system` không tính vào `send.per_minute` / `send.per_hour` mà có trần riêng (5 tin mỗi 10 phút, 20 tin mỗi giờ).
 
 ### `drafts` — tin agent gửi bị giữ lại, chờ chủ tài khoản (migration 0011)
 Một dòng cho mỗi lần agent gọi `send_message` mà chế độ của hội thoại giữ lại thành nháp, `created_via` là `send_message`
@@ -409,9 +432,35 @@ chối hoặc chạy thử trả nháp về `pending`. Nháp còn `sending` 10 p
 đọc là `failed` và được ghi lại ở lần tạo nháp kế tiếp. `discarded` kèm `discard_reason` (`owner`; `agent` chỉ còn ở dòng cũ) và
 `discard_note`. Nháp `pending` có `expires_at` đã qua được đọc là `expired` (không ghi lúc đọc); lần tạo nháp kế tiếp mới ghi
 `expired`. `version` tăng mỗi lần đổi, lệnh ghi kèm `version` cũ bị từ chối. `short_code` (3 ký tự) duy nhất trong các
-nháp đang mở. `trigger_kind` ghi vì sao có nháp: `direct` (chat 1-1), `mention` (tin trong nhóm tag chủ tài khoản),
-`needs_answer` (tin trong nhóm không tag, nhóm đặt **Khi cần trả lời**). Các cột `approved`, `cloud_*`, `send_after`, `decided_via` `owner_zalo` dành cho luồng duyệt trong "Cloud
-của tôi", chưa dùng.
+nháp đang mở và luôn có ít nhất một chữ số. `trigger_kind` ghi vì sao có nháp: `direct` (chat 1-1), `mention` (tin trong
+nhóm tag chủ tài khoản), `needs_answer` (tin trong nhóm không tag, nhóm đặt **Khi cần trả lời**). Từ release 0.1.1,
+luồng duyệt trong "Cloud của tôi" ([ADR-0007](decisions/ADR-0007-local-config-ui-and-send-policy.md) "Cloud review, as
+built") dùng các cột còn lại:
+`cloud_notice_status` (`none` → `sent`, `digest` hoặc `failed`; `failed` được thử lại sau 10 phút), `cloud_msg_id` (id
+tin nháp hiện tại đã đăng), `cloud_notice_at` (migration 0013, lúc đăng), `cloud_notice_seen_message_id` (migration 0013,
+`messages.id` mới nhất của hội thoại lúc viết tin nháp: có tin của người kia sau mốc này thì `ok` không gửi mà đăng
+lại tin nháp). Chủ tài khoản gửi bản đã sửa trên trang thì các cột `cloud_*` của nháp được xoá, để tin nháp mới hiện
+câu đã sửa. Chủ tài khoản trả lời "ok" vào tin nháp hiện
+tại thì nháp được nhận (`sending`) với `decided_via = owner_zalo` và `cloud_reply_msg_id` (tin trả lời) rồi gửi ngay;
+"huỷ" thì nháp thành `discarded` với `discard_reason = owner`, `decided_via = owner_zalo`. Chủ tài khoản tự trả lời
+trong hội thoại thì nháp đang chờ thành `discarded` với `discard_reason = owner_replied`, `decided_via = auto`.
+Trạng thái `approved` và các cột `send_after`, `cloud_cli_msg_id` có từ migration 0011 nhưng không dùng (thời gian chờ 10 giây đã bỏ trước khi phát hành).
+
+### `cloud_threads` — hội thoại "Cloud của tôi" của tài khoản (migration 0013, `messaging/outbound`)
+Một dòng mỗi tài khoản: `zalo_thread_id` là id hội thoại 1-1 "Cloud của tôi" (một tài khoản do Zalo quản lý, không phải
+uid của chính tài khoản; Zalo từ chối gửi vào uid của chính mình, spike S1). Id này học từ chủ tài khoản: `linked_message_id`
+là ghi chú của chủ tài khoản có mã nối trong hội thoại đó. Chỉ tin của Zano-relay (origin `system`) được ghi vào hội
+thoại này, và `system` không ghi vào nơi nào khác. `confirmed_at` là lúc chủ tài khoản xác nhận trên trang rằng hội thoại
+đã nối đúng là "Cloud của tôi"; trước đó Zano-relay không đăng gì vào đó. Nối lại thì `confirmed_at` về NULL. Bỏ nối trên
+trang xoá dòng này. Migration 0013 cũng thêm chỉ mục
+`ix_send_attempts_result_msg` trên `send_attempts.result_msg_id`, để nhận ra tin Zano-relay tự đăng.
+
+### `cloud_review_state` — mã nối và tin cuối đã đọc trong "Cloud của tôi" (migration 0013, `messaging/drafts`)
+Một dòng mỗi tài khoản. Khi công tắc bật mà chưa nối, `link_code` (4 ký tự, có ít nhất một chữ số) là mã chủ tài khoản
+gõ vào "Cloud của tôi" (`Zano K7M4`), `link_requested_at` là lúc mở mã. `last_message_id` là `messages.id` của tin cuối
+daemon đã xem: lúc chờ mã, trong mọi ghi chú của tài khoản (tính từ lúc mở mã, nên dòng gõ trước đó không tính); sau khi
+nối, trong hội thoại "Cloud của tôi". Mỗi vòng khi `cloud_review.enabled` tắt, con trỏ nhảy tới tin mới nhất mà không xử
+lý gì, nên bật lại không làm chạy lại các câu trả lời cũ.
 
 ### `allowlist_bindings` — mục tên của `send.allowlist` đã ghi cố định
 Khoá `entry` (mục như viết trong config). Lần đầu một mục tên được dùng, nếu đúng một hội thoại có tên đó thì
@@ -529,7 +578,7 @@ lần, mở sự cố `login_unavailable`. Đăng nhập được, hoặc Zalo t
 | `ix_send_attempts_account_created` | Đếm giới hạn gửi theo phút/giờ, xem lịch sử gửi |
 | `ix_drafts_account_status_created`, `ix_drafts_conversation_status` | Danh sách nháp theo trạng thái; đếm nháp đang chờ của một hội thoại (tối đa 3) |
 | `ux_drafts_open_short_code` (partial, nháp đang mở) | `short_code` không trùng giữa các nháp đang mở |
-| `ix_drafts_cloud_msg`, `ix_drafts_cloud_cli_msg` | Dành cho luồng duyệt trong "Cloud của tôi" (chưa dùng) |
+| `ix_drafts_cloud_msg`, `ix_drafts_cloud_cli_msg` | Tìm nháp từ tin nháp chủ tài khoản trích dẫn trong "Cloud của tôi" (`cloud_msg_id`; `cloud_cli_msg_id` không dùng) |
 | `ix_media_files_sha256` | Tìm tệp cùng nội dung đã tải (dedupe) |
 | `ix_notification_batches_open (first_seen_at, conversation_id) WHERE pending_count > 0` | Vòng gửi webhook liệt kê lô đang mở mỗi giây, cũ nhất trước (đúng thứ tự của `openBatches`, không cần sắp xếp) |
 | `ix_webhook_deliveries_due (status, next_attempt_at)` | Vòng gửi webhook lấy dòng `pending` đến hạn; `webhook status` đếm theo trạng thái |
