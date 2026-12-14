@@ -64,11 +64,11 @@ function describeSide(side: Record<string, unknown> | null | undefined): string 
 function changeNotice(row: ConversationPolicyRow): Notice {
   const discarded = row.discarded_draft_count ?? 0;
   const mode = MODE_LABELS[row.mode];
+  const hidden = row.is_hidden_from_mcp ? " Hội thoại đang ẩn khỏi agent." : "";
   if (row.mode === "blocked") {
     const drafts = discarded > 0 ? ` Đã bỏ ${discarded} nháp đang chờ của hội thoại này.` : "";
-    return { tone: "warn", text: `${row.name}: Chặn. Agent không được ping và không gửi, không tạo nháp ở đây.${drafts}` };
+    return { tone: "warn", text: `${row.name}: Chặn. Agent không được ping và không gửi, không tạo nháp ở đây.${drafts}${hidden}` };
   }
-  const hidden = row.is_hidden_from_mcp ? " Hội thoại đang ẩn khỏi agent." : "";
   return { tone: "ok", text: `${row.name}: ${mode}${row.is_explicit ? "" : " (mặc định)"}.${hidden}` };
 }
 
@@ -403,7 +403,7 @@ export function SendPolicyScreen({ instance, sendPolicyApi }: SendPolicyScreenPr
       <p class="muted small">
         Mỗi hội thoại có một chế độ. Cho phép: agent gửi được, trong giới hạn số tin. Chỉ nháp: tin agent gửi được giữ lại thành nháp, bạn duyệt ở mục Nháp rồi mới gửi.
         Chặn: agent không được ping, không gửi, không tạo nháp, nhưng vẫn đọc được. "Ẩn khỏi agent" giấu hẳn hội thoại khỏi mọi công cụ đọc,
-        tìm kiếm của MCP. Công tắc "Cho phép gửi tin qua Zalo" ở Tổng quan đứng trên tất cả: tắt thì agent không gửi ở đâu cả.
+        tìm kiếm của MCP. Công tắc "Cho phép gửi tin qua Zalo" ở Tổng quan đứng trên tất cả: tắt thì agent không gửi thẳng ở đâu cả, nhưng tin vào hội thoại Chỉ nháp vẫn thành nháp.
       </p>
       <div class="segmented" role="tablist" aria-label="Quyền gửi">
         {([["conversations", "Hội thoại"], ["history", "Lịch sử"]] as const).map(([item, label]) => (

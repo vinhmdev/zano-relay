@@ -34,8 +34,10 @@ export class ResolveGroupUseCase {
     return this.groups.listMembers(groupId, opts);
   }
 
-  /** The groups a contact is an active member of (at most `limit`), and how many there are in all. */
-  /** A contact's groups (up to `limit`) and how many there are, leaving out the groups in `hidden` (Zalo group ids hidden from agents). */
+  /**
+   * The groups a contact is an active member of (at most `limit`), and how many there are in all, leaving out the groups
+   * in `hidden` (Zalo group ids hidden from agents).
+   */
   groupsOfContact(contactId: number, limit: number, hidden: ReadonlySet<string> = new Set()): { groups: StoredContactGroup[]; total: number } {
     const total = this.groups.countGroupsOfContact(contactId);
     if (hidden.size === 0) return { groups: this.groups.listGroupsOfContact(contactId, limit), total };

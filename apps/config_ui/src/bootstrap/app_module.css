@@ -1120,7 +1120,9 @@ a.button {
 }
 
 .policy-row__controls .field__input {
-  flex: 0 1 14em;
+  /* as wide as the longest option ("Mặc định (Chỉ khi được tag)"), never wider than the row */
+  flex: 0 1 auto;
+  max-width: 100%;
   min-height: 34px;
   padding: var(--space-1) var(--space-2);
   font-size: 0.87rem;

@@ -167,7 +167,7 @@ if (selfTest) {
   await show("sync_now", { scope: "contacts", wait_seconds: 20 });
   await show("get_sync_status", {});
   await show("send_message", { conversation: "Nguyễn Văn Đạt", text: "QA: tin chạy thử" });
-  await show("send_message", { conversation: "Đội bóng", text: "ngoài allowlist" });
+  await show("send_message", { conversation: "Đội bóng", text: "hội thoại chưa đặt Cho phép" });
   await show("sync_from_phone", { since: "7d" });
   await mcp.close();
   if (webhookUrl) {
