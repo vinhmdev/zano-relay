@@ -2102,7 +2102,7 @@ export interface components {
             decided_via?: "owner_ui" | "owner_zalo" | "mcp" | "auto" | "expiry" | null;
             /** @enum {string|null} */
             discard_reason?: "owner" | "agent" | "owner_replied" | "blocked" | "replaced" | null;
-            /** @description 0.7.0: free text given with the discard (the owner's, or the agent's discard_draft reason) */
+            /** @description 0.7.0: free text the owner gave with the discard (agents cannot discard a draft) */
             discard_note?: string | null;
             /** @description 3 characters, shown in the Cloud notice */
             short_code?: string;

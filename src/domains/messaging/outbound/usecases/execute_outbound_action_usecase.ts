@@ -4,7 +4,7 @@ import type { Db } from "../../../../core/database/database_adapter.ts";
 import type { Logger } from "../../../../core/logging/logger_adapter.ts";
 import { ImageProbeService } from "../../../../core/media/image_probe_service.ts";
 import type { ResolvedConfig } from "../../../../shared/config/app_config.ts";
-import type { Pacer } from "../../../../shared/mcp/mcp_tool_context_model.ts";
+import type { AgentDraftReceipt, AgentDraftRequest, Pacer } from "../../../../shared/mcp/mcp_tool_context_model.ts";
 import {
   THREAD_GROUP,
   THREAD_USER,
@@ -17,7 +17,7 @@ import { IngestPayloadUseCase } from "../../../sync/ingest/index.ts";
 import type { Conversation } from "../../conversations/index.ts";
 import { ConversationRepository } from "../../conversations/index.ts";
 import { MessageRepository, type Message, type StoredMessage } from "../../messages/index.ts";
-import { GetSendPolicyUseCase, SendPolicyRuleService, type AgentWriteContext, type SendPolicy } from "../../send_policies/index.ts";
+import { GetSendPolicyUseCase, SendPolicyRuleService, type AgentWriteContext, type AgentWriteDecision, type SendPolicy } from "../../send_policies/index.ts";
 import { SendAttemptRepository } from "../adapters/send_attempt_repository.ts";
 import { SendSettingsRepository } from "../adapters/send_settings_repository.ts";
 import { UploadFileAdapter } from "../adapters/upload_file_adapter.ts";
@@ -58,6 +58,14 @@ export interface OutboundDeps {
    * (origin `system`). Filled in by the "Cloud của tôi" work; left out, no conversation is, and every system send is refused.
    */
   isLinkedCloudThread?(conversation: Conversation): boolean;
+  /**
+   * Save an agent's send_message as a draft for the owner (Chỉ nháp, or a needs_answer group without a tag of the owner).
+   * messaging/drafts stores it; bootstrap composes this, since drafts imports outbound. Throws OutboundRefusedError when
+   * the draft is refused. Left out, such a send is refused.
+   */
+  saveAsDraft?(input: AgentDraftRequest): AgentDraftReceipt;
+  /** the MCP client's name, recorded on a draft a send became */
+  clientLabel?: string | null;
 }
 
 export type OutboundRequest =
@@ -85,8 +93,10 @@ export interface OutboundOrigin {
 }
 
 export interface OutboundResult {
-  status: "sent" | "dry_run" | "refused" | "failed";
-  attemptId: number;
+  /** drafted: an agent's send_message saved as a draft for the owner instead of sent (no send_attempts row; the draft is the record) */
+  status: "sent" | "dry_run" | "refused" | "failed" | "drafted";
+  /** send_attempts.id; null only when drafted */
+  attemptId: number | null;
   action: OutboundAction;
   reason?: string;
   /** what would be / was sent, for the agent to check */
@@ -94,6 +104,8 @@ export interface OutboundResult {
   /** messages.id of the stored sent message (send_*), or of the target (react_to_message / undo_message / mark_conversation_read) */
   messageId?: number | null;
   resultMsgId?: string | null;
+  /** drafted: the draft and when it expires unless the owner acts */
+  draft?: AgentDraftReceipt;
 }
 
 const IMAGE_EXT = { jpeg: "jpg", png: "png", webp: "webp", gif: "gif" } as const;
@@ -106,10 +118,11 @@ function withTimeout<T>(work: Promise<T>, ms: number, reason: string): Promise<T
 }
 
 /**
- * The single path every write goes through, for every origin (OutboundOrigin): send switch (config.yaml, re-read; agents only;
- * origin system only into the linked Cloud thread)
- * → target → send mode of the conversation (ADR-0007 §6: Chặn refuses agents and the owner; for agents also "Ẩn khỏi
- * agent", Chỉ nháp and the group trigger; Zano-relay's own notices, origin `system`, skip the mode) → action checks → dry run or
+ * The single path every write goes through, for every origin (OutboundOrigin): target → send mode of the conversation
+ * (ADR-0007 §6: Chặn refuses agents and the owner; for agents also "Ẩn khỏi agent" and the group trigger, and a text
+ * send_message into Chỉ nháp, or into a needs_answer group without a tag of the owner, is saved as a draft for the owner
+ * instead, whatever the send switch says; Zano-relay's own notices, origin `system`, skip the mode) → send switch
+ * (config.yaml, re-read; agents only; origin system only into the linked Cloud thread) → action checks → dry run or
  * rate limit (audited as pending in the same transaction) → login and account check → shared
  * pacing → send switch again → zca-js call → audit result, and sent messages stored with source 'sent' so the
  * listener's echo of the same msgId merges into that row.
@@ -178,21 +191,32 @@ export class ExecuteOutboundActionUseCase {
     const isSystemToCloud = by.origin === "system" && conv != null && this.deps.isLinkedCloudThread?.(conv) === true;
     const skipsSwitch = isOwnerApproved || isSystemToCloud;
     let prepared: Prepared;
+    let isDraft: boolean;
     try {
       if (by.origin === "system" && !isSystemToCloud) {
         throw new OutboundRefusedError("Zano-relay chỉ tự gửi thông báo vào hội thoại \"Cloud của tôi\" đã liên kết");
       }
-      // the send switch is the owner's gate on agents (ADR-0010); an owner-approved write passes it (ADR-0007 "Drafts, as built")
-      const switchRefusal = skipsSwitch ? null : this.sendSwitchRefusal();
-      if (switchRefusal !== null) throw new OutboundRefusedError(switchRefusal);
       if (!conv) throw new OutboundRefusedError("không tìm thấy hội thoại của tin nhắn");
-      const refusal = this.policyRefusal(req, conv, by.origin);
-      if (refusal !== null) throw new OutboundRefusedError(refusal);
+      const decision = this.policyDecision(req, conv, by.origin);
+      if (decision.kind === "refuse") throw new OutboundRefusedError(decision.reason);
+      // a draft sends nothing: the owner approves it, so the send switch does not apply (ADR-0007 "Send modes, as built")
+      isDraft = decision.kind === "draft";
+      // the send switch is the owner's gate on agents (ADR-0010); an owner-approved write passes it (ADR-0007 "Drafts, as built")
+      const switchRefusal = skipsSwitch || isDraft ? null : this.sendSwitchRefusal();
+      if (switchRefusal !== null) throw new OutboundRefusedError(switchRefusal);
       prepared = this.prepare(req, conv);
+      if (isDraft && req.action === "send_message" && !req.dryRun) return this.saveAsDraft(req, conv, prepared);
     } catch (err) {
       if (!(err instanceof OutboundRefusedError)) throw err;
       const id = this.attempts.record(audit, "refused", err.message);
       return { status: "refused", attemptId: id, action: req.action, reason: err.message, preview: {} };
+    }
+
+    if (isDraft) {
+      // dry_run: true on a send that would become a draft: say so and save nothing
+      const reason = "dry_run: true; tin này sẽ thành nháp chờ chủ tài khoản duyệt, không gửi thẳng";
+      const id = this.attempts.record(audit, "dry_run", reason);
+      return { status: "dry_run", attemptId: id, action: req.action, reason, preview: prepared.preview };
     }
 
     if (req.dryRun || this.deps.send.dryRun) {
@@ -231,27 +255,43 @@ export class ExecuteOutboundActionUseCase {
   }
 
   /**
-   * Why the conversation's send mode refuses this write now, or null (ADR-0007 §6 steps 4 and 5). Read from the database on
-   * every call. The one-time import of `send.allowlist` runs first when this account has not had it yet. Zano-relay's own
-   * notices (origin `system`, posted into "Cloud của tôi") skip the mode and the hidden flag entirely, so a Cloud thread
-   * set to Chặn or hidden still gets them; owner origins (`owner_ui`, `owner_zalo`) skip the agents' rules but not Chặn.
+   * What the conversation's send mode does with this write now (ADR-0007 §6 steps 4 and 5): send, draft or refuse. Read
+   * from the database on every call. The one-time import of `send.allowlist` runs first when this account has not had it
+   * yet. Zano-relay's own notices (origin `system`, posted into "Cloud của tôi") skip the mode and the hidden flag
+   * entirely, so a Cloud thread set to Chặn or hidden still gets them; owner origins (`owner_ui`, `owner_zalo`) skip the
+   * agents' rules but not Chặn. Only an agent's write (origin mcp) can become a draft.
    */
-  private policyRefusal(req: OutboundRequest, conv: Conversation, origin: OutboundOrigin["origin"]): string | null {
-    if (origin === "system") return null;
+  private policyDecision(req: OutboundRequest, conv: Conversation, origin: OutboundOrigin["origin"]): AgentWriteDecision {
+    if (origin === "system") return { kind: "send" };
     const isOwnerApproved = origin === "owner_ui" || origin === "owner_zalo";
     new ImportAllowlistUseCase(this.deps.db, this.deps.log, this.deps.send.allowlist, () => this.deps.now()).execute(conv.accountId);
     const policy: SendPolicy = new GetSendPolicyUseCase(this.deps.db).execute({ accountId: conv.accountId, threadType: conv.threadType, zaloThreadId: conv.zaloThreadId });
     if (isOwnerApproved) {
       return policy.mode === "blocked"
-        ? `hội thoại "${conv.name}" đang ở chế độ Chặn: đổi chế độ ở mục Quyền gửi trước khi gửi`
-        : null;
+        ? { kind: "refuse", reason: `hội thoại "${conv.name}" đang ở chế độ Chặn: đổi chế độ ở mục Quyền gửi trước khi gửi` }
+        : { kind: "send" };
     }
     // hidden from agents: as if it did not exist, like every read tool
-    if (policy.isHiddenFromMcp) return "không tìm thấy hội thoại";
+    if (policy.isHiddenFromMcp) return { kind: "refuse", reason: "không tìm thấy hội thoại" };
     const owner = ListAccountsUseCase.execute(this.deps.db).find((a) => a.id === conv.accountId);
     let anchor: AgentWriteContext["anchor"] = null;
     if (req.action === "send_message" && req.inResponseTo) anchor = this.textCheck.anchor(conv, req.inResponseTo, owner?.zaloUid ?? null);
-    return SendPolicyRuleService.agentWriteRefusal(policy, { action: req.action, threadType: conv.threadType, conversationId: conv.id, conversationName: conv.name, anchor });
+    return SendPolicyRuleService.agentWriteDecision(policy, { action: req.action, threadType: conv.threadType, conversationId: conv.id, conversationName: conv.name, anchor });
+  }
+
+  /** Hand an agent's send_message to messaging/drafts (through OutboundDeps.saveAsDraft); refused when no store is wired. */
+  private saveAsDraft(req: Extract<OutboundRequest, { action: "send_message" }>, conv: Conversation, prepared: Prepared): OutboundResult {
+    if (!this.deps.saveAsDraft) throw new OutboundRefusedError(`hội thoại "${conv.name}" ở chế độ Chỉ nháp mà tiến trình này không lưu được nháp`);
+    const draft = this.deps.saveAsDraft({
+      conversationId: conv.id, text: req.text, mentions: req.mentions, quoteMessageId: req.quote?.id ?? null,
+      inResponseToMessageId: req.inResponseTo?.id ?? null, clientLabel: this.deps.clientLabel ?? null,
+    });
+    this.deps.log.info(`send_message vào hội thoại ${conv.id} thành nháp ${draft.draftId} chờ chủ tài khoản duyệt`);
+    return {
+      status: "drafted", attemptId: null, action: "send_message", preview: prepared.preview, draft,
+      reason: "Hội thoại này để chủ tài khoản duyệt trước khi gửi: tin đã được lưu thành nháp, chưa gửi. Chủ tài khoản sẽ gửi, sửa hoặc bỏ; "
+        + "xem kết quả bằng list_drafts. (Saved as a draft for the owner to approve; not sent yet.)",
+    };
   }
 
   // ---------------------------------------------------------------------------------------------

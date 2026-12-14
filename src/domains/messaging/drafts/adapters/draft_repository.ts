@@ -94,12 +94,14 @@ export class DraftRepository {
     this.now = now;
   }
 
+  /** Every draft is an agent's send_message the conversation's mode held back (created_via; MCP has no create_draft since 14/12). */
   insert(d: DraftInsert): Draft {
     const t = this.now();
     const r = this.db.prepare(`
       INSERT INTO drafts (account_id, conversation_id, thread_type, zalo_thread_id, target_label, status, text, original_text, mentions_json,
-                          quote_message_id, in_response_to_message_id, reason, client_label, created_at, updated_at, expires_at, short_code, trigger_kind)
-      VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`).get(
+                          quote_message_id, in_response_to_message_id, reason, client_label, created_at, updated_at, expires_at, short_code, trigger_kind,
+                          created_via)
+      VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'send_message') RETURNING *`).get(
       d.accountId, d.conversationId, d.threadType, d.zaloThreadId, d.targetLabel, d.text, d.text, JSON.stringify(d.mentions),
       d.quoteMessageId, d.inResponseToMessageId, d.reason, d.clientLabel, t, t, d.expiresAt, d.shortCode, d.triggerKind) as Row;
     return toDraft(r);
@@ -156,7 +158,7 @@ export class DraftRepository {
 
   /**
    * Write down what EFFECTIVE_STATUS reads: pending drafts past expires_at become `expired`, drafts stuck in `sending`
-   * become `failed` (create_draft does this before it counts or inserts). A send that really took longer than
+   * become `failed` (a send turned into a draft does this before it counts or inserts). A send that really took longer than
    * stuckSendingMs then finds the draft no longer `sending` and leaves it `failed`: the safe side, as `failed` already
    * tells the owner the message may have arrived (its send_attempts row holds the real outcome).
    */

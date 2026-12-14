@@ -257,7 +257,7 @@ export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onOpe
               <span class={`pill pill--${pendingDraftCount > 0 ? "warn" : "neutral"}`}>{pendingDraftCount}</span>
             </Fact>
           </dl>
-          <p class="muted small">Câu trả lời agent đề xuất; chủ tài khoản gửi, sửa hoặc bỏ ở mục Nháp.</p>
+          <p class="muted small">Tin agent gửi được giữ lại chờ duyệt; chủ tài khoản gửi, sửa hoặc bỏ ở mục Nháp.</p>
           {onOpenDrafts !== undefined && (
             <div class="actions">
               <button type="button" class="button button--small" onClick={onOpenDrafts}>

@@ -57,7 +57,7 @@ async function seed(): Promise<{ bich: number; group: number; draftId: number }>
     // a note to self: the owner's own "Cloud của tôi"
     await seedArchive(db, [userMsg("8000000000301", { uidFrom: "0", idTo: OWN_ID, content: "ghi chú", ts: String(Date.now() - 60_000) })]);
     const bich = conversationOf(db, FRIEND_B);
-    const draft = new CreateDraftUseCase(db).execute({ conversation: bich, text: "Dạ em nhận rồi", mentions: [], quote: null, inResponseTo: null, reason: "r", clientLabel: null });
+    const draft = new CreateDraftUseCase(db).execute({ conversation: bich, text: "Dạ em nhận rồi", mentions: [], quote: null, inResponseTo: null, clientLabel: null });
     return { bich: bich.id, group: conversationOf(db, GROUP_ID).id, draftId: draft.id };
   } finally {
     db.close();

@@ -1377,7 +1377,7 @@ components:
         decided_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }] }
         decided_via: { type: [string, "null"], enum: [owner_ui, owner_zalo, mcp, auto, expiry, null] }
         discard_reason: { type: [string, "null"], enum: [owner, agent, owner_replied, blocked, replaced, null] }
-        discard_note: { type: [string, "null"], description: "0.7.0: free text given with the discard (the owner's, or the agent's discard_draft reason)" }
+        discard_note: { type: [string, "null"], description: "0.7.0: free text the owner gave with the discard (agents cannot discard a draft)" }
         short_code: { type: string, description: "3 characters, shown in the Cloud notice" }
         cloud_notice_status: { type: string, enum: [none, sent, digest, failed] }
         send_after: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }], description: "end of the grace period after a Cloud reply" }

@@ -4,12 +4,18 @@ import type { SendPolicyDefault } from "../models/send_policy_default_model.ts";
 import { BUILT_IN_SEND_POLICY_DEFAULT, type GroupTrigger, type SendMode, type SendPolicy } from "../models/send_policy_model.ts";
 
 
-/** Every agent write the policy decides on: the outbound actions and create_draft. */
-export type AgentWriteAction = "send_message" | "send_image" | "send_file" | "react_to_message" | "undo_message" | "mark_conversation_read" | "create_draft";
+/** Every agent write the policy decides on: the outbound actions. */
+export type AgentWriteAction = "send_message" | "send_image" | "send_file" | "react_to_message" | "undo_message" | "mark_conversation_read";
 
-const ACTION_VERBS: Record<Exclude<AgentWriteAction, "send_message" | "create_draft">, string> = {
+const ACTION_VERBS: Record<Exclude<AgentWriteAction, "send_message">, string> = {
   send_image: "gửi ảnh", send_file: "gửi tệp", react_to_message: "thả cảm xúc", undo_message: "thu hồi tin", mark_conversation_read: "đánh dấu đã đọc",
 };
+
+/**
+ * What Zano-relay does with one agent write (ADR-0007 "Send modes, as built"): send it, save it as a draft the owner
+ * approves (a text send_message only), or refuse it with a reason addressed to the agent.
+ */
+export type AgentWriteDecision = { kind: "send" } | { kind: "draft" } | { kind: "refuse"; reason: string };
 
 /** What the gate knows about one agent write. */
 export interface AgentWriteContext {
@@ -46,40 +52,35 @@ function effective(d: Pick<SendPolicyDefault, "userMode" | "groupMode" | "groupT
 const who = (c: AgentWriteContext): string => `${c.threadType === "group" ? "nhóm" : "hội thoại"} "${c.conversationName}" (id ${c.conversationId})`;
 
 /**
- * Why an agent (origin mcp) may not make this write here, or null when the mode allows it (ADR-0007 §6 steps 4 and 5, as
- * built: a send in `draft_only` is refused with a pointer to create_draft rather than turned into a draft). Addressed to
- * the agent, in Vietnamese with one English sentence. A group write that needs an anchor and has none is refused here.
+ * What happens to an agent's write (origin mcp) here (ADR-0007 §6 steps 4 and 5, as built 14/12): Chặn refuses every
+ * write; in a group a reply needs `in_response_to`, and a mention_only group only one that tags the owner; a text
+ * send_message into Chỉ nháp, or into a needs_answer group without a tag of the owner, becomes a draft; any other write
+ * into Chỉ nháp is refused, because drafts are text only. Reasons are addressed to the agent, in Vietnamese with one
+ * English sentence.
  */
-function agentWriteRefusal(policy: SendPolicy, c: AgentWriteContext): string | null {
+function agentWriteDecision(policy: SendPolicy, c: AgentWriteContext): AgentWriteDecision {
+  const refuse = (reason: string): AgentWriteDecision => ({ kind: "refuse", reason });
   if (policy.mode === "blocked") {
-    return `${who(c)} đang ở chế độ Chặn: agent không gửi, không thả cảm xúc, không tạo nháp ở đây (vẫn đọc được). Chỉ chủ tài khoản đổi chế độ, `
-      + "ở mục Quyền gửi của trang cấu hình. (The owner blocked this conversation: no writes or drafts.)";
+    return refuse(`${who(c)} đang ở chế độ Chặn: agent không gửi, không thả cảm xúc, không làm gì ở đây (vẫn đọc được). Chỉ chủ tài khoản đổi chế độ, `
+      + "ở mục Quyền gửi của trang cấu hình. (The owner blocked this conversation: no writes.)");
   }
-  const isGroup = c.threadType === "group";
-  const isText = c.action === "send_message" || c.action === "create_draft";
-  if (!isText && policy.mode === "draft_only") {
-    return `${who(c)} ở chế độ Chỉ nháp: agent chỉ được tạo nháp tin nhắn (create_draft), không ${ACTION_VERBS[c.action as keyof typeof ACTION_VERBS]}. `
-      + "(Draft-only conversation: only create_draft is allowed.)";
+  if (c.action !== "send_message") {
+    if (policy.mode !== "draft_only") return { kind: "send" };
+    return refuse(`${who(c)} ở chế độ Chỉ nháp: tin của agent ở đây thành nháp chờ chủ tài khoản duyệt, mà nháp chỉ có chữ, nên agent không `
+      + `${ACTION_VERBS[c.action]} được. Chỉ gửi tin chữ bằng send_message. (Draft-only conversation: only text messages, which become drafts.)`);
   }
-  if (c.action === "send_message" && policy.mode === "draft_only") {
-    return `${who(c)} ở chế độ Chỉ nháp: agent không gửi thẳng được. Gọi create_draft với cùng conversation và text`
-      + `${isGroup ? ", in_response_to" : ""} để chủ tài khoản duyệt rồi gửi. (Draft-only conversation: call create_draft instead; the owner sends it.)`;
+  if (c.threadType === "group") {
+    if (c.anchor === null) {
+      return refuse("trong nhóm, send_message cần in_response_to: message_id của tin nhắn người khác gửi trong nhóm này trong 24 giờ qua mà agent đang trả lời. "
+        + "(In a group, pass in_response_to: the incoming message you answer.)");
+    }
+    if (!c.anchor.mentionsOwner && policy.groupTrigger === "mention_only") {
+      return refuse(`${who(c)} chỉ cho agent trả lời tin nhắn có tag chủ tài khoản (@All không tính); tin ${c.anchor.messageId} không tag chủ tài khoản. `
+        + "(mention_only group: answer only messages that tag the owner.)");
+    }
+    if (!c.anchor.mentionsOwner) return { kind: "draft" };
   }
-  if (!isText || !isGroup) return null;
-  if (c.anchor === null) {
-    return `trong nhóm, ${c.action} cần in_response_to: message_id của tin nhắn người khác gửi trong nhóm này trong 24 giờ qua mà agent đang trả lời. `
-      + "(In a group, pass in_response_to: the incoming message you answer.)";
-  }
-  if (c.anchor.mentionsOwner) return null;
-  if (policy.groupTrigger === "mention_only") {
-    return `${who(c)} chỉ cho agent trả lời tin nhắn có tag chủ tài khoản (@All không tính); tin ${c.anchor.messageId} không tag chủ tài khoản. `
-      + "(mention_only group: answer only messages that tag the owner.)";
-  }
-  if (c.action === "send_message") {
-    return `${who(c)} ở chế độ "Khi cần trả lời": tin ${c.anchor.messageId} không tag chủ tài khoản nên agent chỉ được tạo nháp (create_draft) để chủ tài khoản duyệt. `
-      + "(Without a tag of the owner, only create_draft is allowed.)";
-  }
-  return null;
+  return policy.mode === "draft_only" ? { kind: "draft" } : { kind: "send" };
 }
 
 /** How a draft came about (drafts.trigger_kind): a 1-1 chat, a tag of the owner in a group, or a group message judged to need the owner. */
@@ -99,4 +100,4 @@ function isPingable(policy: SendPolicy, mentionsOwner: boolean, isBatchOpen: boo
 }
 
 /** Pure rules of per-conversation send modes: the effective policy, the agent gate, pings. */
-export const SendPolicyRuleService = { effective, agentWriteRefusal, draftTriggerKind, isPingable } as const;
+export const SendPolicyRuleService = { effective, agentWriteDecision, draftTriggerKind, isPingable } as const;

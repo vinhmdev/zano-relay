@@ -4,8 +4,9 @@ import { DraftNotFoundError, type Draft } from "../models/draft_model.ts";
 import { DraftRuleService } from "../services/draft_rule_service.ts";
 
 /**
- * A pending draft is discarded: by the owner on the page (with the version the page showed), or by the agent that withdraws it
- * (MCP `discard_draft`, any version while it is still pending). Nothing reaches Zalo.
+ * The owner discards a pending draft (on the page, with the version the page showed; null = whatever version is pending).
+ * Nothing reaches Zalo. Agents cannot discard a draft (no MCP tool since 14/12); `discard_reason` 'agent' stays in the
+ * schema only for rows written before that.
  */
 export class DiscardDraftUseCase {
   private readonly drafts: DraftRepository;
@@ -16,12 +17,12 @@ export class DiscardDraftUseCase {
     this.drafts = new DraftRepository(db, now);
   }
 
-  execute(id: number, by: { who: "owner" | "agent"; version: number | null; note: string | null }): Draft {
+  execute(id: number, by: { who: "owner"; version: number | null; note: string | null }): Draft {
     const current = this.drafts.get(id);
     if (!current) throw new DraftNotFoundError(`không có nháp ${id}`);
     const version = by.version ?? current.version;
     const isChanged = this.drafts.change(id, version, ["pending"], {
-      status: "discarded", decidedAt: this.now(), decidedVia: by.who === "owner" ? "owner_ui" : "mcp", discardReason: by.who, discardNote: by.note,
+      status: "discarded", decidedAt: this.now(), decidedVia: "owner_ui", discardReason: by.who, discardNote: by.note,
     });
     if (!isChanged) throw DraftRuleService.conflictError(current, version);
     const updated = this.drafts.get(id);

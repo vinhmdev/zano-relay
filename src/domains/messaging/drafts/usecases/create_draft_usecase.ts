@@ -18,16 +18,16 @@ export interface CreateDraftInput {
   quote: StoredMessage | null;
   /** the incoming message the draft answers */
   inResponseTo: StoredMessage | null;
-  reason: string | null;
   /** the MCP client's name, when it gave one */
   clientLabel: string | null;
 }
 
 /**
- * An agent proposes a text reply (MCP `create_draft`, ADR-0007 §7.1). Nothing reaches Zalo: the draft waits for the
- * owner, who sends, edits or discards it on the config page. Allowed whatever the send switch says (a draft is how an
- * agent helps where it may not send), in Cho phép and Chỉ nháp; refused in Chặn. In a group it must answer an incoming
- * message of the last 24 h (`in_response_to`), and a `mention_only` group only one that tags the owner (ADR-0007 §6).
+ * Saves an agent's send_message as a draft (ADR-0007 §7.1, "Send modes, as built"): the conversation is Chỉ nháp, or a
+ * needs_answer group and the message answered does not tag the owner. Nothing reaches Zalo: the draft waits for the
+ * owner, who sends, edits or discards it. Allowed whatever the send switch says (the owner approves each draft); refused
+ * in Chặn. In a group it must answer an incoming message of the last 24 h (`in_response_to`), and a `mention_only` group
+ * only one that tags the owner (ADR-0007 §6). Composed in bootstrap, because outbound, which decides, must not import drafts.
  */
 export class CreateDraftUseCase {
   private readonly db: Db;
@@ -50,13 +50,13 @@ export class CreateDraftUseCase {
     if (refusal !== null) throw new DraftRefusedError(refusal);
     const anchor = this.anchorOf(input);
     const policy = new GetSendPolicyUseCase(this.db).execute({ accountId: conv.accountId, threadType: conv.threadType, zaloThreadId: conv.zaloThreadId });
-    const policyRefusal = SendPolicyRuleService.agentWriteRefusal(policy, { action: "create_draft", threadType: conv.threadType, conversationId: conv.id, conversationName: conv.name, anchor });
-    if (policyRefusal !== null) throw new DraftRefusedError(policyRefusal);
+    const decision = SendPolicyRuleService.agentWriteDecision(policy, { action: "send_message", threadType: conv.threadType, conversationId: conv.id, conversationName: conv.name, anchor });
+    if (decision.kind === "refuse") throw new DraftRefusedError(decision.reason);
     return DatabaseAdapter.transaction(this.db, () => {
       this.drafts.closeDue();
       if (this.drafts.countPendingInThread(conv.accountId, conv.threadType, conv.zaloThreadId) >= DRAFT_LIMITS.maxPendingPerConversation) {
         throw new DraftRefusedError(`hội thoại "${conv.name}" đã có ${DRAFT_LIMITS.maxPendingPerConversation} nháp đang chờ chủ tài khoản duyệt; `
-          + "sửa (edit_draft) hoặc bỏ (discard_draft) một nháp trước khi tạo thêm");
+          + "chờ chủ tài khoản gửi hoặc bỏ bớt rồi mới gửi thêm (xem list_drafts)");
       }
       if (this.drafts.countCreatedSince(conv.accountId, this.now() - HOUR_MS) >= DRAFT_LIMITS.maxCreatedPerHour) {
         throw new DraftRefusedError(`đã tạo ${DRAFT_LIMITS.maxCreatedPerHour} nháp trong một giờ qua (giới hạn); thử lại sau`);
@@ -64,7 +64,7 @@ export class CreateDraftUseCase {
       return this.drafts.insert({
         accountId: conv.accountId, conversationId: conv.id, threadType: conv.threadType, zaloThreadId: conv.zaloThreadId, targetLabel: conv.name,
         text: input.text, mentions: input.mentions, quoteMessageId: input.quote?.id ?? null, inResponseToMessageId: input.inResponseTo?.id ?? null,
-        reason: input.reason, clientLabel: input.clientLabel, expiresAt: this.now() + DRAFT_LIMITS.ttlMs,
+        reason: null, clientLabel: input.clientLabel, expiresAt: this.now() + DRAFT_LIMITS.ttlMs,
         shortCode: DraftRuleService.shortCode(this.drafts.openShortCodes(conv.accountId), this.random),
         triggerKind: SendPolicyRuleService.draftTriggerKind(conv.threadType, anchor),
       });

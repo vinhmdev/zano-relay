@@ -29,36 +29,42 @@ test("effective: the conversation's own values where set, else the account's def
     { mode: "auto_send", groupTrigger: "mention_only", isHiddenFromMcp: false, isExplicitMode: true, isExplicitTrigger: true });
 });
 
-test("agent writes: Chặn refuses everything; Chỉ nháp allows only create_draft and points a send to it; Cho phép sends", () => {
-  const refuse = SendPolicyRuleService.agentWriteRefusal;
-  for (const action of ["send_message", "send_image", "react_to_message", "create_draft"] as const) {
-    assert.match(refuse(policy({ mode: "blocked" }), ctx({ action })) ?? "", /chế độ Chặn/, action);
+test("agent writes: Chặn refuses everything; in Chỉ nháp a text send becomes a draft and other writes are refused (drafts are text only); Cho phép sends", () => {
+  const decide = SendPolicyRuleService.agentWriteDecision;
+  for (const action of ["send_message", "send_image", "react_to_message", "mark_conversation_read"] as const) {
+    const d = decide(policy({ mode: "blocked" }), ctx({ action }));
+    assert.equal(d.kind, "refuse", action);
+    assert.match(d.kind === "refuse" ? d.reason : "", /chế độ Chặn/, action);
   }
-  assert.match(refuse(policy({}), ctx({})) ?? "", /Chỉ nháp: agent không gửi thẳng được\. Gọi create_draft với cùng conversation và text để/);
-  assert.match(refuse(policy({}), ctx({ action: "send_file" })) ?? "", /chỉ được tạo nháp tin nhắn \(create_draft\), không gửi tệp/);
-  assert.equal(refuse(policy({}), ctx({ action: "create_draft" })), null);
+  assert.deepEqual(decide(policy({}), ctx({})), { kind: "draft" });
+  for (const action of ["send_image", "send_file", "react_to_message", "undo_message", "mark_conversation_read"] as const) {
+    const d = decide(policy({}), ctx({ action }));
+    assert.match(d.kind === "refuse" ? d.reason : "", /Chỉ nháp: .*nháp chỉ có chữ/, action);
+  }
+  assert.match(JSON.stringify(decide(policy({}), ctx({ action: "send_file" }))), /không gửi tệp được/);
   for (const action of ["send_message", "send_image", "undo_message", "mark_conversation_read"] as const) {
-    assert.equal(refuse(policy({ mode: "auto_send" }), ctx({ action })), null, action);
+    assert.deepEqual(decide(policy({ mode: "auto_send" }), ctx({ action })), { kind: "send" }, action);
   }
 });
 
-test("groups: a text write needs in_response_to; mention_only needs a tag of the owner; needs_answer without a tag only drafts (owner answers 2, 3, 5)", () => {
-  const refuse = SendPolicyRuleService.agentWriteRefusal;
+test("groups: a send needs in_response_to; mention_only needs a tag of the owner; needs_answer without a tag becomes a draft (owner answers 2, 3, 5)", () => {
+  const decide = SendPolicyRuleService.agentWriteDecision;
+  const reason = (d: ReturnType<typeof decide>): string => (d.kind === "refuse" ? d.reason : `(${d.kind})`);
   const group = (action: AgentWriteContext["action"], anchor: AgentWriteContext["anchor"]) => ctx({ action, threadType: "group", anchor });
   const mentionOnly = policy({ mode: "auto_send", groupTrigger: "mention_only" });
   const needsAnswer = policy({ mode: "auto_send", groupTrigger: "needs_answer" });
-  assert.match(refuse(mentionOnly, group("send_message", null)) ?? "", /cần in_response_to/);
-  assert.match(refuse(mentionOnly, group("create_draft", null)) ?? "", /cần in_response_to/);
-  assert.match(refuse(mentionOnly, group("send_message", untagged)) ?? "", /chỉ cho agent trả lời tin nhắn có tag chủ tài khoản \(@All không tính\)/);
-  assert.match(refuse(mentionOnly, group("create_draft", untagged)) ?? "", /@All không tính/);
-  assert.equal(refuse(mentionOnly, group("send_message", tagged)), null);
-  assert.match(refuse(needsAnswer, group("send_message", untagged)) ?? "", /chỉ được tạo nháp \(create_draft\)/);
-  assert.equal(refuse(needsAnswer, group("create_draft", untagged)), null);
-  assert.equal(refuse(needsAnswer, group("send_message", tagged)), null);
-  // draft_only group: a send points to create_draft with in_response_to
-  assert.match(refuse(policy({ groupTrigger: "mention_only" }), group("send_message", tagged)) ?? "", /create_draft với cùng conversation và text, in_response_to/);
+  assert.match(reason(decide(mentionOnly, group("send_message", null))), /cần in_response_to/);
+  assert.match(reason(decide(mentionOnly, group("send_message", untagged))), /chỉ cho agent trả lời tin nhắn có tag chủ tài khoản \(@All không tính\)/);
+  assert.deepEqual(decide(mentionOnly, group("send_message", tagged)), { kind: "send" });
+  assert.deepEqual(decide(needsAnswer, group("send_message", untagged)), { kind: "draft" });
+  assert.deepEqual(decide(needsAnswer, group("send_message", tagged)), { kind: "send" });
+  // draft_only group: the anchor rules still apply, then the send becomes a draft
+  assert.match(reason(decide(policy({ groupTrigger: "mention_only" }), group("send_message", null))), /cần in_response_to/);
+  assert.match(reason(decide(policy({ groupTrigger: "mention_only" }), group("send_message", untagged))), /@All không tính/);
+  assert.deepEqual(decide(policy({ groupTrigger: "mention_only" }), group("send_message", tagged)), { kind: "draft" });
+  assert.deepEqual(decide(policy({ groupTrigger: "needs_answer" }), group("send_message", untagged)), { kind: "draft" });
   // reactions and files in a group need no anchor
-  assert.equal(refuse(mentionOnly, group("react_to_message", null)), null);
+  assert.deepEqual(decide(mentionOnly, group("react_to_message", null)), { kind: "send" });
   assert.deepEqual([
     SendPolicyRuleService.draftTriggerKind("user", null), SendPolicyRuleService.draftTriggerKind("group", tagged), SendPolicyRuleService.draftTriggerKind("group", untagged),
   ], ["direct", "mention", "needs_answer"]);

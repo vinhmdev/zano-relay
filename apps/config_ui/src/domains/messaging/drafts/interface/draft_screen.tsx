@@ -346,7 +346,7 @@ export function DraftScreen({ instance, draftApi, onChanged }: DraftScreenProps)
         </button>
       </div>
       <p class="muted small">
-        Agent đề xuất câu trả lời; chỉ chủ tài khoản gửi, sửa hoặc bỏ nháp ở đây, agent không tự gửi được.
+        Tin agent gửi vào hội thoại Chỉ nháp được giữ lại ở đây. Chỉ chủ tài khoản gửi, sửa hoặc bỏ; agent không tự gửi được.
         <DetailDisclosureScreen kind="info" summary="Gửi nháp và công tắc gửi tin">
           Gửi ở đây không cần bật công tắc Cho phép gửi tin qua Zalo, nhưng vẫn tính vào giới hạn số tin. Khi đang chạy thử (send.dry_run trong file
           cấu hình), tin không đi thật.

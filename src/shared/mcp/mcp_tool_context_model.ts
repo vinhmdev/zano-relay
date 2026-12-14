@@ -10,6 +10,26 @@ export interface Pacer {
   wait(): Promise<void>;
 }
 
+/**
+ * An agent's send_message that Zano-relay saves as a draft for the owner instead of sending (Chỉ nháp, or a needs_answer
+ * group without a tag of the owner; ADR-0007 "Send modes, as built"). Ids are local (conversations.id, messages.id).
+ */
+export interface AgentDraftRequest {
+  conversationId: number;
+  text: string;
+  mentions: string[];
+  quoteMessageId: number | null;
+  inResponseToMessageId: number | null;
+  /** the MCP client's name, when it gave one */
+  clientLabel: string | null;
+}
+
+/** The draft an AgentDraftRequest became. */
+export interface AgentDraftReceipt {
+  draftId: number;
+  expiresAt: number;
+}
+
 /** The listener as seen from a tool: only the daemon process owns one; stdio instances never do. */
 export interface ListenerControl {
   /** true only in the process that holds the listener lease and has a started listener */
@@ -52,8 +72,12 @@ export interface McpToolContext {
   hiddenConversationIds?(): ReadonlySet<number>;
   /** The same conversations by Zalo thread id (a group's is its Zalo group id), for directory tools that list groups. */
   hiddenZaloThreadIds?(): ReadonlySet<string>;
-  /** A conversation's send mode and group trigger as agents may see them (ADR-0007 §6); composed in bootstrap. */
-  sendPolicyOf?(c: { accountId: number; threadType: "user" | "group"; zaloThreadId: string }): { sendMode: string; groupTrigger: string | null };
+  /**
+   * Save an agent's send_message as a draft the owner approves (messaging/drafts, which outbound must not import);
+   * composed in bootstrap. Throws OutboundRefusedError with the reason when the draft is refused (limits, content).
+   * Unset: such a send is refused.
+   */
+  saveAgentDraft?(input: AgentDraftRequest): AgentDraftReceipt;
   /**
    * Extra top-level blocks of `get_sync_status` from features the sync domain must not import (the
    * webhook outbox, ADR-0004). Composed in bootstrap; read-only.

@@ -2,6 +2,7 @@ import { LoggerAdapter } from "../../src/core/logging/logger_adapter.ts";
 import type { Db } from "../../src/core/database/database_adapter.ts";
 import { ConversationRepository, type Conversation } from "../../src/domains/messaging/conversations/index.ts";
 import { ExecuteOutboundActionUseCase } from "../../src/domains/messaging/outbound/index.ts";
+import type { OutboundDeps } from "../../src/domains/messaging/outbound/usecases/execute_outbound_action_usecase.ts";
 import type { ResolvedConfig } from "../../src/shared/config/app_config.ts";
 import { T0 } from "../fixtures/zalo_payload_fixture.ts";
 import { FakeZaloClient } from "./zalo_client_fake.ts";
@@ -31,6 +32,7 @@ export function conversationOf(db: Db, zaloThreadId: string): Conversation {
 export function outboundFor(
   db: Db, now: () => number, send: Partial<ResolvedConfig["send"]> = {}, configFile = "/nonexistent/zano-relay-draft-test/config.yaml",
   isLinkedCloudThread?: (c: Conversation) => boolean,
+  saveAsDraft?: OutboundDeps["saveAsDraft"],
 ): { outbound: ExecuteOutboundActionUseCase; client: FakeZaloClient } {
   const client = new FakeZaloClient();
   const outbound = new ExecuteOutboundActionUseCase({
@@ -40,6 +42,7 @@ export function outboundFor(
     log: LoggerAdapter.silentLogger, now, zalo: async () => client, pacer: () => ({ wait: async () => {} }),
     listenerReady: () => false,
     ...(isLinkedCloudThread ? { isLinkedCloudThread } : {}),
+    ...(saveAsDraft ? { saveAsDraft, clientLabel: "test-agent" } : {}),
   });
   return { outbound, client };
 }

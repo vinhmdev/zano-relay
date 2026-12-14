@@ -39,7 +39,7 @@ nên mọi công cụ gửi đều từ chối. Trang này nói cách bật gử
    Instance có tên thì thêm `--instance TÊN` trước `config`. Công tắc có hiệu lực ngay với mọi agent đang chạy, không
    cần khởi động lại.
 5. Chọn hội thoại agent được gửi thẳng: đặt chế độ **Cho phép** cho hội thoại đó ở mục **Quyền gửi** của trang cấu
-   hình. Mặc định mọi hội thoại là **Chỉ nháp**: agent chỉ tạo nháp. Xem [Hội thoại được gửi](#hội-thoại-được-gửi).
+   hình. Mặc định mọi hội thoại là **Chỉ nháp**: tin agent gửi thành nháp chờ duyệt. Xem [Hội thoại được gửi](#hội-thoại-được-gửi).
 6. Giữ `dry_run: true` vài ngày, xem agent định gửi gì (mục [Xem nhật ký gửi](#xem-nhật-ký-gửi)), rồi mới đổi sang
    `dry_run: false`.
 
@@ -63,13 +63,13 @@ terminal thì vẫn chạy được lệnh bật, xem [Giới hạn và rủi ro
 
 `dry_run` trong `config.yaml` thắng tham số `dry_run` của agent: khi cấu hình đang `true`, không tin nào được gửi thật.
 
-Không bật gửi tin mà vẫn muốn agent soạn câu trả lời thì dùng nháp: agent tạo nháp, chủ tài khoản đọc rồi gửi hoặc bỏ ở
+Không bật gửi tin mà vẫn muốn agent soạn câu trả lời thì để hội thoại ở **Chỉ nháp**: tin agent gửi thành nháp, chủ tài khoản đọc rồi gửi hoặc bỏ ở
 mục [Nháp](config-page.md#nháp) của trang cấu hình. Nháp chủ tài khoản gửi đi được cả khi công tắc tắt và ở hội thoại
 **Chỉ nháp**, nhưng không gửi được vào hội thoại **Chặn**, và vẫn theo `dry_run` và giới hạn gửi.
 
 ## Hội thoại được gửi
 
-Agent gửi thẳng chỉ ở hội thoại đặt chế độ **Cho phép**; ở hội thoại **Chỉ nháp** agent chỉ tạo nháp; ở hội thoại **Chặn**
+Agent gửi thẳng chỉ ở hội thoại đặt chế độ **Cho phép**; ở hội thoại **Chỉ nháp** tin chữ agent gửi thành nháp chờ duyệt; ở hội thoại **Chặn**
 agent không ghi gì. Trong nhóm, agent chỉ trả lời tin có tag chủ tài khoản, trừ khi nhóm đặt **Khi cần trả lời**. Đặt các
 chế độ này theo [Đặt quyền gửi cho từng hội thoại](send-permissions.md). Danh sách `send.allowlist` của bản cũ chỉ được
 nhập một lần khi nâng cấp.

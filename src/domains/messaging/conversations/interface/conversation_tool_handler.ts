@@ -26,9 +26,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     title: "List conversations",
     description: "Liệt kê hội thoại (1-1 và nhóm) đã lưu, mới hoạt động nhất trước. Lists stored Zalo conversations, most recent activity first. "
       + "`query` filters by name ignoring accents and case (\"nguyen van a\" matches \"Nguyễn Văn A\"). "
-      + "Each has conversation_id, thread_type (user = a person, group), name, last_message_at, and the owner's send_mode for it "
-      + "(auto_send = you may send; draft_only = use create_draft; blocked = no writes or drafts) with group_trigger for groups "
-      + "(mention_only = act only on messages tagging the owner; needs_answer = without a tag only drafts). The archive keeps no read/unread "
+      + "Each has conversation_id, thread_type (user = a person, group), name and last_message_at. The archive keeps no read/unread "
       + "state. Use conversation_id (or the name) in get_messages to read one; list_active_conversations gives message counts in a time "
       + "range. Paginate with next_cursor.",
     inputSchema: {
@@ -49,11 +47,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
       after: pos && "id" in pos ? { lastMessageAt: Number(pos.lastMessageAt), id: Number(pos.id) } : null,
       offset: pos && "offset" in pos ? Number(pos.offset) : 0,
     });
-    const withPolicy = (c: Conversation): Record<string, unknown> => {
-      const p = ctx.sendPolicyOf?.(c);
-      return { ...describeConversation(c), ...(p ? { send_mode: p.sendMode, ...(c.threadType === "group" ? { group_trigger: p.groupTrigger } : {}) } : {}) };
-    };
-    return ok({ conversations: page.conversations.map(withPolicy), next_cursor: page.next ? encodeCursor(page.next, scope) : null });
+    return ok({ conversations: page.conversations.map(describeConversation), next_cursor: page.next ? encodeCursor(page.next, scope) : null });
   });
 }
 

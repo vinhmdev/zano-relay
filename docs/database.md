@@ -397,16 +397,17 @@ gì: `pending` (đang gọi Zalo) → `sent` / `failed`, hoặc `dry_run` / `ref
 tin của mình…). `reason` ghi lý do. `request_json` là tham số đã che: với tệp chỉ lưu tên, kích thước, sha256, không lưu
 nội dung. Giới hạn `send.per_minute` / `send.per_hour` đếm các dòng `pending` + `sent` + `failed` của tài khoản
 trong mọi tiến trình dùng chung DB (đếm và chèn trong cùng `BEGIN IMMEDIATE`). Từ migration 0011, `origin` ghi ai yêu
-cầu (`mcp` mặc định, `owner_ui` khi chủ tài khoản gửi nháp trên trang cấu hình) và `draft_id` trỏ tới nháp đó.
+cầu (`mcp` mặc định, `owner_ui` khi chủ tài khoản gửi nháp trên trang cấu hình, `owner_zalo` khi chủ tài khoản trả lời ok trong "Cloud của tôi", `system` cho thông báo của chính Zano-relay vào "Cloud của tôi" đã liên kết) và `draft_id` trỏ tới nháp đó. Tin agent gửi mà thành nháp không có dòng ở đây: dòng `drafts` là bản ghi của nó.
 
-### `drafts` — câu trả lời agent đề xuất, chờ chủ tài khoản (migration 0011)
-Một dòng cho mỗi nháp `create_draft` tạo ([ADR-0007](decisions/ADR-0007-local-config-ui-and-send-policy.md) §7.1, §14).
-`text` là nội dung sẽ gửi, `original_text` là câu agent viết (chủ tài khoản sửa thì hai cột khác nhau), `reason` là lý
-do của agent, `client_label` là tên ứng dụng MCP (chỉ có khi agent nối qua stdio). Trạng thái: `pending` → `sending`
+### `drafts` — tin agent gửi bị giữ lại, chờ chủ tài khoản (migration 0011)
+Một dòng cho mỗi lần agent gọi `send_message` mà chế độ của hội thoại giữ lại thành nháp, `created_via` là `send_message`
+([ADR-0007](decisions/ADR-0007-local-config-ui-and-send-policy.md) §7.1, §14, mục "Send modes, as built").
+`text` là nội dung sẽ gửi, `original_text` là câu agent viết (chủ tài khoản sửa thì hai cột khác nhau), `reason` để trống
+(`send_message` không có lý do), `client_label` là tên ứng dụng MCP (chỉ có khi agent nối qua stdio). Trạng thái: `pending` → `sending`
 (một lần gửi đã nhận nháp, trong `BEGIN IMMEDIATE`, nên bấm hai lần chỉ gửi một lần) → `sent` / `failed`; lần gửi bị từ
 chối hoặc chạy thử trả nháp về `pending`. Nháp còn `sending` 10 phút sau khi nhận (tiến trình chết giữa lúc gửi) được
-đọc là `failed` và được ghi lại ở lần `create_draft` kế tiếp. `discarded` kèm `discard_reason` (`owner`, `agent`) và
-`discard_note`. Nháp `pending` có `expires_at` đã qua được đọc là `expired` (không ghi lúc đọc); lần `create_draft` kế tiếp mới ghi
+đọc là `failed` và được ghi lại ở lần tạo nháp kế tiếp. `discarded` kèm `discard_reason` (`owner`; `agent` chỉ còn ở dòng cũ) và
+`discard_note`. Nháp `pending` có `expires_at` đã qua được đọc là `expired` (không ghi lúc đọc); lần tạo nháp kế tiếp mới ghi
 `expired`. `version` tăng mỗi lần đổi, lệnh ghi kèm `version` cũ bị từ chối. `short_code` (3 ký tự) duy nhất trong các
 nháp đang mở. `trigger_kind` ghi vì sao có nháp: `direct` (chat 1-1), `mention` (tin trong nhóm tag chủ tài khoản),
 `needs_answer` (tin trong nhóm không tag, nhóm đặt **Khi cần trả lời**). Các cột `approved`, `cloud_*`, `send_after`, `decided_via` `owner_zalo` dành cho luồng duyệt trong "Cloud

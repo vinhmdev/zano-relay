@@ -21,7 +21,7 @@ export interface MessagesNotification {
   last_message_id: number;
   last_sent_at: ToolTimestamp | null;
   mentions_self: boolean;
-  /** the conversation's send mode when the batch closed (ADR-0007 §8.1): auto_send = the agent may send, draft_only = create_draft */
+  /** the conversation's send mode when the batch closed (ADR-0007 §8.1): auto_send = an agent's send goes out, draft_only = it becomes a draft for the owner */
   send_mode: SendMode;
   /** groups: mention_only or needs_answer; null for a 1-1 conversation */
   group_trigger: GroupTrigger | null;

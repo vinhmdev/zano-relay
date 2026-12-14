@@ -13,6 +13,7 @@ import { HttpConfigError, HttpPortInUseError, McpModule } from "../../../src/boo
 import { DatabaseAdapter } from "../../../src/core/database/database_adapter.ts";
 import { MigrationAdapter } from "../../../src/core/database/migration_adapter.ts";
 import { AppConfig, type ResolvedConfig } from "../../../src/shared/config/app_config.ts";
+import { DiscardDraftUseCase } from "../../../src/domains/messaging/drafts/usecases/discard_draft_usecase.ts";
 import { MessageMapper } from "../../../src/domains/messaging/messages/index.ts";
 import { ListenerLeaseRepository } from "../../../src/domains/sync/listener_leases/index.ts";
 import { SyncRunRepository } from "../../../src/domains/sync/sync_runs/index.ts";
@@ -32,8 +33,8 @@ const ARCHIVE_TOOLS = [
   "get_contact", "list_groups", "get_group_members", "get_stats", "get_sync_status", "get_archive_coverage", "list_attachments", "list_drafts",
 ];
 const READ_TOOLS = [...ARCHIVE_TOOLS, "get_attachment", "download_media", "sync_now", "catch_up_messages", "sync_from_phone"];
-/** Draft tools that write the local database only (never Zalo): listed whatever send.enabled says, never in read-only. */
-const DRAFT_TOOLS = ["create_draft", "edit_draft", "discard_draft"];
+/** Agent draft tools removed 14/12 (owner decision): a draft now comes only from send_message, and only the owner decides on it. */
+const REMOVED_DRAFT_TOOLS = ["create_draft", "edit_draft", "discard_draft"];
 const WRITE_TOOLS = ["send_message", "send_image", "send_file", "react_to_message", "undo_message", "mark_conversation_read"];
 
 async function setup(yaml = "", extraMessages: Parameters<typeof seedArchive>[1] = [], over: Parameters<typeof testContext>[2] = {}) {
@@ -83,11 +84,12 @@ test("retired tool, field and type names are gone from code, scripts and docs (r
 });
 
 describe("MCP tools (in-memory transport)", () => {
-  test("default config: every tool is listed with annotations, the draft and write tools too (write tools refuse while sending is off, ADR-0010)", async () => {
+  test("default config: every tool is listed with annotations, the write tools too (write tools refuse while sending is off, ADR-0010); no agent draft tool", async () => {
     const s = await setup();
     try {
       const { tools } = await s.mcp.listTools();
-      assert.deepEqual(tools.map((t) => t.name).sort(), [...READ_TOOLS, ...DRAFT_TOOLS, ...WRITE_TOOLS].sort());
+      assert.deepEqual(tools.map((t) => t.name).sort(), [...READ_TOOLS, ...WRITE_TOOLS].sort());
+      assert.deepEqual(tools.map((t) => t.name).filter((n) => REMOVED_DRAFT_TOOLS.includes(n)), []);
       // no tool reads or flips the send switch: only the owner does, on the config page or with the CLI (owner decision)
       assert.ok(!tools.some((t) => /send_setting|send_switch|config/.test(t.name)), tools.map((t) => t.name).join(", "));
       const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
@@ -108,7 +110,7 @@ describe("MCP tools (in-memory transport)", () => {
     const s = await setup(SEND_ON([]));
     try {
       const { tools } = await s.mcp.listTools();
-      assert.deepEqual(tools.map((t) => t.name).sort(), [...READ_TOOLS, ...DRAFT_TOOLS, ...WRITE_TOOLS].sort());
+      assert.deepEqual(tools.map((t) => t.name).sort(), [...READ_TOOLS, ...WRITE_TOOLS].sort());
       const undo = tools.find((t) => t.name === "undo_message");
       assert.match(undo?.description ?? "", /Recalls/);
       assert.match(undo?.description ?? "", /thu hồi/);
@@ -136,7 +138,7 @@ describe("MCP tools (in-memory transport)", () => {
         for (const [name, schema] of Object.entries(props)) if (!schema.description?.trim()) missing.push(`${t.name}.${name}`);
       }
       assert.deepEqual(missing, []);
-      assert.equal(tools.length, READ_TOOLS.length + DRAFT_TOOLS.length + WRITE_TOOLS.length);
+      assert.equal(tools.length, READ_TOOLS.length + WRITE_TOOLS.length);
     } finally {
       await s.done();
     }
@@ -350,7 +352,7 @@ describe("MCP tools (in-memory transport)", () => {
 });
 
 describe("MCP write tools: the send switch (send.enabled, re-read on every write, ADR-0010)", () => {
-  test("sending off: every write tool refuses before looking anything up, says how the owner turns it on, is audited, and sends nothing", async () => {
+  test("sending off: every write tool refuses (send_message after resolving its target, since a send into Chỉ nháp still becomes a draft), says how the owner turns it on, is audited, and sends nothing", async () => {
     const s = await setup(SEND_ON(["Nguyễn Văn Đạt"]).replace("enabled: true", "enabled: false"));
     try {
       const calls: Array<[string, Record<string, unknown>]> = [
@@ -374,7 +376,8 @@ describe("MCP write tools: the send switch (send.enabled, re-read on every write
         assert.match(reason, /agent không được tự bật, không chạy lệnh bật, không sửa config\.yaml/, name);
         assert.match(reason, /Hãy dừng việc gửi và báo chủ tài khoản/, name);
       }
-      assert.equal(count(s.db, "send_attempts", "status = 'refused' AND account_id IS NULL"), calls.length);
+      assert.equal(count(s.db, "send_attempts", "status = 'refused'"), calls.length);
+      assert.equal(count(s.db, "send_attempts", "status = 'refused' AND account_id IS NULL"), calls.length - 1, "all but send_message refuse before the lookup");
       assert.equal(s.client.calls.length, 0, "no Zalo call at all, not even a login");
       const st = await callTool(s.mcp, "get_sync_status");
       assert.equal("enabled" in (st.data.send as Record<string, unknown>), false, "no MCP tool reads the switch");
@@ -435,7 +438,7 @@ describe("MCP write tools: the send switch (send.enabled, re-read on every write
     const reasonFor = async (config: ResolvedConfig): Promise<string> => {
       const client = await connectInMemory(testContext(db, config).ctx);
       try {
-        return String((await callTool(client, "send_message", { conversation: "Nguyễn Văn Đạt", text: "x" })).data.reason);
+        return String((await callTool(client, "mark_conversation_read", { conversation: "Nguyễn Văn Đạt" })).data.reason);
       } finally {
         await client.close();
       }
@@ -463,29 +466,36 @@ describe("MCP write tools: the send switch (send.enabled, re-read on every write
 });
 
 describe("MCP write tools: send modes, dry run, limits, audit, pacing", () => {
-  test("a draft_only conversation (the default) → refused with a pointer to create_draft and audited; nothing sent", async () => {
+  test("a draft_only conversation (the default) → send_message is saved as a draft and succeeds; nothing sent; other writes refused", async () => {
     const s = await setup(SEND_ON(["Nguyễn Văn Đạt"]));
     try {
       const r = await callTool(s.mcp, "send_message", { conversation: "Trần Thị Bích", text: "xin chào" });
-      assert.equal(r.isError, true);
-      assert.equal(r.data.status, "refused");
-      assert.match(String(r.data.reason), /chế độ Chỉ nháp: agent không gửi thẳng được\. Gọi create_draft/);
+      assert.equal(r.isError, false, JSON.stringify(r.data));
+      assert.equal(r.data.status, "drafted");
+      assert.match(String(r.data.note), /lưu thành nháp, chưa gửi/);
+      assert.equal(typeof r.data.draft_id, "number");
       assert.equal(s.client.count("sendMessage"), 0);
-      assert.equal(count(s.db, "send_attempts", "status = 'refused' AND action = 'send_message'"), 1);
+      assert.equal(count(s.db, "send_attempts", "action = 'send_message'"), 0, "a draft is not a send attempt");
+      assert.deepEqual({ ...one<Record<string, unknown>>(s.db, "SELECT status, text, created_via, client_label FROM drafts WHERE id = ?", Number(r.data.draft_id)) },
+        { status: "pending", text: "xin chào", created_via: "send_message", client_label: "test-agent" });
+      const drafts = await callTool(s.mcp, "list_drafts");
+      assert.deepEqual((drafts.data.drafts as Array<{ draft_id: number }>).map((d) => d.draft_id), [Number(r.data.draft_id)]);
       // react, recall and mark-read are not drafts: refused in draft_only with their own words
       const react = await callTool(s.mcp, "react_to_message", { message: "8000000000001", reaction: "heart" });
       assert.equal(react.data.status, "sent", "Nguyễn Văn Đạt came from the allowlist: Cho phép");
       const read = await callTool(s.mcp, "mark_conversation_read", { conversation: "Trần Thị Bích" });
-      assert.match(String(read.data.reason), /chỉ được tạo nháp tin nhắn \(create_draft\), không đánh dấu đã đọc/);
+      assert.match(String(read.data.reason), /nháp chỉ có chữ, nên agent không đánh dấu đã đọc được/);
       // an unresolvable target is audited too
       await callTool(s.mcp, "send_message", { conversation: "không tồn tại", text: "x" });
       assert.equal(count(s.db, "send_attempts", "status = 'refused' AND account_id IS NULL"), 1);
-      // the allowlist was imported once as Cho phép rows; get_sync_status points at the modes instead of listing it
+      // the allowlist was imported once as Cho phép rows; get_sync_status lists neither it nor the modes (the owner's)
       assert.deepEqual(s.db.prepare("SELECT zalo_thread_id, mode, updated_by FROM conversation_policies").all().map((r) => ({ ...r })),
         [{ zalo_thread_id: FRIEND_A, mode: "auto_send", updated_by: "import" }]);
       const st = await callTool(s.mcp, "get_sync_status");
-      assert.match(String((st.data.send as { send_modes: string }).send_modes), /draft_only = create_draft only/);
+      assert.equal((st.data.send as { send_modes?: unknown }).send_modes, undefined);
       assert.equal((st.data.send as { allowlist?: unknown }).allowlist, undefined);
+      const list = await callTool(s.mcp, "list_conversations");
+      assert.ok((list.data.conversations as Array<Record<string, unknown>>).every((c) => !("send_mode" in c) && !("group_trigger" in c)), "no tool reads the modes");
     } finally {
       await s.done();
     }
@@ -598,9 +608,10 @@ describe("MCP write tools: send modes, dry run, limits, audit, pacing", () => {
       assert.equal(mention.data.status, "sent", String(mention.data.reason));
       const content = s.client.calls.filter((c) => c.method === "sendMessage").at(-1)?.args[0] as { mentions: Array<{ pos: number; len: number }> };
       assert.deepEqual(content.mentions, [{ uid: "7001000000000000909", pos: 0, len: "@Lê Khách".length }]);
-      // owner answer 5: a group message that does not tag the owner lets an agent only draft, even in Cho phép
+      // owner answer 5: an answer to a group message that does not tag the owner becomes a draft, even in Cho phép
       const untagged = await callTool(s.mcp, "send_message", { conversation: "Gia đình 🏡", text: "7h nhé", in_response_to: "8000000000198" });
-      assert.match(String(untagged.data.reason), /không tag chủ tài khoản nên agent chỉ được tạo nháp/);
+      assert.equal(untagged.data.status, "drafted", JSON.stringify(untagged.data));
+      assert.equal(one<{ trigger_kind: string }>(s.db, "SELECT trigger_kind FROM drafts WHERE id = ?", Number(untagged.data.draft_id)).trigger_kind, "needs_answer");
       const badMention = await callTool(s.mcp, "send_message", { conversation: "Gia đình 🏡", text: "không có tag", mentions: ["Lê Khách"], in_response_to: "8000000000197" });
       assert.equal(badMention.data.status, "refused");
     } finally {
@@ -708,12 +719,12 @@ describe("MCP write tools: send modes, dry run, limits, audit, pacing", () => {
 });
 
 describe("send modes in the MCP tools (ADR-0007 §6, owner answer 7)", () => {
-  test("Ẩn khỏi agent: every read tool, search, range, stats and list treats the conversation as missing; writes and drafts are refused as not found; contacts stay", async () => {
-    const s = await setup(SEND_ON(["Gia đình 🏡"]), [recentOwnerTag()]);
+  test("Ẩn khỏi agent: every read tool, search, range, stats and list treats the conversation as missing; writes are refused as not found; contacts stay", async () => {
+    const s = await setup(SEND_ON(["Gia đình 🏡"]), [recentOwnerTag(), recentGroupMessage()]);
     try {
-      // a draft made before the owner hid the group: no longer listed to agents
-      const before = await callTool(s.mcp, "create_draft", { conversation: "Gia đình 🏡", text: "dạ", reason: "r", in_response_to: "8000000000197" });
-      assert.equal(before.isError, false, JSON.stringify(before.data));
+      // a draft made before the owner hid the group (the imported group answers untagged messages only as drafts): no longer listed to agents
+      const before = await callTool(s.mcp, "send_message", { conversation: "Gia đình 🏡", text: "dạ", in_response_to: "8000000000198" });
+      assert.equal(before.data.status, "drafted", JSON.stringify(before.data));
       setPolicy(s.db, GROUP_ID, { isHiddenFromMcp: true });
       const leaks = (r: { data: Record<string, unknown> }): boolean => JSON.stringify(r.data).includes(GROUP_ID) || JSON.stringify(r.data).includes("Gia đình");
       const reads: Array<[string, Record<string, unknown>]> = [
@@ -734,8 +745,6 @@ describe("send modes in the MCP tools (ADR-0007 §6, owner answer 7)", () => {
         assert.equal(r.isError, true, `${tool} ${JSON.stringify(args)}`);
         assert.equal(leaks({ data: { error: String(r.data.error).replace(/"Gia đình 🏡"|4001000000000000501/g, "") } }), false);
       }
-      const draft = await callTool(s.mcp, "create_draft", { conversation: "Gia đình 🏡", text: "x", reason: "r", in_response_to: "8000000000197" });
-      assert.equal(draft.isError, true);
       const send = await callTool(s.mcp, "send_message", { conversation: "Gia đình 🏡", text: "x", in_response_to: "8000000000197" });
       assert.deepEqual(send.data, { error: "Không tìm thấy hội thoại \"Gia đình 🏡\"", not_found: true }, "the same answer as a conversation that does not exist");
       assert.equal(count(s.db, "send_attempts", "status = 'refused' AND account_id IS NULL AND action = 'send_message'"), 1, "audited like an unknown target");
@@ -743,24 +752,21 @@ describe("send modes in the MCP tools (ADR-0007 §6, owner answer 7)", () => {
       // contacts are people, not conversations: still listed (ADR-0007 §6 as built)
       const contacts = await callTool(s.mcp, "list_contacts", {});
       assert.ok(JSON.stringify(contacts.data).includes("Lê Khách"));
-      // shown again once the owner unhides it, with its mode
+      // shown again once the owner unhides it
       setPolicy(s.db, GROUP_ID, { isHiddenFromMcp: false });
       const list = await callTool(s.mcp, "list_conversations", {});
-      const group = (list.data.conversations as Array<{ zalo_thread_id: string; send_mode: string; group_trigger?: string }>).find((c) => c.zalo_thread_id === GROUP_ID);
-      assert.deepEqual([group?.send_mode, group?.group_trigger], ["auto_send", "needs_answer"]);
+      assert.ok((list.data.conversations as Array<{ zalo_thread_id: string }>).some((c) => c.zalo_thread_id === GROUP_ID));
     } finally {
       await s.done();
     }
   });
 
-  test("Chặn: agents still read, but send, react, mark read and drafts are refused", async () => {
+  test("Chặn: agents still read, but send, react and mark read are refused, and no draft is made", async () => {
     const s = await setup(SEND_ON(["Nguyễn Văn Đạt"]), [userMsg("8000000000401", { uidFrom: "0", idTo: OWN_ID, content: "ghi chú", ts: String(Date.now() - 60_000) })]);
     try {
       setPolicy(s.db, FRIEND_A, { mode: "blocked" });
       const read = await callTool(s.mcp, "get_messages", { conversation: "nguyen van dat" });
       assert.equal(read.isError, false);
-      const list = await callTool(s.mcp, "list_conversations", {});
-      assert.equal((list.data.conversations as Array<{ zalo_thread_id: string; send_mode: string }>).find((c) => c.zalo_thread_id === FRIEND_A)?.send_mode, "blocked");
       for (const [tool, args] of [
         ["send_message", { conversation: "nguyen van dat", text: "x" }], ["react_to_message", { message: "8000000000001", reaction: "heart" }],
         ["mark_conversation_read", { conversation: "nguyen van dat" }],
@@ -769,8 +775,7 @@ describe("send modes in the MCP tools (ADR-0007 §6, owner answer 7)", () => {
         assert.equal(r.data.status, "refused", tool);
         assert.match(String(r.data.reason), /chế độ Chặn/, tool);
       }
-      const draft = await callTool(s.mcp, "create_draft", { conversation: "nguyen van dat", text: "x", reason: "r" });
-      assert.match(String(draft.data.error ?? draft.data.reason), /chế độ Chặn/);
+      assert.equal(count(s.db, "drafts"), 0);
       assert.equal(s.client.count("sendMessage"), 0);
     } finally {
       await s.done();
@@ -1027,7 +1032,7 @@ describe("MCP over stdio (built dist/cli.js)", () => {
       type Frame = ReturnType<typeof responses>[number];
       const byId = new Map<number | undefined, Frame>(responses().map((r) => [r.id, r]));
       // the write tools are listed with sending off too: they refuse at the call (ADR-0010); drafts are always listed
-      assert.equal(byId.get(2)?.result?.tools?.length, READ_TOOLS.length + DRAFT_TOOLS.length + WRITE_TOOLS.length);
+      assert.equal(byId.get(2)?.result?.tools?.length, READ_TOOLS.length + WRITE_TOOLS.length);
       assert.notEqual(byId.get(3)?.result?.isError, true);
       assert.equal(byId.get(4)?.result?.isError, true);
       const noSession = byId.get(4)?.result?.content?.[0]?.text ?? "";
@@ -1511,56 +1516,53 @@ describe("MCP read-only over stdio (built dist/cli.js)", () => {
   });
 });
 
-describe("MCP draft tools (ADR-0007 §7.1)", () => {
-  test("with sending off: create_draft stores a pending draft and sends nothing; list, edit by version, discard; no tool sends or approves a draft", async () => {
+describe("drafts in MCP (ADR-0007 §7.1, routing rule 14/12)", () => {
+  test("with sending off: send_message into a Chỉ nháp conversation becomes a pending draft and sends nothing; only list_drafts exists; the owner decides", async () => {
     const s = await setup();
     try {
       const { tools } = await s.mcp.listTools();
-      assert.deepEqual(tools.map((t) => t.name).filter((n) => /draft/.test(n)).sort(), ["create_draft", "discard_draft", "edit_draft", "list_drafts"]);
+      assert.deepEqual(tools.map((t) => t.name).filter((n) => /draft/.test(n)), ["list_drafts"]);
       assert.equal(tools.some((t) => /send_draft|approve/.test(t.name)), false, "agents never approve");
-      assert.equal(tools.find((t) => t.name === "create_draft")?.annotations?.openWorldHint, false, "drafts never reach Zalo");
-      assert.match(tools.find((t) => t.name === "create_draft")?.description ?? "", /No tool sends or approves a draft/);
+      assert.match(tools.find((t) => t.name === "send_message")?.description ?? "", /status "drafted" with a draft_id/);
+      assert.match(tools.find((t) => t.name === "list_drafts")?.description ?? "", /Only the owner sends, edits or discards a draft; no tool can/);
 
-      const created = await callTool(s.mcp, "create_draft", { conversation: "nguyen van dat", text: "Hẹn 7h nhé", reason: "trả lời lời mời", in_response_to: "8000000000001" });
+      const created = await callTool(s.mcp, "send_message", { conversation: "nguyen van dat", text: "Hẹn 7h nhé", in_response_to: "8000000000001" });
       assert.equal(created.isError, false, JSON.stringify(created.data));
-      const draft = created.data.draft as Record<string, unknown>;
-      assert.equal(draft.status, "pending");
-      assert.equal(draft.version, 1);
-      assert.equal((draft.conversation as { title: string }).title, "Nguyễn Văn Đạt");
-      assert.equal(draft.in_response_to_message_id, Number(one<{ id: number }>(s.db, "SELECT id FROM messages WHERE msg_id = '8000000000001'").id));
-      assert.equal(one<{ client_label: string }>(s.db, "SELECT client_label FROM drafts").client_label, "test-agent");
+      assert.deepEqual(pick(created.data, "status", "action"), { status: "drafted", action: "send_message" });
+      assert.match(String((created.data.expires_at as { iso: string }).iso), /^\d{4}-\d{2}-\d{2}T/);
       assert.equal(s.client.calls.length, 0, "no Zalo call");
       assert.equal(count(s.db, "send_attempts"), 0);
 
       const open = await callTool(s.mcp, "list_drafts");
-      assert.deepEqual((open.data.drafts as Array<{ draft_id: number }>).map((d) => d.draft_id), [draft.draft_id]);
-      const stale = await callTool(s.mcp, "edit_draft", { draft_id: draft.draft_id, version: 2, text: "8h" });
-      assert.equal(stale.isError, true);
-      assert.equal(stale.data.conflict, true);
-      const edited = await callTool(s.mcp, "edit_draft", { draft_id: draft.draft_id, version: 1, text: "Hẹn 8h nhé" });
-      assert.equal((edited.data.draft as { text: string; version: number }).version, 2);
-      const gone = await callTool(s.mcp, "discard_draft", { draft_id: draft.draft_id, reason: "anh ấy đã tự trả lời" });
-      assert.deepEqual(pick(gone.data.draft, "status", "discard_reason", "discard_note", "decided_via"),
-        { status: "discarded", discard_reason: "agent", discard_note: "anh ấy đã tự trả lời", decided_via: "mcp" });
+      const draft = (open.data.drafts as Array<Record<string, unknown>>)[0] ?? {};
+      assert.deepEqual(pick(draft, "draft_id", "status", "text", "reason"), { draft_id: created.data.draft_id, status: "pending", text: "Hẹn 7h nhé", reason: null });
+      assert.equal((draft.conversation as { title: string }).title, "Nguyễn Văn Đạt");
+      assert.equal(draft.in_response_to_message_id, Number(one<{ id: number }>(s.db, "SELECT id FROM messages WHERE msg_id = '8000000000001'").id));
+      assert.equal(one<{ client_label: string }>(s.db, "SELECT client_label FROM drafts").client_label, "test-agent");
+      // the owner discards it (config page or Cloud); the agent sees what became of it
+      new DiscardDraftUseCase(s.db).execute(Number(created.data.draft_id), { who: "owner", version: 1, note: "để anh tự trả lời" });
       assert.equal(((await callTool(s.mcp, "list_drafts")).data.drafts as unknown[]).length, 0);
       const closed = await callTool(s.mcp, "list_drafts", { view: "closed" });
-      assert.equal((closed.data.drafts as Array<{ status: string }>)[0]?.status, "discarded");
-      assert.equal((await callTool(s.mcp, "discard_draft", { draft_id: draft.draft_id })).data.conflict, true);
-      assert.equal((await callTool(s.mcp, "discard_draft", { draft_id: 999 })).data.not_found, true);
-      assert.equal((await callTool(s.mcp, "create_draft", { conversation: "nguyen van dat", text: "@x", reason: "r", mentions: ["x"] })).data.refused, true);
+      assert.deepEqual(pick((closed.data.drafts as unknown[])[0], "status", "discard_reason"), { status: "discarded", discard_reason: "owner" });
+      // a send the draft checks refuse is a refusal, not a draft
+      const bad = await callTool(s.mcp, "send_message", { conversation: "nguyen van dat", text: "@x", mentions: ["x"] });
+      assert.equal(bad.data.status, "refused");
+      assert.match(String(bad.data.reason), /chỉ nhắc tên/);
+      assert.equal(count(s.db, "drafts"), 1);
       assert.equal(s.client.calls.length, 0, "still no Zalo call");
     } finally {
       await s.done();
     }
   });
 
-  test("list_drafts pages with a cursor and filters by conversation and status; an agent's own send is audited as origin mcp", async () => {
+  test("list_drafts pages with a cursor and filters by conversation and status; an agent's send into Cho phép is sent and audited as origin mcp", async () => {
     const s = await setup(SEND_ON(["Nguyễn Văn Đạt"]), [recentOwnerTag()]);
     try {
-      for (const [conversation, text] of [["nguyen van dat", "a"], ["gia dinh", "b"], ["nguyen van dat", "c"]]) {
+      // Trần Thị Bích and the group keep the default Chỉ nháp: their sends become drafts
+      for (const [conversation, text] of [["tran thi bich", "a"], ["gia dinh", "b"], ["tran thi bich", "c"]]) {
         const anchor = conversation === "gia dinh" ? { in_response_to: "8000000000197" } : {};
-        const r = await callTool(s.mcp, "create_draft", { conversation, text, reason: "r", ...anchor });
-        assert.equal(r.isError, false, JSON.stringify(r.data));
+        const r = await callTool(s.mcp, "send_message", { conversation, text, ...anchor });
+        assert.equal(r.data.status, "drafted", JSON.stringify(r.data));
       }
       const first = await callTool(s.mcp, "list_drafts", { limit: 2 });
       assert.deepEqual((first.data.drafts as Array<{ text: string }>).map((d) => d.text), ["a", "b"]);
@@ -1570,8 +1572,9 @@ describe("MCP draft tools (ADR-0007 §7.1)", () => {
       const one1 = await callTool(s.mcp, "list_drafts", { conversation: "gia dinh" });
       assert.deepEqual((one1.data.drafts as Array<{ text: string }>).map((d) => d.text), ["b"]);
       assert.equal(((await callTool(s.mcp, "list_drafts", { status: "sent" })).data.drafts as unknown[]).length, 0);
-      await callTool(s.mcp, "send_message", { conversation: "nguyen van dat", text: "gửi thẳng" });
+      assert.equal((await callTool(s.mcp, "send_message", { conversation: "nguyen van dat", text: "gửi thẳng" })).data.status, "sent");
       assert.equal(count(s.db, "send_attempts", "origin = 'mcp' AND draft_id IS NULL"), 1);
+      assert.equal(count(s.db, "drafts"), 3);
     } finally {
       await s.done();
     }

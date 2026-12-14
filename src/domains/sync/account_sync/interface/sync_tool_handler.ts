@@ -188,9 +188,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
       send: {
         // no `enabled`: the send switch is the owner's (page and CLI only); an agent learns it is off from a refusal (ADR-0010)
         dry_run: ctx.config.send.dryRun, per_minute: ctx.config.send.perMinute, per_hour: ctx.config.send.perHour,
-        // send.allowlist is imported once into per-conversation modes and no longer read (ADR-0007 §4)
-        send_modes: "Each conversation has its own send mode (send_mode, group_trigger in list_conversations): auto_send = send, "
-          + "draft_only = create_draft only, blocked = nothing. Only the owner changes them.",
+        // no send modes either: they are the owner's (page and CLI only); Zano-relay routes each send by them (ADR-0007 §6)
       },
       periodic_sync: describePeriodicSync(ctx, s.accounts.some((a) => a.listenerLease?.holderKind === "daemon")),
       // blocks from features sync must not import, composed in bootstrap (the webhook outbox, URL masked)

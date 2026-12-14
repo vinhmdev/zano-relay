@@ -401,7 +401,7 @@ export function SendPolicyScreen({ instance, sendPolicyApi }: SendPolicyScreenPr
         </button>
       </div>
       <p class="muted small">
-        Mỗi hội thoại có một chế độ. Cho phép: agent gửi được, trong giới hạn số tin. Chỉ nháp: agent chỉ đề xuất nháp, bạn gửi ở màn Nháp.
+        Mỗi hội thoại có một chế độ. Cho phép: agent gửi được, trong giới hạn số tin. Chỉ nháp: tin agent gửi được giữ lại thành nháp, bạn duyệt ở mục Nháp rồi mới gửi.
         Chặn: agent không được ping, không gửi, không tạo nháp, nhưng vẫn đọc được. "Ẩn khỏi agent" giấu hẳn hội thoại khỏi mọi công cụ đọc,
         tìm kiếm của MCP. Công tắc "Cho phép gửi tin qua Zalo" ở Tổng quan đứng trên tất cả: tắt thì agent không gửi ở đâu cả.
       </p>

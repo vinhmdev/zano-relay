@@ -13,7 +13,7 @@ export { SEND_MODES, GROUP_TRIGGERS, SendPolicyConflictError, SendPolicyInvalidE
 export type { SendMode, GroupTrigger, SendPolicy } from "./models/send_policy_model.ts";
 export type { ConversationPolicyKey } from "./models/conversation_policy_model.ts";
 export type { SendPolicyDefault } from "./models/send_policy_default_model.ts";
-export { SendPolicyRuleService, type AgentWriteContext } from "./services/send_policy_rule_service.ts";
+export { SendPolicyRuleService, type AgentWriteContext, type AgentWriteDecision } from "./services/send_policy_rule_service.ts";
 export { GetSendPolicyUseCase } from "./usecases/get_send_policy_usecase.ts";
 export { GetSendPolicyDefaultUseCase } from "./usecases/get_send_policy_default_usecase.ts";
 export { ListHiddenConversationsUseCase } from "./usecases/list_hidden_conversations_usecase.ts";

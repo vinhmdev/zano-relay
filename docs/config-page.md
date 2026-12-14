@@ -72,11 +72,11 @@ lại. Đăng xuất giữa lúc kéo từ điện thoại thì lần kéo dừn
 
 ## Nháp
 
-Mục **Nháp** liệt kê các câu trả lời agent đề xuất qua MCP ([Công cụ MCP](mcp-tools.md#nháp)). Agent không tự gửi được
+Mục **Nháp** liệt kê các tin agent gửi vào hội thoại **Chỉ nháp** mà Zano-relay giữ lại ([Công cụ MCP](mcp-tools.md#nháp)). Agent không tự gửi được
 nháp; chỉ chủ tài khoản gửi hoặc bỏ ở đây. Thẻ **Nháp** ở **Tổng quan** cho biết số nháp đang chờ, bấm **Mở Nháp** để
 tới mục này.
 
-1. Ở thẻ **Đang chờ**, nháp xếp theo hội thoại. Mỗi nháp có câu trả lời, lý do agent viết, giờ hết hạn. Bấm
+1. Ở thẻ **Đang chờ**, nháp xếp theo hội thoại. Mỗi nháp có câu trả lời và giờ hết hạn. Bấm
    **Xem tin nhắn quanh nháp** để đọc các tin trước và sau tin agent trả lời.
 2. Chọn một việc:
    - **Gửi**: gửi nguyên văn.

@@ -78,7 +78,7 @@ Sự kiện `zalo.session_lost`:
 | `conversation_name` | Tên người hoặc nhóm. Đây là dữ liệu cá nhân và sẽ nằm trong nhật ký chạy của automation; bên nhận không cần thì bỏ đi |
 | `first_message_id`, `last_message_id` | Id trong cơ sở dữ liệu của tin đầu và tin cuối trong loạt |
 | `mentions_self` | Có tin nào @nhắc chủ tài khoản (@All không tính) |
-| `send_mode` | Chế độ gửi của hội thoại lúc báo: `auto_send` (Cho phép), `draft_only` (Chỉ nháp). Hội thoại Chặn không được báo. Agent nhận báo ở `draft_only` chỉ nên gọi `create_draft` |
+| `send_mode` | Chế độ gửi của hội thoại lúc báo: `auto_send` (Cho phép), `draft_only` (Chỉ nháp). Hội thoại Chặn không được báo. Ở `draft_only` tin chữ agent gửi thành nháp chờ chủ tài khoản duyệt |
 | `group_trigger` | Nhóm: `mention_only` (chỉ báo khi có tin tag chủ tài khoản) hoặc `needs_answer` (báo mọi tin). `null` với chat 1-1 |
 | `sent_at` | Lúc tạo thông báo |
 | `delivery_id` | Giữ nguyên qua các lần thử lại. Thông báo được gửi ít nhất một lần, nên bên nhận bỏ qua bản trùng theo trường này |

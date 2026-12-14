@@ -59,7 +59,7 @@ async function seed(): Promise<{ accountId: number; draftIds: number[] }> {
     const tag = groupMsg("8000000000199", { uidFrom: FRIEND_A, content: "@Chủ Tài Khoản tối nay về không?", ts: String(Date.now() - 60_000), mentions: [{ uid: OWN_ID, pos: 0, len: 14, type: 0 }] });
     const accountId = await seedArchive(db, [tag]);
     const create = new CreateDraftUseCase(db);
-    const base = { mentions: [], quote: null, inResponseTo: null, reason: "agent: trả lời lời mời", clientLabel: "test-agent" };
+    const base = { mentions: [], quote: null, inResponseTo: null, clientLabel: "test-agent" };
     const anchor = new GetMessageUseCase(db).execute("8000000000199");
     if (anchor.status !== "found") throw new Error("no anchor");
     const a = create.execute({ ...base, conversation: conversationOf(db, FRIEND_A), text: "Hẹn 7h nhé" });
@@ -105,7 +105,7 @@ test("Nháp on the page: count on status and instances, list and detail, the own
     assert.deepEqual(open.json?.items?.map ? [...(open.json.items as unknown as Array<{ id: number }>)].map((d) => d.id) : null, [a, b, c], "oldest first");
     const first = (open.json.items as unknown as Array<Record<string, unknown>>)[0] ?? {};
     assert.equal(first.target_label, "Nguyễn Văn Đạt");
-    assert.equal(first.reason, "agent: trả lời lời mời");
+    assert.equal(first.reason, null, "a send_message turned draft carries no reason");
     assert.equal(first.newer_message_count, 0);
     assert.match(String(first.short_code), /^[ACDEFHJKMNPRTVWXY3479]{3}$/);
     const page = await api("GET", "/drafts?limit=2");
@@ -178,7 +178,7 @@ test("Nháp on the page: count on status and instances, list and detail, the own
 
 test("Zalo cannot be logged in to: the send is refused before the draft is claimed, so it stays pending", async () => {
   const id = withDb((db) => new CreateDraftUseCase(db).execute({
-    conversation: conversationOf(db, FRIEND_A), text: "Chờ đăng nhập", mentions: [], quote: null, inResponseTo: null, reason: null, clientLabel: null,
+    conversation: conversationOf(db, FRIEND_A), text: "Chờ đăng nhập", mentions: [], quote: null, inResponseTo: null, clientLabel: null,
   }).id);
   const server = await start(() => Promise.reject(new Error("chưa có phiên")));
   try {

@@ -8,7 +8,9 @@
   agent-app writes and ping-target writes wait for the owner's choices in "Open questions". **Drafts built
   2026-12-11** (text only, approved on the config page; see "Drafts, as built"). **Send modes built 2026-12-12**
   (per-conversation Cho phép / Chỉ nháp / Chặn, group trigger, "Ẩn khỏi agent", the "Quyền gửi" screen and CLI
-  `policy`; the owner's answers to Q3 to Q10 of 2026-12-12; see "Send modes, as built").
+  `policy`; the owner's answers to Q3 to Q10 of 2026-12-12; see "Send modes, as built"). **Routing rule confirmed by the
+  owner 2026-12-14**: an agent's `send_message` into Chỉ nháp becomes a draft instead of being refused, and the agent
+  draft tools `create_draft`, `edit_draft`, `discard_draft` are removed (see "Send modes, as built", routing rule).
 - **Amended 2026-12-11 by [ADR-0010](ADR-0010-send-switch-on-page-and-cli.md)**: the send switch is `send.enabled` in
   config.yaml, re-read on every write and flipped from the page (Tổng quan) and `config send on|off`; the separate
   database "MCP send switch" (`send_settings.is_mcp_send_enabled`) of §4 is dropped, and no MCP tool reads or changes the
@@ -804,7 +806,8 @@ Built for release 0.1.1 on the owner's request of 2026-12-11 ("Build Zano-relay 
   "Cloud của tôi" flow will use). Deferred: `newest_message_id_at_create` (the newer-message count is measured from
   `created_at`), and the `drafted` status of `send_attempts` (a draft is not an attempt; `send_attempts` gains plain
   columns `origin` (`mcp` default, `owner_ui`, `owner_zalo`, `system`) and `draft_id`, without a rebuild).
-- MCP tools `create_draft`, `list_drafts`, `edit_draft`, `discard_draft`; `mcp --read-only` keeps `list_drafts` only. No
+- MCP tools `create_draft`, `list_drafts`, `edit_draft`, `discard_draft` (**superseded 2026-12-14**: only `list_drafts`
+  remains; drafts come from `send_message`, see "Send modes, as built"); `mcp --read-only` keeps `list_drafts` only. No
   tool sends or approves a draft. `create_draft` and `edit_draft` run the send's own mention and quote checks
   (`CheckTextMessageUseCase` in `messaging/outbound`), so the owner is never handed a draft Zalo would refuse.
   `client_label` is the MCP client's name, known over stdio only (the HTTP server is stateless and sees no
@@ -841,6 +844,18 @@ parts of §4, §6, §8.1, §12 item 5 and §14 that concern modes.
 | Q9 | Chặn = no ping and no write for agents, who can still read. A separate per-conversation switch **Ẩn khỏi agent** (`is_hidden_from_mcp`) hides the conversation from every MCP read tool, search and export |
 | Q10 | Cloud reply grace 10 s (built by the "Cloud của tôi" work, not here) |
 
+**Routing rule (owner, 2026-12-14, "Đúng, làm theo"; replaces the refusal built on 2026-12-12):**
+
+1. Agents read and send through MCP as usual; they need not know about drafts or modes.
+2. Zano-relay routes every agent write by the target conversation's mode: Cho phép sends within the limits; Chỉ nháp
+   saves a text `send_message` as a draft (`created_via` `send_message`, same text, mentions and quote) and returns
+   success (`status: "drafted"`, `draft_id`, `expires_at`, a plain Vietnamese note); other writes into Chỉ nháp
+   (image, file, reaction, recall, mark read) are refused, because drafts are text only; Chặn refuses. Group triggers
+   stay; a `needs_answer` reply to a message without a tag of the owner becomes a draft the same way.
+3. Modes and the send switch are set only by the owner, on the page or the CLI; no MCP tool reads or changes them.
+4. "ok" and "huỷ" in "Cloud của tôi" are handled by Zano-relay code, with no LLM (the "Cloud của tôi" work).
+5. MCP drops `create_draft`, `edit_draft` and `discard_draft`; `list_drafts` stays (read-only, also with `--read-only`).
+
 **What was built:**
 
 - Feature `messaging/send_policies` (models, rule service, repositories, use cases, CLI `policy`, HTTP handler);
@@ -851,24 +866,31 @@ parts of §4, §6, §8.1, §12 item 5 and §14 that concern modes.
   CLI starts after the upgrade (and is retried before each write until it has run): each `send.allowlist` entry becomes an `auto_send` row (groups get `needs_answer`, so a group
   that was allowed before keeps working without a tag), name entries through `allowlist_bindings`; it records the hash.
   A later different list logs one warning per process and is not read.
-- **Gate** (`ExecuteOutboundActionUseCase.policyRefusal`, after the target is found): Chặn refuses agents and the owner;
-  a hidden conversation is "not found" for agents (audited like an unknown target); `draft_only` refuses an agent's
-  `send_message` with a pointer to `create_draft` and refuses every other write; in groups `send_message` needs
-  `in_response_to` (another person's message in this group from the last 24 h); `mention_only` needs that message to
-  tag the owner by uid; `needs_answer` without a tag refuses the send (drafts only). Owner origins skip the mode's agent
-  rules but not Chặn. Zano-relay's own notices (origin `system`) go only into the linked "Cloud của tôi" thread
+- **Gate** (`ExecuteOutboundActionUseCase.policyDecision`, after the target is found, before the send switch; the pure
+  rule is `SendPolicyRuleService.agentWriteDecision`, which answers send, draft or refuse): Chặn refuses agents and the
+  owner; a hidden conversation is "not found" for agents (audited like an unknown target); in groups `send_message`
+  needs `in_response_to` (another person's message in this group from the last 24 h), and `mention_only` needs that
+  message to tag the owner by uid; then an agent's text `send_message` into `draft_only`, or into a `needs_answer` group
+  answering a message without a tag, is handed to `OutboundDeps.saveAsDraft` (bootstrap composes it from
+  `CreateDraftUseCase`, since drafts imports outbound) and returns `drafted`, whatever the send switch says (a draft
+  sends nothing); `dry_run: true` only says it would become a draft. Every other write into `draft_only` is refused.
+  A diverted send writes no `send_attempts` row: its `drafts` row is the record. The send tool no longer refuses
+  `send_message` before resolving its target while sending is off, so that the mode can decide first. Owner origins
+  skip the mode's agent rules but not Chặn. Zano-relay's own notices (origin `system`) go only into the linked "Cloud của tôi" thread
   (`OutboundDeps.isLinkedCloudThread`, filled in by the Cloud work) and are refused anywhere else; there they skip the
   send switch, the mode and the hidden flag, so the owner gets draft notices while agent sending is off and a Cloud
   thread set to Chặn or hidden still gets them. The owner answering ok in Cloud
   (origin `owner_zalo`) is treated like `owner_ui`. The account's own uid is **not** "Cloud của tôi": the 2026-12-12
   spike showed Cloud is a separate thread (sending to the own uid fails with code 114), so no rule here keys on the own
-  uid; the "Cloud của tôi" work adds its own check for agents. `CreateDraftUseCase` applies the same rules (a draft is allowed in `draft_only` and in
-  `needs_answer` without a tag) and stores `trigger_kind`. Setting Chặn discards waiting drafts
+  uid; the "Cloud của tôi" work adds its own check for agents. `CreateDraftUseCase` checks the same rules again, refuses
+  only what they refuse, stores `trigger_kind` and `created_via` `send_message`, and keeps its limits (3 waiting per
+  conversation, 60 an hour), which come back as the send's refusal. Setting Chặn discards waiting drafts
   (`discard_reason` `blocked`).
 - **Reads**: bootstrap fills `McpToolContext.hiddenConversationIds` / `hiddenZaloThreadIds` per call; every read tool,
   search, range, stats, attachment and draft list drops hidden conversations, and a lookup by id or name answers "not
-  found". `list_conversations` gains `send_mode` and `group_trigger`; `get_sync_status` explains the modes in the
-  field `send_modes` of its `send` object instead of the allowlist.
+  found". No MCP tool shows the modes (routing rule 3): `list_conversations` is unchanged and `get_sync_status` no
+  longer lists the allowlist. `list_drafts` is the only draft tool; `EditDraftUseCase` is deleted, and
+  `DiscardDraftUseCase` is the owner's only.
 - **Webhook** (§8.1): Chặn and hidden are never recorded; in a `mention_only` group only a tag of the
   owner opens a batch; the policy is read again when the batch closes. Payload gains `send_mode` and `group_trigger`.
 - **Page**: tab **Quyền gửi** (defaults, a filterable list with the mode, the group trigger and **Ẩn khỏi agent** per
@@ -882,10 +904,12 @@ parts of §4, §6, §8.1, §12 item 5 and §14 that concern modes.
 - A new feature `messaging/send_policies` instead of tables owned by `messaging/outbound` (§14), because drafts,
   outbound, webhook and the read tools all read the policy; inside outbound that made an import cycle.
 - §4's database "MCP send switch" stays dropped (ADR-0010); `send_policy_defaults` replaces §14's `send_settings`.
-- §6 step 4: an agent's `send_message` in `draft_only` is **refused with a pointer to `create_draft`**, not turned into
-  a draft: the agent then writes a `reason`, which the owner reads. No `drafted` attempt status.
+- §6 step 4 is built as written (since 2026-12-14): a `send_message` in `draft_only` becomes a draft. The draft has no
+  `reason` (send_message takes none), and there is no `drafted` attempt status: the tool result says `drafted`, the
+  `drafts` row records it.
 - §6 step 4: Chặn refuses the owner's draft send too (as §6 says); a hidden conversation still takes the owner's sends.
-- `get_policy` is not built: `list_conversations` carries the mode and the refusals explain what to do.
+- `get_policy` is not built, and agents see no mode at all (routing rule 3); refusals and the `drafted` note say what
+  happened.
 - `notify.conversations` is still read; the mode filters on top of it (§8.1 said it would stop being read). The owner's
   config has no `notify` section, so this changes nothing for him.
 - Contacts stay visible for a hidden 1-1 conversation (a contact is not a conversation); CLI `export` and `search`

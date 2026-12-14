@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CreateDraftUseCase } from "../../../../../../src/domains/messaging/drafts/usecases/create_draft_usecase.ts";
 import { DiscardDraftUseCase } from "../../../../../../src/domains/messaging/drafts/usecases/discard_draft_usecase.ts";
-import { EditDraftUseCase } from "../../../../../../src/domains/messaging/drafts/usecases/edit_draft_usecase.ts";
 import { ListDraftsUseCase } from "../../../../../../src/domains/messaging/drafts/usecases/list_drafts_usecase.ts";
 import { GetDraftUseCase } from "../../../../../../src/domains/messaging/drafts/usecases/get_draft_usecase.ts";
 import { DraftConflictError, DraftRefusedError } from "../../../../../../src/domains/messaging/drafts/models/draft_model.ts";
@@ -28,7 +27,7 @@ async function setup() {
   // a deterministic "random" so short codes are reproducible
   const random = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
   const create = new CreateDraftUseCase(db, clock.now, random);
-  const base = { mentions: [], quote: null, inResponseTo: null, reason: "trả lời lời mời", clientLabel: "test-agent" };
+  const base = { mentions: [], quote: null, inResponseTo: null, clientLabel: "test-agent" };
   return { db, clock, create, base };
 }
 
@@ -44,6 +43,8 @@ test("a draft is stored pending with the agent's text, a 24 h expiry and a 3-cha
   assert.match(d.shortCode, /^[ACDEFHJKMNPRTVWXY3479]{3}$/);
   assert.equal(d.clientLabel, "test-agent");
   assert.equal(d.version, 1);
+  assert.equal(d.reason, null, "a send_message carries no reason");
+  assert.equal(one<{ created_via: string }>(s.db, "SELECT created_via FROM drafts WHERE id = ?", d.id).created_via, "send_message");
   assert.equal(count(s.db, "send_attempts"), 0);
   assert.equal(new ListDraftsUseCase(s.db, s.clock.now).countPending(), 1);
 });
@@ -137,37 +138,16 @@ test("at most 3 pending drafts per conversation and 60 new drafts per hour; an e
   assert.equal(new Set(codes).size, codes.length);
 });
 
-test("edit and discard by version: the agent revises a pending draft, a stale version or a closed draft is a conflict; the owner's discard keeps the note", async () => {
+test("discard by version: a stale version or a closed draft is a conflict; the owner's discard keeps the note", async () => {
   const s = await setup();
   const group = conversationOf(s.db, GROUP_ID);
   const d = s.create.execute({ ...s.base, conversation: group, text: "@Lê Khách 7h nhé", mentions: ["Lê Khách"], inResponseTo: message(s.db, "8000000000103") });
-  const edit = new EditDraftUseCase(s.db, s.clock.now);
-  assert.throws(() => edit.execute(d.id, 2, "x"), (e: unknown) => e instanceof DraftConflictError && /version 1, không phải 2/.test(e.message));
-  // an edit runs the send's mention rule too: "@Lê Khách" glued to more letters is not the mention any more, so it is dropped
-  assert.deepEqual(edit.execute(d.id, 1, "@Lê Khách7 nhé").mentions, []);
-  assert.throws(() => edit.execute(d.id, 2, "   "), DraftRefusedError);
-  const edited = edit.execute(d.id, 2, "8h nhé");
-  assert.equal(edited.version, 3);
-  assert.equal(edited.text, "8h nhé");
-  assert.equal(edited.originalText, "8h nhé", "the agent's own version");
-  assert.deepEqual(edited.mentions, [], "the @token left the text");
   const discard = new DiscardDraftUseCase(s.db, s.clock.now);
   assert.throws(() => discard.execute(d.id, { who: "owner", version: 2, note: null }), DraftConflictError);
-  const gone = discard.execute(d.id, { who: "owner", version: 3, note: "không cần" });
+  const gone = discard.execute(d.id, { who: "owner", version: 1, note: "không cần" });
   assert.deepEqual([gone.status, gone.discardReason, gone.decidedVia, gone.discardNote], ["discarded", "owner", "owner_ui", "không cần"]);
-  assert.throws(() => edit.execute(d.id, 4, "y"), /không còn chờ duyệt/);
-  assert.throws(() => discard.execute(d.id, { who: "agent", version: null, note: null }), /không còn chờ duyệt/);
-  assert.equal(one<{ version: number }>(s.db, "SELECT version FROM drafts WHERE id = ?", d.id).version, 4);
-});
-
-test("an edit runs the send's quote rule: a quoted message that lost its raw payload refuses the edit, the draft unchanged", async () => {
-  const s = await setup();
-  const friend = conversationOf(s.db, FRIEND_A);
-  const quoted = message(s.db, "8000000000001");
-  const d = s.create.execute({ ...s.base, conversation: friend, text: "ừ", quote: quoted });
-  s.db.prepare("UPDATE messages SET raw_json = '{}' WHERE id = ?").run(quoted.id);
-  assert.throws(() => new EditDraftUseCase(s.db, s.clock.now).execute(d.id, 1, "ừ nhé"), (e: unknown) => e instanceof DraftRefusedError && /chỉ trích dẫn được/.test(e.message));
-  assert.equal(one<{ version: number }>(s.db, "SELECT version FROM drafts WHERE id = ?", d.id).version, 1);
+  assert.throws(() => discard.execute(d.id, { who: "owner", version: null, note: null }), /không còn chờ duyệt/);
+  assert.equal(one<{ version: number }>(s.db, "SELECT version FROM drafts WHERE id = ?", d.id).version, 2);
 });
 
 test("the detail shows the messages around the draft's anchor, oldest first, and the newer-message count", async () => {

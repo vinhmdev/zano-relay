@@ -39,7 +39,7 @@ describe("InstanceStatusScreen (ADR-0007 §12.2)", () => {
     render(<InstanceStatusScreen instance={MOCK_INSTANCE.primary} instanceApi={new InstanceApiAdapter(apiClient)} onOpenDrafts={onOpenDrafts} />);
     const card = (await screen.findByText("Đang chờ duyệt")).closest(".card");
     expect(card?.textContent).toContain("Đang chờ duyệt2");
-    expect(card?.textContent).toContain("Câu trả lời agent đề xuất; chủ tài khoản gửi, sửa hoặc bỏ ở mục Nháp.");
+    expect(card?.textContent).toContain("Tin agent gửi được giữ lại chờ duyệt; chủ tài khoản gửi, sửa hoặc bỏ ở mục Nháp.");
     fireEvent.click(screen.getByRole("button", { name: "Mở Nháp" }));
     expect(onOpenDrafts).toHaveBeenCalledTimes(1);
   });

@@ -21,7 +21,7 @@ async function setup(send: Partial<ResolvedConfig["send"]> = {}) {
   const { outbound, client } = outboundFor(db, clock.now, send);
   const tag = new GetMessageUseCase(db).execute("8000000000103");
   const create = (text: string, zaloThreadId = FRIEND_A, mentions: string[] = []) => new CreateDraftUseCase(db, clock.now).execute({
-    conversation: conversationOf(db, zaloThreadId), text, mentions, quote: null, reason: "r", clientLabel: null,
+    conversation: conversationOf(db, zaloThreadId), text, mentions, quote: null, clientLabel: null,
     inResponseTo: zaloThreadId === GROUP_ID && tag.status === "found" ? tag.value : null,
   });
   const sender = new SendDraftUseCase(db, outbound, clock.now);

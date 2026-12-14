@@ -8,22 +8,25 @@ hoặc bằng lệnh, cách giấu một hội thoại khỏi agent và cách xe
 | Chế độ | Trong mã | Agent được làm gì | Agent được gọi dậy (webhook) |
 |---|---|---|---|
 | **Cho phép** | `auto_send` | Gửi tin, ảnh, tệp, thả cảm xúc, thu hồi, đánh dấu đã đọc, trong giới hạn gửi | Có |
-| **Chỉ nháp** | `draft_only` | Chỉ tạo nháp. Chủ tài khoản gửi, sửa hoặc bỏ nháp ở mục [Nháp](config-page.md#nháp) | Có |
-| **Chặn** | `blocked` | Không gửi, không thả cảm xúc, không tạo nháp. Vẫn đọc được tin | Không |
+| **Chỉ nháp** | `draft_only` | Tin chữ agent gửi được giữ lại thành nháp. Chủ tài khoản gửi, sửa hoặc bỏ nháp ở mục [Nháp](config-page.md#nháp). Ảnh, tệp, thả cảm xúc bị từ chối | Có |
+| **Chặn** | `blocked` | Không gửi, không thả cảm xúc, không thành nháp. Vẫn đọc được tin | Không |
+
+Agent không cần biết chế độ: nó cứ gửi như thường, Zano-relay quyết định gửi thẳng, giữ lại thành nháp hay từ chối. Khi
+tin thành nháp, agent nhận câu báo "đã lưu thành nháp, chưa gửi" và không gửi lại.
 
 Hội thoại chưa đặt riêng theo chế độ mặc định: chat 1-1 và nhóm đều **Chỉ nháp**. Công tắc
-**Cho phép gửi tin qua Zalo** ở mục **Tổng quan** đứng trên mọi chế độ: tắt thì agent không gửi ở đâu cả, chỉ tạo được
-nháp. Xem [Bật gửi tin](send-messages.md).
+**Cho phép gửi tin qua Zalo** ở mục **Tổng quan** đứng trên mọi chế độ: tắt thì agent không gửi thẳng ở đâu cả, nhưng tin
+gửi vào hội thoại **Chỉ nháp** vẫn thành nháp. Xem [Bật gửi tin](send-messages.md).
 
 Trong nhóm còn một điều kiện riêng, **Agent làm việc trong nhóm**:
 
 - **Chỉ khi được tag** (`mention_only`, mặc định): agent chỉ được gọi dậy và chỉ trả lời tin nhắn có tag chủ tài khoản.
   Tag @All không tính.
-- **Khi cần trả lời** (`needs_answer`): agent được gọi dậy với mọi tin trong nhóm. Tin không tag chủ tài khoản thì agent
-  chỉ tạo được nháp, kể cả ở chế độ **Cho phép**.
+- **Khi cần trả lời** (`needs_answer`): agent được gọi dậy với mọi tin trong nhóm. Câu trả lời tin không tag chủ tài
+  khoản thành nháp, kể cả ở chế độ **Cho phép**.
 
-Trong nhóm, mỗi tin agent gửi hay mỗi nháp phải trả lời một tin của người khác gửi trong 24 giờ qua (tham số
-`in_response_to` của công cụ MCP).
+Trong nhóm, mỗi tin agent gửi phải trả lời một tin của người khác gửi trong 24 giờ qua (tham số `in_response_to` của
+công cụ MCP).
 
 Nháp chủ tài khoản duyệt thì gửi đi ở mọi chế độ trừ **Chặn**, kể cả khi công tắc gửi tin đang tắt. Tin đó vẫn tính vào
 giới hạn gửi và theo `send.dry_run`.
@@ -45,8 +48,8 @@ với mọi agent đang chạy, không cần khởi động lại.
 ## Ẩn một hội thoại khỏi agent
 
 Đánh dấu **Ẩn khỏi agent** ở dòng của hội thoại. Từ lần gọi kế tiếp, mọi công cụ MCP coi hội thoại đó như không có: không
-liệt kê, không tìm thấy khi tìm kiếm, không có trong thống kê, không gọi dậy agent, và mọi lần gửi hay tạo nháp báo không
-tìm thấy hội thoại. Danh bạ vẫn hiện người đó. Ẩn khỏi agent độc lập với chế độ: bỏ đánh dấu thì hội thoại hiện lại với
+liệt kê, không tìm thấy khi tìm kiếm, không có trong thống kê, không gọi dậy agent, và mọi lần gửi báo không tìm thấy hội
+thoại. Danh bạ vẫn hiện người đó. Ẩn khỏi agent độc lập với chế độ: bỏ đánh dấu thì hội thoại hiện lại với
 chế độ cũ.
 
 Xem các hội thoại đang ẩn: đánh dấu **Chỉ hội thoại ẩn** ở thanh lọc.
@@ -91,5 +94,5 @@ npx github:vinhmdev/zano-relay allowlist
 
 ## Kiểm kết quả
 
-Agent thấy chế độ của từng hội thoại qua công cụ `list_conversations` (trường `send_mode`, và `group_trigger` với nhóm).
-Lần gửi bị từ chối vì chế độ được ghi vào nhật ký gửi, xem [Xem nhật ký gửi](send-messages.md#xem-nhật-ký-gửi).
+Không công cụ MCP nào cho agent xem chế độ. Tin thành nháp hiện ở mục **Nháp** của trang cấu hình. Lần gửi bị từ chối vì
+chế độ được ghi vào nhật ký gửi, xem [Xem nhật ký gửi](send-messages.md#xem-nhật-ký-gửi).

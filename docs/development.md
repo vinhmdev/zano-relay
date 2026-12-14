@@ -602,7 +602,7 @@ src/
     identity/   session (QR, session.json, zca-js chỉ ở đây), account
     directory/  contacts (bảng users), groups (chat_groups, group_members), zalo_events
     messaging/  conversations, messages (+ FTS, lệnh search), export, outbound (gửi, cảm xúc, thu hồi, đã xem),
-                drafts (nháp agent đề xuất, chủ tài khoản gửi trên trang cấu hình),
+                drafts (tin agent gửi bị giữ lại thành nháp, chủ tài khoản gửi trên trang cấu hình),
                 send_policies (chế độ gửi từng hội thoại, Ẩn khỏi agent, lịch sử đổi, lệnh policy)
     media/      attachments, media_files (tải tệp)
     sync/       sync_state, sync_runs, ingest, account_sync (lệnh sync, sync_now, đồng bộ định kỳ),
