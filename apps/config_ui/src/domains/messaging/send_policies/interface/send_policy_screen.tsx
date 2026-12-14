@@ -23,7 +23,7 @@ const TRIGGER_LABELS: Record<GroupTrigger, string> = { mention_only: "Chỉ khi 
 const MODES: readonly SendMode[] = ["auto_send", "draft_only", "blocked"];
 const TRIGGERS: readonly GroupTrigger[] = ["mention_only", "needs_answer"];
 const CHANGER_LABELS: Record<NonNullable<PolicyChange["changed_by"]>, string> = {
-  import: "Nhập từ allowlist",
+  import: "Nhập từ danh sách gửi cũ",
   owner_ui: "Trang cấu hình",
   cli: "CLI",
 };
@@ -129,7 +129,7 @@ function DefaultsCard({ instance, sendPolicyApi, defaults, onSaved }: DefaultsCa
       <dl class="facts small">
         <div class="facts__row">
           <dt>Gửi tin qua MCP</dt>
-          <dd>{defaults.is_send_enabled ? "Đang bật" : "Đang tắt: agent chỉ tạo được nháp, ở mọi chế độ"}</dd>
+          <dd>{defaults.is_send_enabled ? "Đang bật" : "Đang tắt: agent không gửi thẳng được; tin vào hội thoại Chỉ nháp vẫn thành nháp"}</dd>
         </div>
         <div class="facts__row">
           <dt>Giới hạn</dt>

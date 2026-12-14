@@ -916,6 +916,13 @@ parts of §4, §6, §8.1, §12 item 5 and §14 that concern modes.
   are the owner's tools and are not filtered.
 - Open point: in a group, `send_image`, `send_file` and `react_to_message` need no `in_response_to`; the mode
   (`auto_send`) still decides. A later change could require an anchor for them too.
+- Open point: changing an account default to Chặn does not discard the waiting drafts of conversations that follow
+  the default (setting one conversation to Chặn does). Such drafts cannot be sent (Chặn refuses the owner's send) and
+  expire after 24 h. `send_settings_http_handler` and CLI `policy defaults` would need the same bootstrap hook as the
+  conversation path.
+- After the 2026-12-14 review: `get_contact` and `list_groups` leave out hidden groups (before paging),
+  `get_sync_status` and the sync summaries drop the states and errors of hidden groups, a policy row created again
+  after a reset starts above its old versions, and `CreateDraftUseCase` reads the mode inside its write transaction.
 
 ## Consequences
 

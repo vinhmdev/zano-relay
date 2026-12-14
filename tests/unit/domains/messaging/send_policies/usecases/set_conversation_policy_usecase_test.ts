@@ -77,3 +77,14 @@ test("a group trigger belongs to groups only; the account's defaults change by v
   assert.equal(policyOf("user", FRIEND_A).mode, "auto_send");
   assert.equal(ListSendPolicyChangesUseCase.execute(s.db, s.accountId, 1, null).changes[0]?.subject, "send_policy_defaults");
 });
+
+test("a row reset to the defaults and created again starts above its old versions: a stale tab holding the old version cannot undo the new Chặn (review nit 4)", async () => {
+  const s = await setup();
+  s.set.execute({ key: s.user, targetLabel: "Đạt", change: { mode: "auto_send" }, version: null, by: "owner_ui" });
+  // tab A read version 1 (Cho phép); tab B resets the row, then sets Chặn
+  s.set.execute({ key: s.user, targetLabel: "Đạt", change: { mode: null }, version: 1, by: "owner_ui" });
+  const blocked = s.set.execute({ key: s.user, targetLabel: "Đạt", change: { mode: "blocked" }, version: null, by: "owner_ui" });
+  assert.equal(blocked.policy?.version, 3, "two changes recorded before: the new row starts at 3");
+  assert.throws(() => s.set.execute({ key: s.user, targetLabel: "Đạt", change: { mode: "auto_send" }, version: 1, by: "owner_ui" }), SendPolicyConflictError);
+  assert.equal(s.get.execute(s.user).mode, "blocked");
+});

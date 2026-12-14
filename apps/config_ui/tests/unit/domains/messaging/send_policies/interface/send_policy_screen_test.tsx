@@ -147,7 +147,7 @@ describe("SendPolicyScreen: Quyền gửi (ADR-0007 §6, §12 item 5)", () => {
     expect(items[0]?.textContent).toContain("chế độ mặc định, agent đọc được → Cho phép, agent đọc được");
     expect(items[1]?.textContent).toContain("CLI");
     expect(items[1]?.textContent).toContain("Chỉ nháp, agent đọc được → Chặn, ẩn khỏi agent");
-    expect(items[2]?.textContent).toContain("Nhập từ allowlist");
+    expect(items[2]?.textContent).toContain("Nhập từ danh sách gửi cũ");
     expect(items[2]?.textContent).toContain("mặc định → Cho phép, khi cần trả lời, agent đọc được");
     expect(items[3]?.textContent).toContain("1-1: Chỉ nháp, nhóm: Chỉ nháp, chỉ khi được tag");
   });

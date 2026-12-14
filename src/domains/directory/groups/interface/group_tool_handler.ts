@@ -39,9 +39,8 @@ function register(server: McpServer, ctx: McpToolContext): void {
     const { query, limit, cursor } = args;
     const scope = { tool: "list_groups", args };
     const offset = Number(decodeCursor(cursor, ["offset"], scope)?.offset ?? 0);
-    const page = new ResolveGroupUseCase(ctx.db).list({ query, limit, offset });
-    const isHidden = hidden();
-    return ok({ groups: page.groups.filter((g) => !isHidden.has(g.zaloGroupId)).map(describeGroup), next_cursor: page.nextOffset === null ? null : encodeCursor({ offset: page.nextOffset }, scope) });
+    const page = new ResolveGroupUseCase(ctx.db).list({ query, limit, offset, hidden: hidden() });
+    return ok({ groups: page.groups.map(describeGroup), next_cursor: page.nextOffset === null ? null : encodeCursor({ offset: page.nextOffset }, scope) });
   });
 
   server.registerTool("get_group_members", {

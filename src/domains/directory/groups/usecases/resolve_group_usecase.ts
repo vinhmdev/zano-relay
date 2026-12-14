@@ -35,13 +35,19 @@ export class ResolveGroupUseCase {
   }
 
   /** The groups a contact is an active member of (at most `limit`), and how many there are in all. */
-  groupsOfContact(contactId: number, limit: number): { groups: StoredContactGroup[]; total: number } {
-    return { groups: this.groups.listGroupsOfContact(contactId, limit), total: this.groups.countGroupsOfContact(contactId) };
+  /** A contact's groups (up to `limit`) and how many there are, leaving out the groups in `hidden` (Zalo group ids hidden from agents). */
+  groupsOfContact(contactId: number, limit: number, hidden: ReadonlySet<string> = new Set()): { groups: StoredContactGroup[]; total: number } {
+    const total = this.groups.countGroupsOfContact(contactId);
+    if (hidden.size === 0) return { groups: this.groups.listGroupsOfContact(contactId, limit), total };
+    const visible = this.groups.listGroupsOfContact(contactId, total).filter((g) => !hidden.has(g.group.zaloGroupId));
+    return { groups: visible.slice(0, limit), total: visible.length };
   }
 
-  /** Groups, member-of first; with `query`, matching names only, best first. */
-  list(opts: { query?: string | undefined; limit: number; offset: number }): { groups: StoredGroup[]; nextOffset: number | null } {
+  /** Groups, member-of first; with `query`, matching names only, best first; the groups in `hidden` (Zalo group ids) left out before paging. */
+  list(opts: { query?: string | undefined; limit: number; offset: number; hidden?: ReadonlySet<string> }): { groups: StoredGroup[]; nextOffset: number | null } {
     let all = this.groups.allGroups();
+    const hidden = opts.hidden;
+    if (hidden && hidden.size > 0) all = all.filter((g) => !hidden.has(g.zaloGroupId));
     if (opts.query && opts.query.trim()) {
       const q = opts.query;
       all = all.map((g) => ({ g, s: TextMatchService.matchScore(q, g.name) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s).map((x) => x.g);

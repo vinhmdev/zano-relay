@@ -19,9 +19,16 @@ const { ok, fail, timestamp, resolved } = ToolResultService;
 /** Pulls from Zalo into the local database; repeating it is harmless. */
 const SYNC = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
 
-const describeSummary = (s: AccountSyncSummary): Record<string, unknown> => ({
+/** True for a sync scope or error line about a group hidden from agents ("group_history:<zalo group id>…"). */
+function isAboutHiddenGroup(text: string, hidden: ReadonlySet<string>): boolean {
+  const gid = /^group_history:(\d+)/.exec(text)?.[1];
+  return gid !== undefined && hidden.has(gid);
+}
+
+const describeSummary = (s: AccountSyncSummary, hidden: ReadonlySet<string>): Record<string, unknown> => ({
   friends: s.friends, groups: s.groups, members: s.members, group_history_pages: s.groupHistoryPages, phone_conversations: s.phoneConversations,
-  messages_new: s.ingest.messagesInserted, messages_updated: s.ingest.messagesUpdated, api_calls: s.apiCalls, errors: s.errors,
+  messages_new: s.ingest.messagesInserted, messages_updated: s.ingest.messagesUpdated, api_calls: s.apiCalls,
+  errors: s.errors.filter((e) => !isAboutHiddenGroup(e, hidden)),
 });
 
 const waitSeconds = z.number().int().min(0).max(55).default(25)
@@ -56,7 +63,7 @@ async function runWithin(ctx: McpToolContext, target: SyncTarget, maxPagesPerGro
     const err = outcome.err as Error;
     return fail(err.message, err instanceof AccountSyncBusyError ? { busy: true } : {});
   }
-  return ok({ status: "done", ...describeSummary(outcome.s) });
+  return ok({ status: "done", ...describeSummary(outcome.s, ctx.hiddenZaloThreadIds?.() ?? new Set<string>()) });
 }
 
 /** A CLI command for this process's instance (`--instance <name>` for a named one). */
@@ -180,6 +187,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
       });
     }
     const s = GetSyncStatusUseCase.execute(ctx.db);
+    const hiddenGroups = ctx.hiddenZaloThreadIds?.() ?? new Set<string>();
     const read = archiveRead(ctx);
     return ok({
       this_process: { pid: process.pid, owns_listener: ctx.listener.ownedHere() },
@@ -200,7 +208,8 @@ function register(server: McpServer, ctx: McpToolContext): void {
         listener_lease: a.listenerLease
           ? { holder_kind: a.listenerLease.holderKind, pid: a.listenerLease.pid, hostname: a.listenerLease.hostname, since: timestamp(a.listenerLease.acquiredAt), heartbeat_at: timestamp(a.listenerLease.heartbeatAt) }
           : null,
-        sync_states: a.syncStates.map((c) => ({ scope: c.scope, status: c.status, items_done: c.itemsDone, last_error: c.lastError, updated_at: timestamp(c.updatedAt) })),
+        // the sync states of groups hidden from agents are left out, as everywhere else in MCP
+        sync_states: a.syncStates.filter((c) => !isAboutHiddenGroup(c.scope, hiddenGroups)).map((c) => ({ scope: c.scope, status: c.status, items_done: c.itemsDone, last_error: c.lastError, updated_at: timestamp(c.updatedAt) })),
       })),
       recent_runs: s.recentRuns.map((r) => ({
         run_id: Number(r.id), command: r.command, status: r.status,

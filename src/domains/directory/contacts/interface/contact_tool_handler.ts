@@ -52,7 +52,8 @@ function register(server: McpServer, ctx: McpToolContext): void {
     const r = resolved(new ResolveContactUseCase(ctx.db).execute(contact), "người liên hệ", contact, describeContact);
     if ("error" in r) return r.error;
     const c = r.value;
-    const groups = new ResolveGroupUseCase(ctx.db).groupsOfContact(c.id, MAX_CONTACT_GROUPS);
+    // groups the owner hid from agents ("Ẩn khỏi agent") are neither listed nor counted
+    const groups = new ResolveGroupUseCase(ctx.db).groupsOfContact(c.id, MAX_CONTACT_GROUPS, ctx.hiddenZaloThreadIds?.() ?? new Set<string>());
     return ok({
       contact: {
         ...describeContact(c), zalo_name: c.zaloName, username: c.username, phone_number: c.phoneNumber,

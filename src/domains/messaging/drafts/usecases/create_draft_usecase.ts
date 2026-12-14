@@ -49,10 +49,11 @@ export class CreateDraftUseCase {
     const refusal = this.targetRefusal(conv) ?? this.contentRefusal(input);
     if (refusal !== null) throw new DraftRefusedError(refusal);
     const anchor = this.anchorOf(input);
-    const policy = new GetSendPolicyUseCase(this.db).execute({ accountId: conv.accountId, threadType: conv.threadType, zaloThreadId: conv.zaloThreadId });
-    const decision = SendPolicyRuleService.agentWriteDecision(policy, { action: "send_message", threadType: conv.threadType, conversationId: conv.id, conversationName: conv.name, anchor });
-    if (decision.kind === "refuse") throw new DraftRefusedError(decision.reason);
     return DatabaseAdapter.transaction(this.db, () => {
+      // read inside the write transaction, so a Chặn committed meanwhile (which discards waiting drafts) is seen here
+      const policy = new GetSendPolicyUseCase(this.db).execute({ accountId: conv.accountId, threadType: conv.threadType, zaloThreadId: conv.zaloThreadId });
+      const decision = SendPolicyRuleService.agentWriteDecision(policy, { action: "send_message", threadType: conv.threadType, conversationId: conv.id, conversationName: conv.name, anchor });
+      if (decision.kind === "refuse") throw new DraftRefusedError(decision.reason);
       this.drafts.closeDue();
       if (this.drafts.countPendingInThread(conv.accountId, conv.threadType, conv.zaloThreadId) >= DRAFT_LIMITS.maxPendingPerConversation) {
         throw new DraftRefusedError(`hội thoại "${conv.name}" đã có ${DRAFT_LIMITS.maxPendingPerConversation} nháp đang chờ chủ tài khoản duyệt; `

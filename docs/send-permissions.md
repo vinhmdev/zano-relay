@@ -75,13 +75,15 @@ Instance có tên thì thêm `--instance TÊN-INSTANCE` trước `policy`. Khôn
 ## Xem lịch sử thay đổi
 
 Trên màn **Quyền gửi**, chọn **Lịch sử**. Mỗi dòng ghi hội thoại, ai đổi (**Trang cấu hình**, **CLI** hoặc **Nhập từ
-allowlist**), lúc nào, và chế độ trước và sau. Lệnh tương ứng là `policy history`.
+danh sách gửi cũ**), lúc nào, và chế độ trước và sau. Lệnh tương ứng là `policy history`.
 
 ## Khi nâng cấp từ bản dùng allowlist
 
 Lần đầu chạy bản có chế độ theo hội thoại, Zano-relay đọc `send.allowlist` trong `config.yaml` một lần. Mỗi hội thoại
 trong đó thành **Cho phép**; nhóm thêm điều kiện **Khi cần trả lời**, để agent vẫn được gọi dậy với mọi tin như trước.
-Lịch sử ghi các dòng này là **Nhập từ allowlist**. Mọi hội thoại khác theo chế độ mặc định **Chỉ nháp**.
+Lịch sử ghi các dòng này là **Nhập từ danh sách gửi cũ**. Mọi hội thoại khác theo chế độ mặc định **Chỉ nháp**.
+Mục nào chưa khớp hội thoại đã lưu lúc nhập (ví dụ một chat 1-1 chưa có tin nào) thì bị bỏ qua, log ghi cảnh báo; hội
+thoại đó theo chế độ mặc định, nên khi cần thì đặt **Cho phép** ở màn **Quyền gửi**.
 
 Sau lần nhập đó, Zano-relay không đọc `send.allowlist` nữa. Sửa danh sách trong `config.yaml` thì log ghi một cảnh báo và
 màn **Quyền gửi** báo danh sách đã bị bỏ qua. Đổi chế độ ở màn **Quyền gửi** hoặc bằng lệnh `policy`.

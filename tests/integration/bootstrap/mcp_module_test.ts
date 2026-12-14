@@ -725,12 +725,17 @@ describe("send modes in the MCP tools (ADR-0007 §6, owner answer 7)", () => {
       // a draft made before the owner hid the group (the imported group answers untagged messages only as drafts): no longer listed to agents
       const before = await callTool(s.mcp, "send_message", { conversation: "Gia đình 🏡", text: "dạ", in_response_to: "8000000000198" });
       assert.equal(before.data.status, "drafted", JSON.stringify(before.data));
-      setPolicy(s.db, GROUP_ID, { isHiddenFromMcp: true });
       const leaks = (r: { data: Record<string, unknown> }): boolean => JSON.stringify(r.data).includes(GROUP_ID) || JSON.stringify(r.data).includes("Gia đình");
+      // before hiding: a member's get_contact lists the group, and get_sync_status has its history state
+      s.db.prepare("INSERT OR REPLACE INTO sync_state (account_id, scope, status, items_done, updated_at) VALUES (?, ?, 'done', 3, ?)").run(s.accountId, `group_history:${GROUP_ID}`, Date.now());
+      assert.equal(leaks(await callTool(s.mcp, "get_contact", { contact: FRIEND_A })), true, "the member's groups include it before");
+      assert.equal(leaks(await callTool(s.mcp, "get_sync_status", {})), true, "its sync state shows before");
+      setPolicy(s.db, GROUP_ID, { isHiddenFromMcp: true });
       const reads: Array<[string, Record<string, unknown>]> = [
         ["list_conversations", {}], ["search_messages", { query: "họp" }], ["search_messages", { query: "vâng" }], ["list_groups", {}],
         ["list_messages_in_range", { since: "2026-11-30" }], ["list_active_conversations", { since: "2026-11-30" }], ["get_stats", {}],
         ["list_attachments", {}], ["list_drafts", {}], ["list_drafts", { view: "closed" }],
+        ["get_contact", { contact: FRIEND_A }], ["get_sync_status", {}],
       ];
       for (const [tool, args] of reads) {
         const r = await callTool(s.mcp, tool, args);
