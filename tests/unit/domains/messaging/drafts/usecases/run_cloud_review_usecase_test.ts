@@ -8,6 +8,7 @@ import { RunCloudReviewUseCase } from "../../../../../../src/domains/messaging/d
 import { LinkCloudThreadUseCase } from "../../../../../../src/domains/messaging/drafts/usecases/link_cloud_thread_usecase.ts";
 import { SendDraftUseCase } from "../../../../../../src/domains/messaging/drafts/usecases/send_draft_usecase.ts";
 import { SendAttemptRepository } from "../../../../../../src/domains/messaging/outbound/index.ts";
+import { CloudNoticePostRepository } from "../../../../../../src/domains/messaging/drafts/adapters/cloud_notice_post_repository.ts";
 import { DraftRepository } from "../../../../../../src/domains/messaging/drafts/adapters/draft_repository.ts";
 import type { Draft } from "../../../../../../src/domains/messaging/drafts/models/draft_model.ts";
 import { MessageMapper, MessageRepository, type StoredMessage } from "../../../../../../src/domains/messaging/messages/index.ts";
@@ -38,13 +39,13 @@ function keepingLogger(): { log: Logger; warnings: string[] } {
   return { log: { ...LoggerAdapter.silentLogger, warn: (m: string) => { warnings.push(m); } }, warnings };
 }
 
-async function setup(send: Partial<ResolvedConfig["send"]> = {}, opts: { isDryRun?: boolean; isLinked?: boolean } = {}) {
+async function setup(send: Partial<ResolvedConfig["send"]> = {}, opts: { isDryRun?: boolean; isLinked?: boolean; pacerWait?: () => Promise<void> } = {}) {
   const db = memoryDb();
   const accountId = await seedArchive(db);
   const clock = draftClock();
   // the archive was stored before any draft was written (seedArchive stores with the wall clock, not this one)
   db.prepare("UPDATE messages SET created_at = ?").run(clock.now() - 3_600_000);
-  const { outbound, client } = outboundFor(db, clock.now, send);
+  const { outbound, client } = outboundFor(db, clock.now, send, undefined, undefined, undefined, async () => { await opts.pacerWait?.(); });
   const dir = tempDir("zr-cloud-review-");
   const configFile = path.join(dir.dir, "config.yaml");
   writeConfig(configFile, true);
@@ -410,6 +411,19 @@ test("two drafts for one question: once one is sent, \"ok\" to the other sends n
   s.cleanup();
 });
 
+test("a send from the page whose time Zalo set before the draft (Zalo's clock behind this Mac's) still shows in the first notice (review 0.1.1, N4)", async () => {
+  const s = await setup();
+  const d1 = s.create("Khoảng 7h anh về nhé.");
+  const d2 = s.create("Khoảng 7h anh về nhé!");
+  const page = new SendDraftUseCase(s.db, s.outbound, s.clock.now);
+  assert.equal((await page.execute({ id: d2.id, version: s.get(d2.id).version, text: "Khoảng 7h anh về nhé!", confirmStale: false })).status, "sent");
+  // the listener's echo gives the sent row Zalo's time, a minute before the draft was written
+  s.db.prepare("UPDATE messages SET sent_at = ? WHERE source = 'sent' AND content_text = ?").run(d1.createdAt - 60_000, "Khoảng 7h anh về nhé!");
+  await s.review.tick();
+  assert.match(s.sentTo(CLOUD).find((p) => p.startsWith(`Nháp ${d1.shortCode} · `)) ?? "missing", /\nLưu ý: đã có 1 tin gửi đi từ tài khoản này/);
+  s.cleanup();
+});
+
 test("Bỏ nối while a notice waits to go out: the draft keeps no notice and gets one in the thread linked next (review round 4, N3)", async () => {
   const s = await setup();
   const d = s.create("Khoảng 7h anh về nhé.");
@@ -533,6 +547,51 @@ test("an \"ok\" that reaches the archive late (the daemon was down) sends nothin
   assert.equal(s.sentTo(CLOUD).at(-1), `Nháp ${d.shortCode}: tin "ok" của anh tới muộn nên chưa gửi. Trả lời "ok" lần nữa nếu vẫn muốn gửi.`);
   assert.deepEqual(s.sentTo(FRIEND_A), []);
   s.cleanup();
+});
+
+test("an \"ok\" the listener stored but that was read more than 2 minutes later (the daemon was down) sends nothing (review 0.1.1, N7)", async () => {
+  const s = await setup();
+  const d = s.create("Ok anh");
+  await s.review.tick();
+  s.ownerSays("ok", { msgId: s.get(d.id).cloudMsgId ?? "", text: "" }, { source: "listen" });
+  s.clock.advance(3 * 60_000);
+  await s.review.tick();
+  assert.equal(s.get(d.id).status, "pending");
+  assert.match(s.sentTo(CLOUD).at(-1) ?? "", /tới muộn nên chưa gửi/);
+  assert.deepEqual(s.sentTo(FRIEND_A), []);
+  s.cleanup();
+});
+
+test("a notice or digest refused because Bỏ nối came while it waited its turn is not counted and leaves its drafts without a notice (review 0.1.1, N1, N12)", async () => {
+  let unlinkNext = false;
+  let s: Awaited<ReturnType<typeof setup>> | null = null;
+  s = await setup({}, { pacerWait: async () => {
+    if (!unlinkNext || !s) return;
+    unlinkNext = false;
+    new LinkCloudThreadUseCase(s.db, s.accountId, s.clock.now, LoggerAdapter.silentLogger).unlink();
+  } });
+  const d = s.create("Khoảng 7h");
+  unlinkNext = true;
+  await s.review.tick();
+  assert.equal(s.sentTo(CLOUD).length, 0);
+  assert.equal(s.get(d.id).cloudNoticeStatus, "none");
+  assert.equal(count(s.db, "cloud_notice_posts"), 0);
+  s.cleanup();
+  // the same for a digest: 5 notices in the last 10 minutes put the next draft in one
+  let t: Awaited<ReturnType<typeof setup>> | null = null;
+  t = await setup({}, { pacerWait: async () => {
+    if (!unlinkNext || !t) return;
+    unlinkNext = false;
+    new LinkCloudThreadUseCase(t.db, t.accountId, t.clock.now, LoggerAdapter.silentLogger).unlink();
+  } });
+  for (let i = 0; i < 5; i++) new CloudNoticePostRepository(t.db).record(t.accountId, "notice", t.clock.now() - 60_000);
+  const g = t.create("Hẹn mai", FRIEND_B);
+  unlinkNext = true;
+  await t.review.tick();
+  assert.equal(t.sentTo(CLOUD).length, 0);
+  assert.equal(t.get(g.id).cloudNoticeStatus, "none", "not failed: it goes to the thread linked next without the 10-minute retry wait");
+  assert.equal(count(t.db, "cloud_notice_posts", "kind = 'digest'"), 0);
+  t.cleanup();
 });
 
 test("a live \"ok\" is never late because of the clocks: Zalo's time 5 minutes behind this Mac's still sends (review round 5, N3)", async () => {

@@ -247,7 +247,7 @@ export class ExecuteOutboundActionUseCase {
       if (lateRefusal !== null) throw new OutboundRefusedError(lateRefusal);
       // and the owner may have undone (Bỏ nối) or replaced the Cloud link meanwhile: a notice never reaches a thread no longer linked
       if (by.origin === "system" && !this.cloudLinkOf(conv).isConfirmed) {
-        throw new OutboundRefusedError("\"Cloud của tôi\" đã bỏ nối trong lúc tin chờ lượt gửi; không gửi");
+        throw new OutboundRefusedError("\"Cloud của tôi\" đã bỏ nối hoặc đổi trong lúc tin chờ lượt gửi; không gửi");
       }
       const out = await prepared.run(client);
       this.attempts.finish(slot.attemptId, "sent", { resultMsgId: out.resultMsgId, messageId: out.messageId });
@@ -279,7 +279,8 @@ export class ExecuteOutboundActionUseCase {
     const policy: SendPolicy = new GetSendPolicyUseCase(this.deps.db).execute({ accountId: conv.accountId, threadType: conv.threadType, zaloThreadId: conv.zaloThreadId });
     if (isOwnerApproved) {
       return policy.mode === "blocked"
-        ? { kind: "refuse", reason: `hội thoại "${conv.name}" đang ở chế độ Chặn: đổi chế độ ở mục Quyền gửi trước khi gửi` }
+        // this reason reaches the page and Cloud: a chat with no stored name is never named by its Zalo id there
+        ? { kind: "refuse", reason: `${conv.name === conv.zaloThreadId ? "hội thoại này" : `hội thoại "${conv.name}"`} đang ở chế độ Chặn: đổi chế độ ở mục Quyền gửi trước khi gửi` }
         : { kind: "send" };
     }
     // hidden from agents: as if it did not exist, like every read tool

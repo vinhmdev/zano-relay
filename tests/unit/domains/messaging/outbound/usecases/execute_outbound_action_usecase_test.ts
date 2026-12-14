@@ -139,6 +139,27 @@ test("a notice waiting its turn in the pacer when the owner undoes the link (B�
   }
 });
 
+test("a notice waiting in the pacer when Cloud is linked to another thread, confirmed or not, is refused (review 0.1.1, N12)", async () => {
+  for (const isConfirmedAgain of [false, true]) {
+    const s = await setup(false);
+    try {
+      const cloud = conversationOf(s.db, FRIEND_A);
+      const clouds = new CloudThreadRepository(s.db);
+      clouds.link(cloud.accountId, FRIEND_A, null, 1);
+      clouds.confirm(cloud.accountId, 2);
+      const { outbound, client } = outboundFor(s.db, Date.now, { perMinute: 100, perHour: 100 }, undefined, undefined, undefined, async () => {
+        clouds.link(cloud.accountId, FRIEND_B, null, 3);
+        if (isConfirmedAgain) clouds.confirm(cloud.accountId, 4);
+      });
+      const r = await outbound.execute({ action: "send_message", conversation: cloud, text: "Nháp K7M · …", mentions: [], quote: null, dryRun: false }, { origin: "system" });
+      assert.equal(r.status, "refused", `confirmed again: ${isConfirmedAgain}`);
+      assert.equal(client.count("sendMessage"), 0);
+    } finally {
+      s.done();
+    }
+  }
+});
+
 test("Zano-relay's own notices (origin system) reach the linked Cloud thread with sending OFF and whatever its mode or hidden flag; any other target is refused", async () => {
   // FRIEND_A's chat stands in for the linked "Cloud của tôi" thread
   const s = await setup(false, FRIEND_A);
@@ -195,6 +216,13 @@ test("the owner answering ok in Cloud (origin owner_zalo) is treated like owner_
       assert.equal(r.status, "refused", origin);
       assert.match(r.reason ?? "", /Chặn/, origin);
     }
+    // a chat with no stored name: the reason (shown on the page and in Cloud) never names it by its Zalo id (review 0.1.1, N3)
+    s.db.prepare("UPDATE users SET display_name = NULL, zalo_name = NULL WHERE zalo_uid = ?").run(FRIEND_A);
+    s.db.prepare("UPDATE conversations SET title = NULL WHERE zalo_thread_id = ?").run(FRIEND_A);
+    assert.equal(conversationOf(s.db, FRIEND_A).name, FRIEND_A, "the name falls back to the id");
+    const unnamed = await s.send(FRIEND_A, { origin: "owner_zalo" });
+    assert.match(unnamed.reason ?? "", /^hội thoại này đang ở chế độ Chặn/);
+    assert.ok(!(unnamed.reason ?? "").includes(FRIEND_A));
     assert.equal(s.client.count("sendMessage"), 3);
   } finally {
     s.done();

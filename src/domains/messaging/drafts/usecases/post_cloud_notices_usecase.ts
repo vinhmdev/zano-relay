@@ -54,8 +54,12 @@ export class PostCloudNoticesUseCase {
     }, t);
     if (plan.kind === "wait") return 0;
     if (plan.kind === "digest") {
+      const linkedAt = this.clouds.get(accountId)?.linkedAt ?? null;
       const r = await this.post.execute(CloudNoticeService.digest(plan.drafts), null);
-      if (r.status === "sent") this.posts.record(accountId, "digest", now());
+      // a post that failed may still have reached Cloud ("Tin có thể đã tới"): it counts too, so the cap errs on fewer posts
+      if (r.status === "sent" || r.status === "failed") this.posts.record(accountId, "digest", now());
+      // the link changed while the digest waited (Bỏ nối, a new link): its drafts keep none and go to the thread linked next
+      if ((this.clouds.get(accountId)?.linkedAt ?? null) !== linkedAt) return 0;
       for (const d of plan.drafts) {
         this.drafts.markNotice(d.id, d.version, { status: r.status === "sent" ? "digest" : "failed", msgId: r.resultMsgId ?? null, at: now(), seenMessageId: null });
       }
@@ -77,8 +81,8 @@ export class PostCloudNoticesUseCase {
     const linkedAt = this.clouds.get(this.deps.accountId)?.linkedAt ?? null;
     const r = await this.post.execute(CloudNoticeService.notice(d, this.anchor(d), this.deps.timeZone, this.newer(d, false), this.newer(d, true)), d.id);
     const isSent = r.status === "sent";
-    // every post counts toward the cap, also one to a thread unlinked meanwhile
-    if (isSent) this.posts.record(this.deps.accountId, "notice", this.deps.now());
+    // every post counts toward the cap, also one to a thread unlinked meanwhile and one that failed (it may have arrived)
+    if (isSent || r.status === "failed") this.posts.record(this.deps.accountId, "notice", this.deps.now());
     // the page undid the link while the post waited for its turn: the notice belongs to a thread no longer linked, so
     // the draft keeps none and gets one in the thread linked next
     if ((this.clouds.get(this.deps.accountId)?.linkedAt ?? null) !== linkedAt) return false;

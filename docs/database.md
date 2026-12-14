@@ -471,7 +471,8 @@ lý gì, nên bật lại không làm chạy lại các câu trả lời cũ.
 
 ### `cloud_notice_posts` — các tin nháp và tin gom đã đăng vào "Cloud của tôi" (migration 0014, `messaging/drafts`)
 Một dòng mỗi lần Zano-relay đăng một tin nháp (`kind = notice`, kể cả đăng lại cho cùng nháp) hoặc một tin gom
-(`kind = digest`), với `posted_at` là lúc đăng. Giới hạn 5 tin trong 10 phút và 20 tin trong một giờ đếm trên bảng này,
+(`kind = digest`), với `posted_at` là lúc đăng. Lần đăng lỗi cũng có dòng (tin có thể đã tới); lần bị từ chối vì hội
+thoại đã bỏ nối trong lúc chờ thì không. Giới hạn 5 tin trong 10 phút và 20 tin trong một giờ đếm trên bảng này,
 và tin gom tiếp theo chờ 10 phút sau `posted_at` của tin gom cuối. Dòng cũ hơn một ngày bị xoá khi ghi dòng mới. Chỉ mục
 `ix_cloud_notice_posts_account_at` trên (`account_id`, `posted_at`).
 

@@ -7,6 +7,8 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 
 ## [0.1.1] - 2026-12-14
 
+Bản này đổi cách agent gửi tin: đọc mục **Đổi** trước khi nâng cấp. Agent đang chạy bản cũ cần khởi động lại một lần.
+
 ### Thêm
 
 - Công tắc **Cho phép gửi tin qua Zalo** ở mục **Tổng quan** của trang cấu hình, và lệnh
@@ -47,21 +49,6 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
   theo username.
 - Hướng dẫn của MCP server bảo agent đọc Zalo qua công cụ, không mở thẳng file SQLite.
 
-### Sửa
-
-- Đăng xuất giữa lúc trang đang kéo lịch sử từ điện thoại hoặc đang **Đồng bộ ngay** thì việc đó dừng ngay.
-- Sau khi đăng xuất, lần kéo lịch sử của tiến trình nghe tin nền không còn hiện "đang chạy" trong danh sách các lần đồng
-  bộ gần đây.
-- Khung kéo lịch sử từ điện thoại hiện đúng khoảng đã chọn, ví dụ "Khoảng: 30 ngày (từ …)".
-- Bấm **Đồng bộ ngay** khi tiến trình nghe tin nền đang kéo lịch sử hoặc đang đồng bộ thì trang nói rõ việc đó.
-- `instance create`, `instance status` và `instances` chỉ lệnh dạng `npx github:vinhmdev/zano-relay …`, không còn bảo chạy
-  `make`. Sau khi tạo instance, lệnh nói rõ trên macOS trang cấu hình tự cài tiến trình nghe tin nền khi đăng nhập QR xong.
-- Trang cấu hình và các thông báo lỗi không còn bảo chạy `make`: tắt trang, cổng bận, instance chưa tạo, đăng nhập QR
-  đang chạy ở nơi khác, `send_file` qua stdio và phần đầu `config.yaml` của instance mới chỉ lệnh
-  `npx github:vinhmdev/zano-relay …`. Khởi động lại tiến trình nền khi nó chưa được cài thì lời báo chỉ đúng việc thẻ
-  **Nghe tin mới** đang cho làm: bấm **Bật lại**, đăng nhập bằng mã QR, hoặc trên máy không có launchd thì chạy
-  `npx github:vinhmdev/zano-relay daemon`.
-
 ### Đổi
 
 - Trang cấu hình nói bằng lời trước. Lệnh, đường dẫn file, mã tài khoản Zalo, tên dịch vụ launchd và khoá cấu hình nằm
@@ -82,6 +69,21 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 - `get_sync_status` không còn trả `send.enabled`: không công cụ MCP nào đọc hay đổi công tắc gửi tin.
 - Viết lại README và tài liệu trong `docs/` theo [chuẩn viết tài liệu](docs/documentation-standard.md). Tài liệu cho
   người dùng tách thành các trang theo từng việc, có [mục lục](docs/README.md).
+
+### Sửa
+
+- Đăng xuất giữa lúc trang đang kéo lịch sử từ điện thoại hoặc đang **Đồng bộ ngay** thì việc đó dừng ngay.
+- Sau khi đăng xuất, lần kéo lịch sử của tiến trình nghe tin nền không còn hiện "đang chạy" trong danh sách các lần đồng
+  bộ gần đây.
+- Khung kéo lịch sử từ điện thoại hiện đúng khoảng đã chọn, ví dụ "Khoảng: 30 ngày (từ …)".
+- Bấm **Đồng bộ ngay** khi tiến trình nghe tin nền đang kéo lịch sử hoặc đang đồng bộ thì trang nói rõ việc đó.
+- `instance create`, `instance status` và `instances` chỉ lệnh dạng `npx github:vinhmdev/zano-relay …`, không còn bảo chạy
+  `make`. Sau khi tạo instance, lệnh nói rõ trên macOS trang cấu hình tự cài tiến trình nghe tin nền khi đăng nhập QR xong.
+- Trang cấu hình và các thông báo lỗi không còn bảo chạy `make`: tắt trang, cổng bận, instance chưa tạo, đăng nhập QR
+  đang chạy ở nơi khác, `send_file` qua stdio và phần đầu `config.yaml` của instance mới chỉ lệnh
+  `npx github:vinhmdev/zano-relay …`. Khởi động lại tiến trình nền khi nó chưa được cài thì lời báo chỉ đúng việc thẻ
+  **Nghe tin mới** đang cho làm: bấm **Bật lại**, đăng nhập bằng mã QR, hoặc trên máy không có launchd thì chạy
+  `npx github:vinhmdev/zano-relay daemon`.
 
 ## [0.1.0] - 2026-12-11
 

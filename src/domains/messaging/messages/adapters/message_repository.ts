@@ -315,13 +315,13 @@ export class MessageRepository {
 
   /**
    * Messages of a conversation that came after a point: sent at or after `sinceMs`, stored at or after it by the
-   * listener or its catch-up (which can carry an earlier time; old history a sync stores late is not "new"), or stored
-   * after the row `afterId`. From the other side (`isSelf` false), or
+   * listener, its catch-up or our own send (their time can be earlier: catch-up, or Zalo's clock behind this Mac's; old
+   * history a sync stores late is not "new"), or stored after the row `afterId`. From the other side (`isSelf` false), or
    * from the account (its own replies, and what Zano-relay sent there): how many, and the newest of them.
    */
   messagesAfter(conversationId: number, o: { sinceMs: number; afterId: number | null; isSelf: boolean }): { count: number; latest: StoredMessage | null } {
     const where = `m.conversation_id = :conv AND m.is_self = :self AND m.is_deleted = 0
-      AND (m.sent_at >= :since OR (m.source IN ('listen', 'old_messages') AND m.created_at >= :since) OR (:after IS NOT NULL AND m.id > :after))`;
+      AND (m.sent_at >= :since OR (m.source IN ('listen', 'old_messages', 'sent') AND m.created_at >= :since) OR (:after IS NOT NULL AND m.id > :after))`;
     const args = { conv: conversationId, self: o.isSelf ? 1 : 0, since: o.sinceMs, after: o.afterId };
     const n = Number((this.db.prepare(`SELECT COUNT(*) AS n FROM messages m WHERE ${where}`).get(args) as Row).n);
     if (n === 0) return { count: 0, latest: null };

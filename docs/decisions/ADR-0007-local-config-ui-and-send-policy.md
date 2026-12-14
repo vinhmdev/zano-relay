@@ -898,8 +898,9 @@ sent even with the agents' send switch off.
   trang Nháp.`). Every line of the draft starts with `│ ` in the notice, so text an agent wrote can never pass for one of
   Zano-relay's own lines (the mark is not sent). `system` posts are outside the live limits; notices and digests (not
   Zano-relay's answers, which follow the owner's own replies) have their own cap: 5 per 10 minutes and 20 per hour,
-  counted from `cloud_notice_posts` (migration 0014: one row per notice or digest that went out, kept 24 h, so a notice
-  posted again for the same draft counts too);
+  counted from `cloud_notice_posts` (migration 0014: one row per notice or digest that went out or failed (it may have
+  arrived), kept 24 h, so a notice posted again for the same draft counts too; a post refused because the link changed
+  while it waited does not count, and its drafts keep no notice);
   above it, the waiting drafts go in one **digest**, at most one every 10 minutes. A digest only informs: it points to
   the page, and a reply to it is answered "tin gom chỉ để báo". A notice Zalo does not take is `failed` and is tried
   again after 10 minutes while the draft is pending; the page says "Chưa gửi được vào Cloud".
@@ -922,8 +923,8 @@ sent even with the agents' send switch off.
   rule closes the draft, another draft sent there, so two drafts for one question never both go out on an "ok" each)
   gets the notice again with that message in it. A notice lists what came after the draft was written: messages sent
   or stored since then (history caught up late carries an earlier time), from the other side ("có N tin mới") and from
-  the account ("đã có N tin gửi đi từ tài khoản này"); "stored since" counts only the listener and its catch-up, so old
-  history a phone or Cloud sync stores later is not "new"; an "ok" read more than 2 minutes after it was stored, or one
+  the account ("đã có N tin gửi đi từ tài khoản này"); "stored since" counts only the listener, its catch-up and our own
+  sends, so old history a phone or Cloud sync stores later is not "new"; an "ok" read more than 2 minutes after it was stored, or one
   from the listener's catch-up stored more than 2 minutes after it was typed (the daemon was down), sends nothing and
   says so (a live "ok" is never judged by Zalo's clock, which may differ from the Mac's); a draft no longer pending gets "đã gửi /
   đã bỏ … lúc HH:MM". A command typed without a quote gets "giữ tin nháp, chọn Trả lời…" while a notice went out in

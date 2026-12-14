@@ -86,8 +86,9 @@ của các instance được tách khỏi nhau. Đọc trước khi dùng với 
   **Đúng, là Cloud của tôi** thì tin nháp sẽ gửi tới người đó. Khi có người khác nhắn trong hội thoại đã nối, Zano-relay
   ngừng gửi vào đó và thẻ báo đỏ.
 - Trong tin nháp, mỗi dòng của nháp bắt đầu bằng `│ `; dòng không có dấu đó là chữ của Zano-relay. Nháp rất dài có thể
-  bị Zalo thu gọn: đọc hết trước khi trả lời `ok`, hoặc duyệt trên trang. `ok` gõ lúc tiến trình nghe tin
-  nền dừng, khi giờ của máy lệch quá 2 phút so với Zalo, có thể bị coi là tới trễ; `ok` đọc ngay khi tới thì không.
+  bị Zalo thu gọn: đọc hết trước khi trả lời `ok`, hoặc duyệt trên trang. Giờ của máy lệch quá 2 phút so với
+  Zalo thì `ok` gõ lúc tiến trình nghe tin nền dừng có thể bị coi là tới trễ, hoặc ngược lại vẫn được gửi dù đã cũ;
+  `ok` đọc ngay khi tới thì không bị ảnh hưởng.
 - File cấu hình chứa HTTP token: ai có token và vào được máy này thì gọi được mọi công cụ qua HTTP. Giữ 0600, đổi token
   bằng `npx github:vinhmdev/zano-relay init-config --force` (tạo token mới, ghi đè cả tệp) hoặc sửa tay.
 - Bảo mật file phiên: `THƯ-MỤC-DỮ-LIỆU/session.json` (xem [Dữ liệu trên máy](data-and-backup.md)) nhạy cảm như mật khẩu: nó cho phép đăng nhập tài khoản Zalo mà không cần mật khẩu hay
