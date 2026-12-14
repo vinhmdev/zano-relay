@@ -7,6 +7,7 @@ import { LoggerAdapter } from "../../../../../../src/core/logging/logger_adapter
 import { ContactMapper } from "../../../../../../src/domains/directory/contacts/index.ts";
 import { SaveAccountUseCase } from "../../../../../../src/domains/identity/account/index.ts";
 import { MessageMapper } from "../../../../../../src/domains/messaging/messages/index.ts";
+import { CloudThreadRepository } from "../../../../../../src/domains/messaging/outbound/index.ts";
 import type { NotifySettings } from "../../../../../../src/domains/notification/webhook/models/notify_settings_model.ts";
 import { GetWebhookStatusUseCase } from "../../../../../../src/domains/notification/webhook/usecases/get_webhook_status_usecase.ts";
 import { RunWebhookUseCase, type WebhookRunDeps } from "../../../../../../src/domains/notification/webhook/usecases/run_webhook_usecase.ts";
@@ -309,6 +310,23 @@ describe("send modes (ADR-0007 §6, §8.1)", () => {
       assert.equal(srv.received.length, 0);
       assert.equal(count(s.db, "notification_batches", "pending_count > 0"), 0);
       assert.equal(count(s.db, "messages"), 2, "still archived");
+    } finally {
+      await srv.close();
+    }
+  });
+
+  test("the linked \"Cloud của tôi\" never pings, even with include_self: it is hidden from agents (review round 5, N8)", async () => {
+    const srv = await startWebhookServer();
+    const s = setup(srv.url, { includeSelf: true });
+    try {
+      new CloudThreadRepository(s.db).link(s.accountId, FRIEND_B, null, s.now());
+      s.feed(text(1, 1000, FRIEND_B));
+      s.feed(userMsg("8000000100002", { uidFrom: "0", idTo: FRIEND_B, content: "ok", ts: String(T0 + 1000) }));
+      s.feed(text(3, 1000));
+      s.advance(30_000);
+      await s.webhook.tick();
+      assert.deepEqual(srv.received.map((r) => r.body.zalo_thread_id), [FRIEND_A], "only the other chat pings");
+      assert.equal(count(s.db, "messages"), 3, "still archived");
     } finally {
       await srv.close();
     }

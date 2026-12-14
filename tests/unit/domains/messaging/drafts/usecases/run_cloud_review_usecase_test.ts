@@ -79,7 +79,7 @@ async function setup(send: Partial<ResolvedConfig["send"]> = {}, opts: { isDryRu
    * The owner types in a 1-1 thread (default: "Cloud của tôi") on his phone; the listener stores it. A quote names the
    * quoted message by msgId, by cliMsgId, or both, as Zalo sends them. Returns its msgId.
    */
-  const ownerSays = (content: string, quote?: { msgId?: string; cliMsgId?: string; text: string }, o: { source?: "listen" | "phone_sync"; at?: number; thread?: string } = {}): string => {
+  const ownerSays = (content: string, quote?: { msgId?: string; cliMsgId?: string; text: string }, o: { source?: "listen" | "phone_sync" | "old_messages"; at?: number; thread?: string } = {}): string => {
     const id = String(nextOwnerMsg++);
     const q: TQuote | undefined = quote
       ? { ownerId: OWN_ID, cliMsgId: Number(quote.cliMsgId ?? 0), globalMsgId: Number(quote.msgId ?? 0), cliMsgType: 1, ts: clock.now(), msg: quote.text, attach: "", fromD: "", ttl: 0 }
@@ -382,6 +382,11 @@ test("a message caught up before the first notice whose time is before the draft
   s.friendSays(FRIEND_A, "Đừng gửi gì nhé", { at: d.createdAt - 60_000, source: "old_messages" });
   await s.review.tick();
   assert.match(s.sentTo(CLOUD).at(-1) ?? "", /\nLưu ý: có 1 tin mới sau khi agent viết nháp, mới nhất \(\d\d:\d\d\): » Đừng gửi gì nhé\n/);
+  // old history a sync stores later is not "new" (review round 5, N6)
+  const d2 = s.create("Dạ em gửi ạ.", FRIEND_B);
+  s.ingest.message(MessageMapper.fromZaloMessage(userMsg("8600000000077", { uidFrom: FRIEND_B, idTo: OWN_ID, content: "tin tuần trước", ts: String(d2.createdAt - 7 * 86_400_000) }), "cloud_history", OWN_ID));
+  await s.review.tick();
+  assert.doesNotMatch(s.sentTo(CLOUD).find((t) => t.startsWith(`Nháp ${d2.shortCode} · `)) ?? "missing", /Lưu ý/);
   s.cleanup();
 });
 
@@ -522,11 +527,22 @@ test("an \"ok\" that reaches the archive late (the daemon was down) sends nothin
   await s.review.tick();
   const typedAt = s.clock.now();
   s.clock.advance(3 * 60_000);
-  s.ownerSays("ok", { msgId: s.get(d.id).cloudMsgId ?? "", text: "" }, { at: typedAt });
+  s.ownerSays("ok", { msgId: s.get(d.id).cloudMsgId ?? "", text: "" }, { at: typedAt, source: "old_messages" });
   await s.review.tick();
   assert.equal(s.get(d.id).status, "pending");
   assert.equal(s.sentTo(CLOUD).at(-1), `Nháp ${d.shortCode}: tin "ok" của anh tới muộn nên chưa gửi. Trả lời "ok" lần nữa nếu vẫn muốn gửi.`);
   assert.deepEqual(s.sentTo(FRIEND_A), []);
+  s.cleanup();
+});
+
+test("a live \"ok\" is never late because of the clocks: Zalo's time 5 minutes behind this Mac's still sends (review round 5, N3)", async () => {
+  const s = await setup();
+  const d = s.create("Ok anh");
+  await s.review.tick();
+  s.clock.advance(5_000);
+  s.ownerSays("ok", { msgId: s.get(d.id).cloudMsgId ?? "", text: "" }, { at: s.clock.now() - 5 * 60_000 });
+  await s.review.tick();
+  assert.deepEqual(s.sentTo(FRIEND_A), ["Ok anh"]);
   s.cleanup();
 });
 
@@ -593,6 +609,25 @@ test("above 5 notices in 10 minutes one digest names them all; it only informs: 
   s.clock.advance(10 * 60_000);
   await s.review.tick();
   assert.ok(late.every((d) => s.get(d.id).cloudNoticeStatus === "sent"));
+  s.cleanup();
+});
+
+test("the cap counts every notice that went out, also one posted again for the same draft: after 5 in 10 minutes a new draft goes in a digest", async () => {
+  const s = await setup();
+  const d1 = s.create("Khoảng 7h anh về nhé.");
+  await s.review.tick();
+  // the conversation moves on four times; each "ok" posts d1's notice again (5 notices of one draft)
+  for (let i = 0; i < 4; i++) {
+    s.clock.advance(30_000);
+    s.friendSays(FRIEND_A, `tin ${i}`);
+    s.reply(d1, "ok");
+    await s.review.tick();
+  }
+  assert.equal(s.sentTo(CLOUD).filter((t) => t.startsWith(`Nháp ${d1.shortCode} · `)).length, 5);
+  const d2 = s.create("Dạ em gửi ạ.", FRIEND_B);
+  await s.review.tick();
+  assert.equal(s.get(d2.id).cloudNoticeStatus, "digest");
+  assert.match(s.sentTo(CLOUD).at(-1) ?? "", /^Zano-relay: 1 nháp mới\./);
   s.cleanup();
 });
 

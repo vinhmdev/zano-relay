@@ -141,6 +141,7 @@ tôi" trên Zalo, chủ tài khoản trả lời ngay trong Zalo trên điện t
   lời (tin đăng lại có dòng `Lưu ý: đã có N tin gửi đi…`).
 
 `ok` tới trễ hơn 2 phút (tiến trình nghe tin nền dừng lúc đó) cũng không gửi; trả lời `ok` lần nữa nếu vẫn muốn gửi.
+Dòng chủ tài khoản gõ vào "Cloud của tôi" trước khi bấm **Đúng, là Cloud của tôi** không được đọc là lệnh.
 Sau khi tiến trình nghe tin nền kết nối lại, Zano-relay chờ 20 giây để nhận đủ tin bị lỡ rồi mới đọc câu trả lời, nên
 `ok` lúc đó có thể chậm vài giây.
 
@@ -150,8 +151,10 @@ và ở hội thoại **Chỉ nháp**, không gửi được ở hội thoại *
 để báo, duyệt các nháp đó trên trang. Tin nháp không gửi được vào Cloud thì trên trang hiện **Chưa gửi được vào Cloud**;
 Zano-relay thử lại sau 10 phút. Tắt công tắc thì không có tin nào đăng vào Cloud và các câu trả lời đến lúc tắt bị bỏ qua.
 Có người khác nhắn trong hội thoại đã nối thì Zano-relay ngừng gửi và đọc ở đó, thẻ báo đỏ; bấm **Bỏ nối** rồi nối lại.
+Hội thoại đã nối, kể cả khi nối nhầm vào chat với một người, bị ẩn khỏi agent cho tới khi bấm **Bỏ nối**.
 Tên hội thoại đã nối và nút **Bỏ nối** vẫn hiện khi công tắc tắt.
-Bỏ nối thì các nháp đang chờ được đăng lại vào hội thoại nối sau.
+Bỏ nối thì các nháp đang chờ được đăng lại vào hội thoại nối sau; tin nháp đang chờ lượt gửi lúc bấm **Bỏ nối** không
+đi vào hội thoại cũ.
 
 ## Quyền gửi
 

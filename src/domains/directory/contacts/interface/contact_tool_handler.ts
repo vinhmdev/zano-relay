@@ -35,7 +35,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     const { query, friends_only, limit, cursor } = args;
     const scope = { tool: "list_contacts", args };
     const offset = Number(decodeCursor(cursor, ["offset"], scope)?.offset ?? 0);
-    const page = new ListContactsUseCase(ctx.db).execute({ query, friendsOnly: friends_only, limit, offset });
+    const page = new ListContactsUseCase(ctx.db, ctx.approvalChannelUids?.()).execute({ query, friendsOnly: friends_only, limit, offset });
     return ok({ contacts: page.contacts.map(describeContact), next_cursor: page.nextOffset === null ? null : encodeCursor({ offset: page.nextOffset }, scope) });
   });
 
@@ -49,7 +49,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     inputSchema: { contact: z.string().min(1).describe("contact_id, zalo_uid or name") },
     annotations: READ_ONLY,
   }, ({ contact }) => {
-    const r = resolved(new ResolveContactUseCase(ctx.db).execute(contact), "người liên hệ", contact, describeContact);
+    const r = resolved(new ResolveContactUseCase(ctx.db, ctx.approvalChannelUids?.()).execute(contact), "người liên hệ", contact, describeContact);
     if ("error" in r) return r.error;
     const c = r.value;
     // groups the owner hid from agents ("Ẩn khỏi agent") are neither listed nor counted

@@ -1,5 +1,6 @@
 import { MessageRepository, type StoredMessage } from "../../messages/index.ts";
 import { CloudThreadRepository } from "../../outbound/index.ts";
+import { CloudNoticePostRepository } from "../adapters/cloud_notice_post_repository.ts";
 import { DraftRepository } from "../adapters/draft_repository.ts";
 import type { CloudReviewDeps } from "../models/cloud_review_deps_model.ts";
 import type { Draft } from "../models/draft_model.ts";
@@ -28,6 +29,7 @@ export class PostCloudNoticesUseCase {
   private readonly drafts: DraftRepository;
   private readonly messages: MessageRepository;
   private readonly clouds: CloudThreadRepository;
+  private readonly posts: CloudNoticePostRepository;
 
   constructor(deps: CloudReviewDeps, post: PostToCloudUseCase) {
     this.deps = deps;
@@ -35,6 +37,7 @@ export class PostCloudNoticesUseCase {
     this.drafts = new DraftRepository(deps.db, deps.now);
     this.messages = new MessageRepository(deps.db, deps.now);
     this.clouds = new CloudThreadRepository(deps.db);
+    this.posts = new CloudNoticePostRepository(deps.db);
   }
 
   /** How many notices (or digests) went out. */
@@ -45,13 +48,14 @@ export class PostCloudNoticesUseCase {
     const t = now();
     const plan = CloudNoticeService.plan(waiting, {
       // notices and digests only: Zano-relay's answers follow the owner's own replies, so they never eat the room
-      postsInTenMinutes: this.drafts.countNoticePostsSince(accountId, t - TEN_MINUTES_MS),
-      postsInHour: this.drafts.countNoticePostsSince(accountId, t - HOUR_MS),
-      lastDigestAt: this.drafts.lastDigestAt(accountId),
+      postsInTenMinutes: this.posts.countSince(accountId, t - TEN_MINUTES_MS),
+      postsInHour: this.posts.countSince(accountId, t - HOUR_MS),
+      lastDigestAt: this.posts.lastDigestAt(accountId),
     }, t);
     if (plan.kind === "wait") return 0;
     if (plan.kind === "digest") {
       const r = await this.post.execute(CloudNoticeService.digest(plan.drafts), null);
+      if (r.status === "sent") this.posts.record(accountId, "digest", now());
       for (const d of plan.drafts) {
         this.drafts.markNotice(d.id, d.version, { status: r.status === "sent" ? "digest" : "failed", msgId: r.resultMsgId ?? null, at: now(), seenMessageId: null });
       }
@@ -73,6 +77,8 @@ export class PostCloudNoticesUseCase {
     const linkedAt = this.clouds.get(this.deps.accountId)?.linkedAt ?? null;
     const r = await this.post.execute(CloudNoticeService.notice(d, this.anchor(d), this.deps.timeZone, this.newer(d, false), this.newer(d, true)), d.id);
     const isSent = r.status === "sent";
+    // every post counts toward the cap, also one to a thread unlinked meanwhile
+    if (isSent) this.posts.record(this.deps.accountId, "notice", this.deps.now());
     // the page undid the link while the post waited for its turn: the notice belongs to a thread no longer linked, so
     // the draft keeps none and gets one in the thread linked next
     if ((this.clouds.get(this.deps.accountId)?.linkedAt ?? null) !== linkedAt) return false;

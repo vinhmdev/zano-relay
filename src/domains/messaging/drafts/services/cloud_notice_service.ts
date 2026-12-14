@@ -45,7 +45,14 @@ function clock(at: number, timeZone: string | undefined): string {
   return new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit", hour12: false, ...(timeZone ? { timeZone } : {}) }).format(at);
 }
 
+/** The target's name in quotes; a chat whose name was never stored is named by its Zalo id, which a post never shows. */
+function named(d: Draft): string {
+  if (d.targetLabel !== d.zaloThreadId) return `"${d.targetLabel}"`;
+  return d.threadType === "group" ? "nhóm chưa rõ tên" : "người chưa rõ tên";
+}
+
 function target(d: Draft): string {
+  if (d.targetLabel === d.zaloThreadId) return d.threadType === "group" ? "Nhóm chưa rõ tên" : "Chat chưa rõ tên";
   return d.threadType === "group" ? `Nhóm "${d.targetLabel}"` : `Chat với "${d.targetLabel}"`;
 }
 
@@ -90,7 +97,7 @@ function notice(d: Draft, anchor: NoticeAnchor | null, timeZone?: string, newer:
 function digest(drafts: readonly Draft[]): string {
   const listed = drafts.slice(0, CLOUD_NOTICE_CAPS.digestListed);
   const lines = [`Zano-relay: ${drafts.length} nháp mới. Mở trang cấu hình Zano-relay trên máy tính để xem và duyệt:`];
-  for (const d of listed) lines.push(`${d.shortCode} · ${d.targetLabel}: ${excerpt(d.text, DIGEST_EXCERPT_CHARS)}`);
+  for (const d of listed) lines.push(`${d.shortCode} · ${d.targetLabel === d.zaloThreadId ? named(d) : d.targetLabel}: ${excerpt(d.text, DIGEST_EXCERPT_CHARS)}`);
   if (drafts.length > listed.length) lines.push(`… và ${drafts.length - listed.length} nháp khác`);
   return lines.join("\n");
 }
@@ -137,10 +144,10 @@ function closedHow(d: Draft): DraftClosedHow {
  * with "Nháp <code>:" or "Zano-relay:".
  */
 const answer = {
-  sent: (d: Draft) => `Nháp ${d.shortCode}: đã gửi tới "${d.targetLabel}".`,
-  refused: (d: Draft, reason: string) => `Nháp ${d.shortCode}: chưa gửi tới "${d.targetLabel}": ${reason}. Nháp vẫn chờ.`,
-  dryRun: (d: Draft) => `Nháp ${d.shortCode}: chạy thử, chưa gửi thật tới "${d.targetLabel}". Nháp vẫn chờ.`,
-  failed: (d: Draft, reason: string) => `Nháp ${d.shortCode}: gửi tới "${d.targetLabel}" bị lỗi: ${reason}. Tin có thể đã tới; xem hội thoại trước khi gửi lại.`,
+  sent: (d: Draft) => `Nháp ${d.shortCode}: đã gửi tới ${named(d)}.`,
+  refused: (d: Draft, reason: string) => `Nháp ${d.shortCode}: chưa gửi tới ${named(d)}: ${reason}. Nháp vẫn chờ.`,
+  dryRun: (d: Draft) => `Nháp ${d.shortCode}: chạy thử, chưa gửi thật tới ${named(d)}. Nháp vẫn chờ.`,
+  failed: (d: Draft, reason: string) => `Nháp ${d.shortCode}: gửi tới ${named(d)} bị lỗi: ${reason}. Tin có thể đã tới; xem hội thoại trước khi gửi lại.`,
   discarded: (d: Draft) => `Nháp ${d.shortCode}: đã bỏ.`,
   sending: (d: Draft) => `Nháp ${d.shortCode}: đang gửi.`,
   hint: (d: Draft) => `Nháp ${d.shortCode}: chỉ hiểu "ok" (gửi) hoặc "huỷ" (bỏ), nên chưa làm gì. Muốn sửa thì sửa trên trang Nháp.`,

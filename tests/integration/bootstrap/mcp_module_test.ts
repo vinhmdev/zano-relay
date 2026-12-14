@@ -786,6 +786,21 @@ describe("send modes in the MCP tools (ADR-0007 §6, owner answer 7)", () => {
     }
   });
 
+  test("the account behind the linked \"Cloud của tôi\" is missing from get_contact, list_contacts and the sender filter", async () => {
+    const s = await setup(SEND_ON([]), []);
+    try {
+      // a known contact stands in for the Cloud account (zCloud) here
+      assert.equal((await callTool(s.mcp, "get_contact", { contact: FRIEND_B })).isError, false, "known before the link");
+      new CloudThreadRepository(s.db).link(s.accountId, FRIEND_B, null, Date.now());
+      assert.equal((await callTool(s.mcp, "get_contact", { contact: FRIEND_B })).isError, true);
+      assert.doesNotMatch(JSON.stringify((await callTool(s.mcp, "list_contacts", { limit: 200 })).data), new RegExp(FRIEND_B));
+      assert.equal((await callTool(s.mcp, "search_messages", { query: "a", sender: FRIEND_B })).isError, true);
+      assert.equal((await callTool(s.mcp, "get_contact", { contact: FRIEND_A })).isError, false, "other contacts still answer");
+    } finally {
+      await s.done();
+    }
+  });
+
   test("Chặn: agents still read, but send, react and mark read are refused, and no draft is made", async () => {
     const s = await setup(SEND_ON(["Nguyễn Văn Đạt"]), [userMsg("8000000000401", { uidFrom: "0", idTo: OWN_ID, content: "ghi chú", ts: String(Date.now() - 60_000) })]);
     try {

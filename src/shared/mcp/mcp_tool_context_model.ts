@@ -73,6 +73,11 @@ export interface McpToolContext {
   /** The same conversations by Zalo thread id (a group's is its Zalo group id), for directory tools that list groups. */
   hiddenZaloThreadIds?(): ReadonlySet<string>;
   /**
+   * The Zalo uids of the accounts behind the owner's linked "Cloud của tôi" threads (a 1-1 thread's id is the peer's
+   * uid): the approval channel, so contact tools treat them as missing. Composed in bootstrap. Unset: none.
+   */
+  approvalChannelUids?(): ReadonlySet<string>;
+  /**
    * Save an agent's send_message as a draft the owner approves (messaging/drafts, which outbound must not import);
    * composed in bootstrap. Throws OutboundRefusedError with the reason when the draft is refused (limits, content).
    * Unset: such a send is refused.

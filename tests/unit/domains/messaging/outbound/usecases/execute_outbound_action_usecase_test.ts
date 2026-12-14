@@ -104,7 +104,8 @@ test("left unset, isLinkedCloudThread follows the link in cloud_threads once the
     assert.match(early.reason ?? "", /Cloud của tôi/);
     // and no agent writes there either: it is refused as the approval channel, not by the switch
     assert.match((await s.send(FRIEND_A, { origin: "mcp" })).reason ?? "", /kênh duyệt nháp/);
-    assert.equal(clouds.confirm(cloud.accountId, 2), true);
+    assert.equal(clouds.confirm(cloud.accountId, 2, 999), false, "another link time (a stale page) confirms nothing");
+    assert.equal(clouds.confirm(cloud.accountId, 2, 1), true);
     for (let i = 0; i < 3; i++) assert.equal((await s.send(FRIEND_A, { origin: "system" })).status, "sent");
     assert.equal((await s.send(FRIEND_A, { origin: "mcp" })).status, "refused");
     const away = await s.send(FRIEND_B, { origin: "system" });
@@ -114,6 +115,25 @@ test("left unset, isLinkedCloudThread follows the link in cloud_threads once the
     // a new link (a new line typed) needs a new confirmation
     clouds.link(cloud.accountId, FRIEND_A, null, 3);
     assert.equal((await s.send(FRIEND_A, { origin: "system" })).status, "refused");
+  } finally {
+    s.done();
+  }
+});
+
+test("a notice waiting its turn in the pacer when the owner undoes the link (Bỏ nối) is refused, never sent to the old thread", async () => {
+  const s = await setup(false);
+  try {
+    const cloud = conversationOf(s.db, FRIEND_A);
+    const clouds = new CloudThreadRepository(s.db);
+    clouds.link(cloud.accountId, FRIEND_A, null, 1);
+    clouds.confirm(cloud.accountId, 2);
+    const { outbound, client } = outboundFor(s.db, Date.now, { perMinute: 100, perHour: 100 }, undefined, undefined, undefined, async () => {
+      clouds.unlink(cloud.accountId);
+    });
+    const r = await outbound.execute({ action: "send_message", conversation: cloud, text: "Nháp K7M · …", mentions: [], quote: null, dryRun: false }, { origin: "system" });
+    assert.equal(r.status, "refused");
+    assert.match(r.reason ?? "", /bỏ nối/);
+    assert.equal(client.count("sendMessage"), 0);
   } finally {
     s.done();
   }

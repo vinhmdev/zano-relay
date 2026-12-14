@@ -43,10 +43,16 @@ export class CloudThreadRepository {
       linked_at = excluded.linked_at, confirmed_at = NULL`).run(accountId, zaloThreadId, linkedMessageId, at);
   }
 
-  /** The owner confirmed on the page that the linked thread is "Cloud của tôi" (kept if already confirmed); false when nothing is linked. */
-  confirm(accountId: number, at: number): boolean {
-    this.db.prepare("UPDATE cloud_threads SET confirmed_at = ? WHERE account_id = ? AND confirmed_at IS NULL").run(at, accountId);
-    return this.get(accountId) !== null;
+  /**
+   * The owner confirmed on the page that the linked thread is "Cloud của tôi" (kept if already confirmed). With
+   * `linkedAt`, only the link the page showed is confirmed, in the same statement, so a link made meanwhile is not.
+   * True when that link is now confirmed.
+   */
+  confirm(accountId: number, at: number, linkedAt?: number): boolean {
+    this.db.prepare(`UPDATE cloud_threads SET confirmed_at = ? WHERE account_id = ? AND confirmed_at IS NULL
+      AND (? IS NULL OR linked_at = ?)`).run(at, accountId, linkedAt ?? null, linkedAt ?? null);
+    const cloud = this.get(accountId);
+    return cloud !== null && cloud.confirmedAt !== null && (linkedAt === undefined || cloud.linkedAt === linkedAt);
   }
 
   /** Forget the link (the owner's "Bỏ nối" on the page); a new link code is then needed. */

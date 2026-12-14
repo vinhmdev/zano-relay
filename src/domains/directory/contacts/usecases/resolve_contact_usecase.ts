@@ -4,15 +4,33 @@ import { MAX_CANDIDATES, type Resolution } from "../../../../shared/lookup/resol
 import { ContactRepository } from "../adapters/contact_repository.ts";
 import type { StoredContact } from "../models/stored_contact_model.ts";
 
-/** Contact by internal id, Zalo uid, or name (accent/case-insensitive); ties come back as candidates. */
+/**
+ * Contact by internal id, Zalo uid, or name (accent/case-insensitive); ties come back as candidates. Contacts whose Zalo
+ * uid is in `hiddenUids` are treated as missing.
+ */
 export class ResolveContactUseCase {
   private readonly contacts: ContactRepository;
+  private readonly hiddenUids: ReadonlySet<string>;
 
-  constructor(db: Db) {
+  constructor(db: Db, hiddenUids: ReadonlySet<string> = new Set()) {
     this.contacts = new ContactRepository(db);
+    this.hiddenUids = hiddenUids;
   }
 
   execute(ref: string): Resolution<StoredContact> {
+    const r = this.resolve(ref);
+    if (this.hiddenUids.size === 0) return r;
+    const isShown = (c: StoredContact): boolean => !this.hiddenUids.has(c.zaloUid);
+    if (r.status === "found") return isShown(r.value) ? r : { status: "not_found" };
+    if (r.status === "ambiguous") {
+      const left = r.candidates.filter(isShown);
+      if (left.length === 0) return { status: "not_found" };
+      return left.length === 1 && left[0] ? { status: "found", value: left[0] } : { status: "ambiguous", candidates: left };
+    }
+    return r;
+  }
+
+  private resolve(ref: string): Resolution<StoredContact> {
     const q = ref.trim();
     if (!q) return { status: "not_found" };
     if (/^\d{1,11}$/.test(q)) {

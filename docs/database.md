@@ -72,6 +72,7 @@ erDiagram
     drafts |o--o{ send_attempts : "gửi qua (draft_id)"
     accounts ||--o| cloud_threads : "Cloud của tôi là"
     accounts ||--o| cloud_review_state : "mã nối, đã đọc Cloud tới"
+    accounts ||--o{ cloud_notice_posts : "tin đã đăng vào Cloud"
     accounts ||--o{ allowlist_bindings : "ràng buộc tên"
     accounts ||--o| send_policy_defaults : "chế độ mặc định"
     accounts ||--o{ conversation_policies : "chế độ từng hội thoại"
@@ -195,6 +196,12 @@ erDiagram
         INTEGER link_requested_at
         INTEGER last_message_id
         INTEGER updated_at
+    }
+    cloud_notice_posts {
+        INTEGER id PK
+        INTEGER account_id FK "0014"
+        TEXT kind "notice, digest"
+        INTEGER posted_at
     }
     listener_leases {
         INTEGER account_id PK
@@ -461,6 +468,12 @@ gõ vào "Cloud của tôi" (`Zano K7M4`), `link_requested_at` là lúc mở mã
 daemon đã xem: lúc chờ mã, trong mọi ghi chú của tài khoản (tính từ lúc mở mã, nên dòng gõ trước đó không tính); sau khi
 nối, trong hội thoại "Cloud của tôi". Mỗi vòng khi `cloud_review.enabled` tắt, con trỏ nhảy tới tin mới nhất mà không xử
 lý gì, nên bật lại không làm chạy lại các câu trả lời cũ.
+
+### `cloud_notice_posts` — các tin nháp và tin gom đã đăng vào "Cloud của tôi" (migration 0014, `messaging/drafts`)
+Một dòng mỗi lần Zano-relay đăng một tin nháp (`kind = notice`, kể cả đăng lại cho cùng nháp) hoặc một tin gom
+(`kind = digest`), với `posted_at` là lúc đăng. Giới hạn 5 tin trong 10 phút và 20 tin trong một giờ đếm trên bảng này,
+và tin gom tiếp theo chờ 10 phút sau `posted_at` của tin gom cuối. Dòng cũ hơn một ngày bị xoá khi ghi dòng mới. Chỉ mục
+`ix_cloud_notice_posts_account_at` trên (`account_id`, `posted_at`).
 
 ### `allowlist_bindings` — mục tên của `send.allowlist` đã ghi cố định
 Khoá `entry` (mục như viết trong config). Lần đầu một mục tên được dùng, nếu đúng một hội thoại có tên đó thì

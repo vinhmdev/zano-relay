@@ -260,7 +260,7 @@ export function CloudReviewSwitchScreen({ instance, draftApi, copyText }: CloudR
       )}
       {settings !== null && isOn && problem === null && link?.state === "none" && (
         <p class="notice notice--warn small" data-testid="cloud-review-link">
-          Chưa có tài khoản Zalo đăng nhập ở phiên bản này nên chưa nối được "Cloud của tôi".
+          Chưa có mã nối "Cloud của tôi". Mã hiện ở đây khi phiên bản này có tài khoản Zalo đã đăng nhập và tiến trình nền đang chạy.
         </p>
       )}
       {settings !== null && isOn && settings.is_dry_run && (

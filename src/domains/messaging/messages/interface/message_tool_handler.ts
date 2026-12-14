@@ -58,7 +58,7 @@ const SENDER = "only messages sent by this person: contact_id, zalo_uid or name 
 /** The Zalo uid of the `sender` argument, or the error to return (not found, or ambiguous with candidates). */
 function readSender(ctx: McpToolContext, sender: string | undefined): { zaloUid: string | null } | { error: CallToolResult } {
   if (sender === undefined) return { zaloUid: null };
-  const r = resolved(new ResolveContactUseCase(ctx.db).execute(sender), "người gửi", sender, describeContact);
+  const r = resolved(new ResolveContactUseCase(ctx.db, ctx.approvalChannelUids?.()).execute(sender), "người gửi", sender, describeContact);
   return "error" in r ? r : { zaloUid: r.value.zaloUid };
 }
 

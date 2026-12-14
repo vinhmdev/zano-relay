@@ -109,10 +109,14 @@ export class LinkCloudThreadUseCase {
     return this.read();
   }
 
-  /** The owner confirmed on the page that the linked thread is "Cloud của tôi": notices may go there from now on. */
-  confirm(): CloudLinkState {
-    if (this.clouds.confirm(this.accountId, this.now())) this.log.info("Chủ tài khoản xác nhận hội thoại đã nối là \"Cloud của tôi\"");
-    return this.read();
+  /**
+   * The owner confirmed on the page that the linked thread is "Cloud của tôi": notices may go there from now on. With
+   * `linkedAt`, only the link the page showed; false when that is no longer the link.
+   */
+  confirm(linkedAt?: number): boolean {
+    const isConfirmed = this.clouds.confirm(this.accountId, this.now(), linkedAt);
+    if (isConfirmed) this.log.info("Chủ tài khoản xác nhận hội thoại đã nối là \"Cloud của tôi\"");
+    return isConfirmed;
   }
 
   /**

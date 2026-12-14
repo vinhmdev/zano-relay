@@ -90,7 +90,8 @@ function routes(): UiRoute[] {
         if (!link || state?.kind !== "linked") throw new UiHttpError(409, "refused", "chưa nối hội thoại nào để xác nhận");
         if (state.cloud.linkedAt !== body.linked_at) throw new UiHttpError(409, "refused", "hội thoại đã nối đã đổi từ lúc trang mở: tải lại trang rồi kiểm lại tên");
         if (state.foreignCount > 0) throw new UiHttpError(409, "refused", "có người khác nhắn trong hội thoại đã nối: bỏ nối rồi nối lại");
-        link.confirm();
+        // checked again in the update itself: a link made since the read above is not confirmed
+        if (!link.confirm(body.linked_at)) throw new UiHttpError(409, "refused", "hội thoại đã nối đã đổi từ lúc trang mở: tải lại trang rồi kiểm lại tên");
         return json(describe(ctx));
       },
     },

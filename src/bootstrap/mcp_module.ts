@@ -33,7 +33,7 @@ import { StatsToolHandler } from "../domains/reporting/stats/index.ts";
 import { SyncToolHandler } from "../domains/sync/account_sync/index.ts";
 
 const SERVER_NAME = "zano-relay";
-const SERVER_VERSION = "0.1.0";
+const SERVER_VERSION = "0.1.1";
 /** Body cap for one HTTP JSON-RPC request. */
 const MAX_HTTP_BODY_BYTES = 4 * 1024 * 1024;
 
@@ -159,6 +159,7 @@ function createContext(o: McpContextOptions): McpToolContext {
     ...(o.archiveState ? { archiveState: o.archiveState } : {}),
     hiddenConversationIds: () => hiddenConversations(currentDb()).ids,
     hiddenZaloThreadIds: () => hiddenConversations(currentDb()).zaloThreadIds,
+    approvalChannelUids: () => new Set(new CloudThreadRepository(currentDb()).listAll().map((c) => c.zaloThreadId)),
     saveAgentDraft: (input) => saveAgentDraft(currentDb(), now, input),
     // read-only from any process; the URL is masked (only scheme and host)
     statusSections: () => ({ webhook: GetWebhookStatusUseCase.describe(GetWebhookStatusUseCase.execute(currentDb(), o.config.notify), o.config.notify, o.config.instance.name) }),

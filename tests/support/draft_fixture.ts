@@ -27,19 +27,20 @@ export function conversationOf(db: Db, zaloThreadId: string): Conversation {
  * The send pipeline as the config page builds it, on a fake Zalo client. Defaults: sending OFF, empty allowlist (the
  * agents' gates closed), no dry run, 2 per minute and 5 per hour (the owner's live limits). `configFile` is where the send
  * switch is read; the default does not exist, so an agent's write is refused (fail closed). `isLinkedCloudThread` marks
- * the linked "Cloud của tôi" thread; left out, there is none.
+ * the linked "Cloud của tôi" thread; left out, there is none. `pacerWait` runs while a write waits for its turn.
  */
 export function outboundFor(
   db: Db, now: () => number, send: Partial<ResolvedConfig["send"]> = {}, configFile = "/nonexistent/zano-relay-draft-test/config.yaml",
   isLinkedCloudThread?: (c: Conversation) => boolean,
   saveAsDraft?: OutboundDeps["saveAsDraft"],
+  pacerWait: () => Promise<void> = async () => {},
 ): { outbound: ExecuteOutboundActionUseCase; client: FakeZaloClient } {
   const client = new FakeZaloClient();
   const outbound = new ExecuteOutboundActionUseCase({
     db, send: { enabled: false, dryRun: false, allowlist: [], perMinute: 2, perHour: 5, uploadDirs: [], ...send }, maxFileBytes: 1_000_000,
     // a config file that does not exist: an agent's write would be refused (fail closed); the owner's never reads it
     configFile, turnOnHint: { page: "web", cli: "config send on" },
-    log: LoggerAdapter.silentLogger, now, zalo: async () => client, pacer: () => ({ wait: async () => {} }),
+    log: LoggerAdapter.silentLogger, now, zalo: async () => client, pacer: () => ({ wait: pacerWait }),
     listenerReady: () => false,
     ...(isLinkedCloudThread ? { isLinkedCloudThread } : {}),
     ...(saveAsDraft ? { saveAsDraft, clientLabel: "test-agent" } : {}),

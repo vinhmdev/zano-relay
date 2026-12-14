@@ -156,7 +156,8 @@ Nháp là tin agent gửi bằng `send_message` mà Zano-relay giữ lại chờ
 nháp; không công cụ nào tạo, sửa, bỏ, gửi hay duyệt nháp. Chủ tài khoản gửi, sửa hoặc bỏ trên trang cấu hình, hoặc gửi
 (`ok`) hay bỏ (`huỷ`) bằng câu trả lời trong "Cloud của tôi"
 ([Duyệt nháp trong "Cloud của tôi"](config-page.md#duyệt-nháp-trong-cloud-của-tôi)). Không công cụ gửi nào viết được vào
-"Cloud của tôi" hay vào hội thoại với chính tài khoản.
+"Cloud của tôi" hay vào hội thoại với chính tài khoản. Hội thoại "Cloud của tôi" đã nối bị ẩn khỏi mọi công cụ đọc,
+kể cả `get_contact` và `list_contacts`.
 
 | Công cụ | Tham số | Kết quả |
 |---|---|---|

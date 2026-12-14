@@ -1,6 +1,6 @@
 {
   "name": "zano-relay-config-ui",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Trang cấu hình cục bộ của Zano-relay (ADR-0007): Preact + signals, build ra dist/ui/ ở gốc repo.",
   "license": "MIT",

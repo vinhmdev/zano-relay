@@ -333,6 +333,18 @@ describe("daemon", () => {
         ownerSays("8700000000002", "huỷ", noticeMsgId);
         await until("draft discarded", () => count(s.db, "drafts", "id = ? AND status = 'discarded' AND decided_via = 'owner_zalo'", draft.id) === 1);
         assert.equal(d.zalo.calls.filter((c) => c.method === "sendMessage" && c.args[1] !== CLOUD).length, 0, "nothing anywhere but Cloud");
+        // a second draft, and "ok" to its notice: sent through the daemon's own outbound wiring, with the send switch off
+        const agent2 = await connectInMemory(testContext(s.db, s.config).ctx);
+        assert.equal((await callTool(agent2, "send_message", { conversation: String(conversationOf(s.db, FRIEND_A).id), text: "Mai gặp nhé" })).data.status, "drafted");
+        await agent2.close();
+        const draft2 = one<{ id: number }>(s.db, "SELECT id FROM drafts WHERE created_via = 'send_message' AND id <> ?", draft.id);
+        await until("second notice posted", () => count(s.db, "drafts", "id = ? AND cloud_notice_status = 'sent'", draft2.id) === 1);
+        const notice2MsgId = one<{ cloud_msg_id: string }>(s.db, "SELECT cloud_msg_id FROM drafts WHERE id = ?", draft2.id).cloud_msg_id;
+        ownerSays("8700000000003", "ok", notice2MsgId);
+        await until("draft sent", () => count(s.db, "drafts", "id = ? AND status = 'sent' AND decided_via = 'owner_zalo'", draft2.id) === 1);
+        const toFriend = d.zalo.calls.filter((c) => c.method === "sendMessage" && c.args[1] !== CLOUD);
+        assert.deepEqual(toFriend.map((c) => [c.args[1], (c.args[0] as { msg: string }).msg]), [[FRIEND_A, "Mai gặp nhé"]]);
+        assert.equal(count(s.db, "send_attempts", "origin = 'owner_zalo' AND status = 'sent'"), 1);
       } finally {
         d.stop();
         await d.outcome;

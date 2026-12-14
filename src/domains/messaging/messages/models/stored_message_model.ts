@@ -16,6 +16,8 @@ export interface StoredMessage {
   quote: { msgId: string | null; cliMsgId: string | null; text: string | null } | null;
   replyToMessageId: number | null;
   sentAt: number;
+  /** when this archive stored the row, by this machine's clock (sentAt is Zalo's) */
+  storedAt: number;
   isUndone: boolean;
   undoneAt: number | null;
   source: MessageSource;

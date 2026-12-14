@@ -14,7 +14,7 @@ import type { SendDraftUseCase } from "./send_draft_usecase.ts";
 
 /** A command typed without a quote gets the "reply to the notice" hint if a notice went out this recently. */
 const HINT_WINDOW_MS = 30 * 60_000;
-/** An "ok" that reaches the archive this long after it was typed (the daemon was down) sends nothing. */
+/** An "ok" read this long after it was stored, or caught up this long after it was typed (the daemon was down), sends nothing. */
 const LATE_REPLY_MS = 2 * 60_000;
 /** A code in a quoted Zano-relay post names a closed draft this long after it was made (for the "đã xử lý" answer). */
 const CLOSED_CODE_WINDOW_MS = DRAFT_LIMITS.ttlMs * 2;
@@ -130,7 +130,7 @@ export class AnswerCloudRepliesUseCase {
       return;
     }
     if (command === "discard") return this.discard(draft);
-    if (this.deps.now() - m.sentAt > LATE_REPLY_MS) {
+    if (this.isLate(m)) {
       await this.post.execute(answer.late(draft), draft.id);
       return;
     }
@@ -143,6 +143,16 @@ export class AnswerCloudRepliesUseCase {
       return;
     }
     await this.send(draft, m);
+  }
+
+  /**
+   * A late "ok" sends nothing. Read long after it was stored (this machine's clock on both sides), or, when it came by a
+   * catch-up rather than live, typed long before it was stored (Zalo's time against this machine's: only there can a
+   * clock that differs matter, so a Mac running ahead never makes a live "ok" late).
+   */
+  private isLate(m: StoredMessage): boolean {
+    if (this.deps.now() - m.storedAt > LATE_REPLY_MS) return true;
+    return m.source !== "listen" && m.storedAt - m.sentAt > LATE_REPLY_MS;
   }
 
   private async send(draft: Draft, m: StoredMessage): Promise<void> {

@@ -882,19 +882,24 @@ sent even with the agents' send switch off.
   a new code opens while the switch is on. If a message from anyone else is stored in the linked thread after the link
   (it may be a person's chat linked by mistake: a new chat, or a person whose messages were never synced), the daemon
   stops posting and reading there (logged once) and the card says so in red until the owner unlinks. The linked thread
-  is hidden from every MCP read tool, like "Ẩn khỏi agent".
+  is hidden from every MCP read tool, like "Ẩn khỏi agent": `get_contact`, `list_contacts` and the sender filter do not
+  know the account behind it, and it sends no webhook ping.
 - **Who writes where** (`ExecuteOutboundActionUseCase`): `OutboundDeps.isLinkedCloudThread` defaults to the link in
   `cloud_threads` (tests may pass their own). Only origin `system` (notices, digests, answers) writes to the linked
   Cloud thread, and `system` writes nowhere else (the send-modes gate); `cloudRefusal` refuses every other origin there,
   so MCP tools and the page cannot send, react, recall or mark read in it, and refuses the own-uid thread for every
   origin (Zalo refuses it anyway). These checks run before the mode, so an agent's send to either thread is refused,
-  never turned into a draft; `CreateDraftUseCase` refuses both threads too.
+  never turned into a draft; `CreateDraftUseCase` refuses both threads too. A `system` post that waited its turn in the
+  pacer checks the link again before it goes, so one queued before **Bỏ nối** (or a new link) never reaches the old
+  thread.
 - **Notices**: one per pending draft that has none yet, whatever made it, so every `send_message` the mode turned into
   a draft gets one (code, target, the message it answers, the draft, the agent's reason when the row has one (a
   diverted `send_message` has none), the messages from the other side since the draft, and the line `Trả lời tin này: "ok" để gửi · "huỷ" để bỏ. Muốn sửa thì sửa trên
   trang Nháp.`). Every line of the draft starts with `│ ` in the notice, so text an agent wrote can never pass for one of
   Zano-relay's own lines (the mark is not sent). `system` posts are outside the live limits; notices and digests (not
-  Zano-relay's answers, which follow the owner's own replies) have their own cap: 5 per 10 minutes and 20 per hour;
+  Zano-relay's answers, which follow the owner's own replies) have their own cap: 5 per 10 minutes and 20 per hour,
+  counted from `cloud_notice_posts` (migration 0014: one row per notice or digest that went out, kept 24 h, so a notice
+  posted again for the same draft counts too);
   above it, the waiting drafts go in one **digest**, at most one every 10 minutes. A digest only informs: it points to
   the page, and a reply to it is answered "tin gom chỉ để báo". A notice Zalo does not take is `failed` and is tried
   again after 10 minutes while the draft is pending; the page says "Chưa gửi được vào Cloud".
@@ -917,13 +922,16 @@ sent even with the agents' send switch off.
   rule closes the draft, another draft sent there, so two drafts for one question never both go out on an "ok" each)
   gets the notice again with that message in it. A notice lists what came after the draft was written: messages sent
   or stored since then (history caught up late carries an earlier time), from the other side ("có N tin mới") and from
-  the account ("đã có N tin gửi đi từ tài khoản này"); an "ok" stored more than 2
-  minutes after it was typed (the daemon was down) sends nothing and says so; a draft no longer pending gets "đã gửi /
+  the account ("đã có N tin gửi đi từ tài khoản này"); "stored since" counts only the listener and its catch-up, so old
+  history a phone or Cloud sync stores later is not "new"; an "ok" read more than 2 minutes after it was stored, or one
+  from the listener's catch-up stored more than 2 minutes after it was typed (the daemon was down), sends nothing and
+  says so (a live "ok" is never judged by Zalo's clock, which may differ from the Mac's); a draft no longer pending gets "đã gửi /
   đã bỏ … lúc HH:MM". A command typed without a quote gets "giữ tin nháp, chọn Trả lời…" while a notice went out in
   the last 30 minutes; other notes, and replies to the owner's own notes, are left alone.
-- **Reading replies**: `cloud_review_state.last_message_id` is the last Cloud message looked at; the first round after
-  linking starts after the link note. Replies wait (they are not skipped) while the listener is down and for 20 s after
-  it gets its cipher key: its catch-up of what it missed comes in one batch per thread type, so an "ok" in the 1-1 batch
+- **Reading replies**: `cloud_review_state.last_message_id` is the last Cloud message looked at; until the owner confirms
+  the link on the page every round skips what is there, so reading starts at the confirmation (a reply typed between
+  the link note and the confirmation is not read). Replies and notices wait (they are not skipped) while the listener
+  is down and for 20 s after it gets its cipher key: its catch-up of what it missed comes in one batch per thread type, so an "ok" in the 1-1 batch
   is not read before the group batch that may hold a new message in the draft's group. Only messages from the account, from live sources (`listen`, its catch-up, cloud
   history; never phone sync or our own sends) count. Zano-relay's own posts are told apart by
   `send_attempts.result_msg_id` and by their first words ("Nháp <mã>" or "Zano-relay:"). A quote is matched to a

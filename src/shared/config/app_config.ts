@@ -432,7 +432,8 @@ cloud_review:
   # agent viết vào "Cloud của tôi" (quá 5 tin trong 10 phút hoặc 20 tin trong một giờ thì gom thành một tin);
   # chủ tài khoản trả lời vào tin đó: "ok" để gửi, "huỷ" để bỏ; câu khác không gửi gì, sửa nháp trên trang.
   # Bật/tắt ở mục Nháp của trang cấu hình (${NPX_COMMAND} web); lần đầu bật, gửi dòng nối trang hiện
-  # (ví dụ "Zano K7M4") vào "Cloud của tôi". Có hiệu lực ngay, không cần khởi động lại.
+  # (ví dụ "Zano K7M4") vào "Cloud của tôi", rồi xác nhận trên trang đúng hội thoại đó. Có hiệu lực ngay,
+  # không cần khởi động lại.
   enabled: false
 
 pacing:

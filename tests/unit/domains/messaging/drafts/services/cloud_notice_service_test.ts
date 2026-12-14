@@ -91,3 +91,18 @@ test("answers start with the draft's code and say what happened, including how a
     assert.ok(CloudReplyService.isOwnPost(line), line);
   }
 });
+
+test("a chat whose name was never stored is not named by its Zalo id in any post (review round 5, N4)", () => {
+  const unnamed = draft({ threadType: "user", zaloThreadId: "9001000000000000888", targetLabel: "9001000000000000888" });
+  const posts = [
+    CloudNoticeService.notice(unnamed, null),
+    CloudNoticeService.digest([unnamed, draft({ shortCode: "P2Q" })]),
+    CloudNoticeService.answer.sent(unnamed),
+    CloudNoticeService.answer.refused(unnamed, "đang tắt gửi"),
+    CloudNoticeService.answer.dryRun(unnamed),
+    CloudNoticeService.answer.failed(unnamed, "mất mạng"),
+  ];
+  for (const p of posts) assert.doesNotMatch(p, /9001000000000000888/);
+  assert.match(posts[0] ?? "", /^Nháp K7M · Chat chưa rõ tên\n/);
+  assert.match(CloudNoticeService.notice(draft({ zaloThreadId: "4001", targetLabel: "4001" }), null), /^Nháp K7M · Nhóm chưa rõ tên\n/);
+});

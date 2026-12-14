@@ -205,12 +205,6 @@ export class DraftRepository {
     return this.selectWhere("account_id = :account AND status = 'pending' AND expires_at > :now ORDER BY id", { account: accountId });
   }
 
-  /** When the last digest went out, or null. */
-  lastDigestAt(accountId: number): number | null {
-    const r = this.db.prepare("SELECT MAX(cloud_notice_at) AS at FROM drafts WHERE account_id = ? AND cloud_notice_status = 'digest'").get(accountId) as Row;
-    return intOrNull(r.at);
-  }
-
   /**
    * Record that a draft's notice (or the digest naming it) went out, only if the draft is still at `version` and pending.
    * Bookkeeping: the version does not change, so the owner's page keeps working on what it shows. False when the draft
@@ -221,15 +215,6 @@ export class DraftRepository {
       cloud_notice_seen_message_id = ? WHERE id = ? AND version = ? AND status = 'pending'`)
       .run(notice.status, notice.msgId, notice.at, notice.seenMessageId, id, version);
     return Number(r.changes) === 1;
-  }
-
-  /**
-   * Notice and digest posts that went out since `sinceMs` (one per distinct Cloud message; a draft whose notice came
-   * again counts its latest only), for the notice cap.
-   */
-  countNoticePostsSince(accountId: number, sinceMs: number): number {
-    return Number((this.db.prepare(`SELECT COUNT(DISTINCT cloud_msg_id) AS n FROM drafts WHERE account_id = ?
-      AND cloud_notice_status IN ('sent', 'digest') AND cloud_msg_id IS NOT NULL AND cloud_notice_at > ?`).get(accountId, sinceMs) as Row).n);
   }
 
   /** Forget the notices of the account's pending drafts (Cloud unlinked): each gets a new one once Cloud is linked again. */

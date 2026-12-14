@@ -1,6 +1,7 @@
 import { DatabaseAdapter, type Db } from "../../../../core/database/database_adapter.ts";
 import { ListAccountsUseCase } from "../../../identity/account/index.ts";
 import { MessageRepository } from "../../../messaging/messages/index.ts";
+import { CloudThreadRepository } from "../../../messaging/outbound/index.ts";
 import { GetSendPolicyUseCase, SendPolicyRuleService } from "../../../messaging/send_policies/index.ts";
 import type { NewMessage } from "../../../sync/ingest/index.ts";
 import { NotificationBatchRepository } from "../adapters/notification_batch_repository.ts";
@@ -12,7 +13,8 @@ import { NotificationRuleService } from "../services/notification_rule_service.t
  * transaction, and does nothing else (no HTTP, no waiting). The delivery loop turns due batches into
  * deliveries. Returns how many messages were added. Besides the webhook's own rules, the conversation's send mode
  * filters (ADR-0007 §8.1): nothing from a blocked or hidden conversation; in a
- * `mention_only` group only a message that tags the owner opens a batch (@All does not count).
+ * `mention_only` group only a message that tags the owner opens a batch (@All does not count). Nothing from the linked
+ * "Cloud của tôi" either: it is hidden from agents like a hidden conversation.
  */
 export class RecordNewMessagesUseCase {
   private readonly db: Db;
@@ -42,9 +44,11 @@ export class RecordNewMessagesUseCase {
     if (messages.length === 0) return 0;
     const t = this.now();
     const policies = new GetSendPolicyUseCase(this.db);
+    const clouds = new Set(new CloudThreadRepository(this.db).listAll().map((c) => `${c.accountId}:${c.zaloThreadId}`));
     return DatabaseAdapter.transaction(this.db, () => {
       let added = 0;
       for (const m of messages) {
+        if (m.threadType === "user" && clouds.has(`${m.accountId}:${m.zaloThreadId}`)) continue;
         const storedSince = () => this.messages.sourcesSentSince(m.conversationId, m.sentAt);
         const batch = this.batches.getBatch(m.conversationId);
         if (!NotificationRuleService.isNotifiable(m, this.settings, batch, t, storedSince)) continue;

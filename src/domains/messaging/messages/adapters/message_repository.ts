@@ -314,13 +314,14 @@ export class MessageRepository {
   }
 
   /**
-   * Messages of a conversation that came after a point: sent at or after `sinceMs`, stored at or after it (history
-   * caught up late carries an earlier time), or stored after the row `afterId`. From the other side (`isSelf` false), or
+   * Messages of a conversation that came after a point: sent at or after `sinceMs`, stored at or after it by the
+   * listener or its catch-up (which can carry an earlier time; old history a sync stores late is not "new"), or stored
+   * after the row `afterId`. From the other side (`isSelf` false), or
    * from the account (its own replies, and what Zano-relay sent there): how many, and the newest of them.
    */
   messagesAfter(conversationId: number, o: { sinceMs: number; afterId: number | null; isSelf: boolean }): { count: number; latest: StoredMessage | null } {
     const where = `m.conversation_id = :conv AND m.is_self = :self AND m.is_deleted = 0
-      AND (m.sent_at >= :since OR m.created_at >= :since OR (:after IS NOT NULL AND m.id > :after))`;
+      AND (m.sent_at >= :since OR (m.source IN ('listen', 'old_messages') AND m.created_at >= :since) OR (:after IS NOT NULL AND m.id > :after))`;
     const args = { conv: conversationId, self: o.isSelf ? 1 : 0, since: o.sinceMs, after: o.afterId };
     const n = Number((this.db.prepare(`SELECT COUNT(*) AS n FROM messages m WHERE ${where}`).get(args) as Row).n);
     if (n === 0) return { count: 0, latest: null };
@@ -408,7 +409,7 @@ export class MessageRepository {
 const SELECT_STORED = `
   SELECT m.id, m.account_id, m.conversation_id, m.msg_id, m.cli_msg_id, m.sender_zalo_uid, COALESCE(u.display_name, u.zalo_name) AS sender_name,
          m.is_self, m.kind, m.msg_type, m.content_text, m.quote_msg_id, m.quote_cli_msg_id, m.quote_text, m.reply_to_message_id, m.sent_at,
-         m.is_deleted, m.deleted_at, m.source, m.content_source,
+         m.is_deleted, m.deleted_at, m.source, m.content_source, m.created_at,
          (SELECT json_group_array(json_object('ordinal', a.ordinal, 'kind', a.kind, 'fileName', a.file_name, 'fileSize', a.file_size,
                                               'hasUrl', json(CASE WHEN COALESCE(a.url, a.hd_url) IS NULL THEN 'false' ELSE 'true' END)))
             FROM attachments a WHERE a.message_id = m.id) AS attachments_json,
@@ -439,6 +440,7 @@ function toStoredMessage(r: Row): StoredMessage {
     quote: quoted ? { msgId: textOrNull(r.quote_msg_id), cliMsgId: textOrNull(r.quote_cli_msg_id), text: textOrNull(r.quote_text) } : null,
     replyToMessageId: r.reply_to_message_id === null ? null : Number(r.reply_to_message_id),
     sentAt: Number(r.sent_at),
+    storedAt: Number(r.created_at),
     isUndone: Number(r.is_deleted) === 1, // columns is_deleted / deleted_at keep their names (known-violations KV-04)
     undoneAt: r.deleted_at === null ? null : Number(r.deleted_at),
     source: String(r.source) as StoredMessage["source"],

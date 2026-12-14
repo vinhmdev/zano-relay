@@ -245,6 +245,10 @@ export class ExecuteOutboundActionUseCase {
       // the owner may have turned sending off while this write waited for login or its turn in the pacer
       const lateRefusal = skipsSwitch ? null : this.sendSwitchRefusal();
       if (lateRefusal !== null) throw new OutboundRefusedError(lateRefusal);
+      // and the owner may have undone (Bỏ nối) or replaced the Cloud link meanwhile: a notice never reaches a thread no longer linked
+      if (by.origin === "system" && !this.cloudLinkOf(conv).isConfirmed) {
+        throw new OutboundRefusedError("\"Cloud của tôi\" đã bỏ nối trong lúc tin chờ lượt gửi; không gửi");
+      }
       const out = await prepared.run(client);
       this.attempts.finish(slot.attemptId, "sent", { resultMsgId: out.resultMsgId, messageId: out.messageId });
       return { status: "sent", attemptId: slot.attemptId, action: req.action, preview: prepared.preview, messageId: out.messageId, resultMsgId: out.resultMsgId };
