@@ -138,3 +138,24 @@ test("a draft left 'sending' by a process that died mid-send reads as failed aft
   s.create("tiếp");
   assert.equal(count(s.db, "drafts", "status = 'failed'"), 1, "a write path recorded it");
 });
+
+test("group draft answering an anchor older than 24 h (with quote > 24 h): created pending in draft_only and owner approval sends cleanly", async () => {
+  const s = await setup();
+  // advance clock 48 h past the seeded group message that tags the owner
+  s.clock.advance(48 * 3_600_000);
+  const anchor = new GetMessageUseCase(s.db).execute("8000000000103");
+  if (anchor.status !== "found") throw new Error("missing anchor");
+  const d = new CreateDraftUseCase(s.db, s.clock.now).execute({
+    conversation: conversationOf(s.db, GROUP_ID), text: "Dạ 7h anh về ạ", mentions: [], quote: anchor.value,
+    inResponseTo: anchor.value, clientLabel: "test-agent",
+  });
+  assert.equal(d.status, "pending");
+  assert.equal(d.inResponseToMessageId, anchor.value.id);
+  const r = await s.sender.execute({ id: d.id, version: d.version, text: d.text, confirmStale: false });
+  assert.equal(r.status, "sent", r.reason ?? "");
+  assert.equal(r.draft.status, "sent");
+  assert.equal(s.client.count("sendMessage"), 1);
+  const sent = s.client.calls[0]?.args[0] as { msg: string; quote?: { msgId: string; ts: string } };
+  assert.equal(sent.msg, "Dạ 7h anh về ạ");
+  assert.equal(sent.quote?.msgId, "8000000000103");
+});

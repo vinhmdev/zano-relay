@@ -66,7 +66,7 @@ Cách bật và giới hạn: [Bật gửi tin](send-messages.md).
     gửi lại. Việc này xảy ra cả khi công tắc gửi tin tắt, vì nháp chưa gửi gì. Ảnh, tệp, thả cảm xúc, thu hồi, đánh dấu
     đã đọc bị từ chối, vì nháp chỉ có chữ.
   - **Chặn** (`blocked`): mọi công cụ gửi bị từ chối, không tạo nháp.
-- Trong nhóm, `send_message` phải có `in_response_to`: `message_id` của tin người khác gửi trong nhóm đó trong 24 giờ qua.
+- Trong nhóm, `send_message` phải có `in_response_to`: `message_id` của tin người khác gửi trong nhóm đó.
   Nhóm **Chỉ khi được tag** (`mention_only`) chỉ nhận tin có tag chủ tài khoản (@All không tính). Nhóm
   **Khi cần trả lời** (`needs_answer`) nhận cả tin không tag, nhưng câu trả lời tin không tag thành nháp như ở Chỉ nháp.
 - `dry_run: true` với một tin sẽ thành nháp chỉ báo trước điều đó, không lưu nháp.

@@ -7,7 +7,7 @@ import { CreateDraftUseCase, DraftRefusedError } from "../../../../../../src/dom
 import { GetMessageUseCase, type StoredMessage } from "../../../../../../src/domains/messaging/messages/index.ts";
 import { CloudThreadRepository, OutboundRefusedError } from "../../../../../../src/domains/messaging/outbound/index.ts";
 import type { OutboundDeps, OutboundOrigin } from "../../../../../../src/domains/messaging/outbound/usecases/execute_outbound_action_usecase.ts";
-import { FRIEND_A, FRIEND_B, GROUP_ID, MSG, OWN_ID, userMsg } from "../../../../../fixtures/zalo_payload_fixture.ts";
+import { FRIEND_A, FRIEND_B, GROUP_ID, groupMsg, MSG, OWN_ID, userMsg } from "../../../../../fixtures/zalo_payload_fixture.ts";
 import { count, memoryDb, one } from "../../../../../support/database_fixture.ts";
 import { conversationOf, draftClock, outboundFor } from "../../../../../support/draft_fixture.ts";
 import { seedArchive } from "../../../../../support/mcp_fixture.ts";
@@ -28,7 +28,13 @@ async function setup(isSendEnabled: boolean, cloudThreadId?: string, isDraftStor
   writeFileSync(configFile, `send:\n  enabled: ${isSendEnabled}\n`, { mode: 0o600 });
   const db = memoryDb();
   // a note the owner wrote to the account's own uid: a 1-1 conversation whose thread id is that uid
-  await seedArchive(db, [userMsg("8000000000901", { uidFrom: "0", idTo: OWN_ID, content: "ghi chú" }), userMsg(MSG_FRIEND_A, { content: "chào" }), MSG.groupTagsOwner(), MSG.groupTagsAll()]);
+  await seedArchive(db, [
+    userMsg("8000000000901", { uidFrom: "0", idTo: OWN_ID, content: "ghi chú" }),
+    userMsg(MSG_FRIEND_A, { content: "chào" }),
+    MSG.groupTagsOwner(),
+    MSG.groupTagsAll(),
+    groupMsg("8000000000105", { uidFrom: "0", content: "tin tự gửi trong nhóm" }),
+  ]);
   const clock = draftClock();
   // what bootstrap wires: messaging/drafts stores the draft, a refused draft comes back as the send's refusal
   const saveAsDraft: OutboundDeps["saveAsDraft"] = (input) => {
@@ -49,7 +55,7 @@ async function setup(isSendEnabled: boolean, cloudThreadId?: string, isDraftStor
   const send = (zaloThreadId: string, by: OutboundOrigin) =>
     outbound.execute({ action: "send_message", conversation: conversationOf(db, zaloThreadId), text: "x", mentions: [], quote: null, dryRun: false }, by);
   const origin = (attemptId: number | null) => one<{ origin: string }>(db, "SELECT origin FROM send_attempts WHERE id = ?", attemptId).origin;
-  return { db, client, outbound, send, origin, done: () => rmSync(dir, { recursive: true, force: true }) };
+  return { db, clock, client, outbound, send, origin, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 test("the thread with the account's own uid is never written to, whatever the origin or mode (Zalo refuses it, code 114, spike S1)", async () => {
@@ -293,6 +299,58 @@ test("a needs_answer group in Cho phép: an answer to a message that tags the ow
     setPolicy(s.db, GROUP_ID, { mode: "blocked" });
     assert.equal((await answer("8000000000104")).status, "refused");
     assert.equal(count(s.db, "drafts"), 1);
+  } finally {
+    s.done();
+  }
+});
+
+test("group in_response_to > 24 h: allowed in draft_only, auto_send and dry_run; missing, wrong-conversation and self-sent anchors stay refused", async () => {
+  const s = await setup(true, undefined, true);
+  try {
+    const group = conversationOf(s.db, GROUP_ID);
+    const oldAnchor = message(s.db, "8000000000103");
+    const otherConvMsg = message(s.db, MSG_FRIEND_A);
+    const selfGroupMsg = message(s.db, "8000000000105");
+    // advance clock 48 hours past the anchor
+    s.clock.advance(48 * 3_600_000);
+
+    // 1. draft_only + >24h anchor -> drafted; dry_run -> dry_run (not refused)
+    const dryDraft = await s.outbound.execute({ action: "send_message", conversation: group, text: "7h nhé", mentions: [], quote: null, inResponseTo: oldAnchor, dryRun: true });
+    assert.equal(dryDraft.status, "dry_run", dryDraft.reason ?? "");
+    assert.match(dryDraft.reason ?? "", /sẽ thành nháp/);
+    const drafted = await s.outbound.execute({ action: "send_message", conversation: group, text: "7h nhé", mentions: [], quote: oldAnchor, inResponseTo: oldAnchor, dryRun: false });
+    assert.equal(drafted.status, "drafted", drafted.reason ?? "");
+    assert.ok(drafted.draft?.draftId);
+
+    // 2. missing in_response_to in draft_only -> refused, without 24h wording
+    const missingDraft = await s.outbound.execute({ action: "send_message", conversation: group, text: "x", mentions: [], quote: null, dryRun: false });
+    assert.equal(missingDraft.status, "refused");
+    assert.match(missingDraft.reason ?? "", /cần in_response_to/);
+    assert.doesNotMatch(missingDraft.reason ?? "", /24 giờ/);
+
+    // 3. auto_send + >24h anchor -> sent cleanly (including quote > 24h); dry_run -> dry_run (not refused)
+    setPolicy(s.db, GROUP_ID, { mode: "auto_send", groupTrigger: "mention_only" });
+    const dryDirect = await s.outbound.execute({ action: "send_message", conversation: group, text: "ok", mentions: [], quote: null, inResponseTo: oldAnchor, dryRun: true });
+    assert.equal(dryDirect.status, "dry_run", dryDirect.reason ?? "");
+    const sent = await s.outbound.execute({ action: "send_message", conversation: group, text: "ok", mentions: [], quote: oldAnchor, inResponseTo: oldAnchor, dryRun: false });
+    assert.equal(sent.status, "sent", sent.reason ?? "");
+    assert.equal(s.client.count("sendMessage"), 1);
+
+    // 4. missing in_response_to in auto_send -> refused, without 24h wording
+    const missingDirect = await s.outbound.execute({ action: "send_message", conversation: group, text: "x", mentions: [], quote: null, dryRun: false });
+    assert.equal(missingDirect.status, "refused");
+    assert.match(missingDirect.reason ?? "", /cần in_response_to/);
+    assert.doesNotMatch(missingDirect.reason ?? "", /24 giờ/);
+
+    // 5. wrong conversation in_response_to -> refused
+    const wrongConv = await s.outbound.execute({ action: "send_message", conversation: group, text: "x", mentions: [], quote: null, inResponseTo: otherConvMsg, dryRun: false });
+    assert.equal(wrongConv.status, "refused");
+    assert.match(wrongConv.reason ?? "", /in_response_to thuộc hội thoại khác/);
+
+    // 6. self-sent in_response_to -> refused
+    const selfSent = await s.outbound.execute({ action: "send_message", conversation: group, text: "x", mentions: [], quote: null, inResponseTo: selfGroupMsg, dryRun: false });
+    assert.equal(selfSent.status, "refused");
+    assert.match(selfSent.reason ?? "", /in_response_to phải là tin nhắn người khác gửi đến/);
   } finally {
     s.done();
   }

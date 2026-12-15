@@ -260,7 +260,10 @@ every call. The order:
    - origins `owner_ui` and `owner_zalo` (an approved draft): allowed in `auto_send` and `draft_only`, **regardless of
      the MCP send switch** (the owner is the approval; Q3).
 5. **Group trigger** (groups, origin `mcp`, `send_message` and `create_draft`; both gain an `in_response_to` argument):
-   `in_response_to` must name an incoming message of that group from the last 24 h. `mention_only`: it must mention the
+   `in_response_to` is mandatory and must name an incoming message of that group (same conversation, sent by another
+   person; **amended 2026-12-15**: the former 24 h age limit `GROUP_ANCHOR_MAX_AGE_MS` was removed for all send modes —
+   `draft_only`, `auto_send`, and `dry_run` — because it was purely a Zano-relay policy, not a `zca-js`/Zalo constraint,
+   while mandatory `in_response_to` stays). `mention_only`: it must mention the
    owner (`message_mentions.mentioned_uid` = the account's Zalo uid; `@All` does not count unless Q5 says so), else
    refused. `needs_answer`: with a mention the mode applies; without one, only a draft is allowed.
 6. `dry_run` (config or per call), rate limits, account check, pacing, zca-js call, audit, store the sent message: all
@@ -990,7 +993,7 @@ parts of §4, §6, §8.1, §12 item 5 and §14 that concern modes.
 - **Gate** (`ExecuteOutboundActionUseCase.policyDecision`, after the target is found, before the send switch; the pure
   rule is `SendPolicyRuleService.agentWriteDecision`, which answers send, draft or refuse): Chặn refuses agents and the
   owner; a hidden conversation is "not found" for agents (audited like an unknown target); in groups `send_message`
-  needs `in_response_to` (another person's message in this group from the last 24 h), and `mention_only` needs that
+  needs `in_response_to` (another person's message in this group; the former 24 h age limit `GROUP_ANCHOR_MAX_AGE_MS` was removed for all send modes on 2026-12-15), and `mention_only` needs that
   message to tag the owner by uid; then an agent's text `send_message` into `draft_only`, or into a `needs_answer` group
   answering a message without a tag, is handed to `OutboundDeps.saveAsDraft` (bootstrap composes it from
   `CreateDraftUseCase`, since drafts imports outbound) and returns `drafted`, whatever the send switch says (a draft

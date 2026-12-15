@@ -25,7 +25,7 @@ export interface AgentWriteContext {
   conversationName: string;
   /**
    * The incoming message the write answers (`in_response_to`), already checked to be another person's message of this
-   * conversation from the last 24 h; `mentionsOwner` is true only when it tags the owner by uid (@All does not count).
+   * conversation; `mentionsOwner` is true only when it tags the owner by uid (@All does not count).
    * null when none was given.
    */
   anchor: { messageId: number; mentionsOwner: boolean } | null;
@@ -71,7 +71,7 @@ function agentWriteDecision(policy: SendPolicy, c: AgentWriteContext): AgentWrit
   }
   if (c.threadType === "group") {
     if (c.anchor === null) {
-      return refuse("trong nhóm, send_message cần in_response_to: message_id của tin nhắn người khác gửi trong nhóm này trong 24 giờ qua mà agent đang trả lời. "
+      return refuse("trong nhóm, send_message cần in_response_to: message_id của tin nhắn người khác gửi trong nhóm này mà agent đang trả lời. "
         + "(In a group, pass in_response_to: the incoming message you answer.)");
     }
     if (!c.anchor.mentionsOwner && policy.groupTrigger === "mention_only") {
