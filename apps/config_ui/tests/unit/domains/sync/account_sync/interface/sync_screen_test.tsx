@@ -371,4 +371,151 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     expect(row("Hội thoại")).toMatch(/^[\d.]+$/);
     expect(document.body.textContent).not.toMatch(/trò chuyện|contacts|group_history/);
   });
+
+  it("shows an early-stopped phone pull as Lỗi (never Xong) with the stop reason and stored X/Y conversations", async () => {
+    const fixture = setUp();
+    fixture.fake.setPhoneSyncOutcome(MOCK_INSTANCE.primary, {
+      status: "error",
+      reason: "lỗi kết nối (đã lưu 12/623 hội thoại điện thoại đã gửi)",
+      result: {
+        phone_conversations: 12,
+        phone_conversations_received: 623,
+        phone_unresolved: 0,
+        phone_messages_skipped: 0,
+        phone_parts_failed: 0,
+        phone_stopped_because: "lỗi kết nối (đã lưu 12/623 hội thoại điện thoại đã gửi)",
+        messages_new: 410,
+        messages_updated: 0,
+        api_calls: 19,
+        errors: ["phone_sync: lỗi kết nối"],
+      },
+    });
+    await advanceFakeClock(0);
+    fireEvent.click(screen.getByRole("button", { name: "Kéo lịch sử từ điện thoại" }));
+    await advanceFakeClock(2 * PHONE_STEP_MS + POLL_MS);
+
+    const card = screen.getByRole("heading", { name: "Kéo lịch sử từ điện thoại" }).closest(".card");
+    const pill = card?.querySelector(".pill");
+    expect(pill?.textContent).toBe("Lỗi");
+    expect(pill?.className).toContain("pill--bad");
+    expect(card?.textContent).not.toContain("Xong");
+    expect(card?.textContent).toContain("lỗi kết nối (đã lưu 12/623 hội thoại điện thoại đã gửi)");
+    expect(card?.textContent).toContain("Đã lưu 12/623 hội thoại; chạy lại để bổ sung phần còn thiếu");
+  });
+
+  it("shows skipped messages and failed history parts notices when a pull completes, with Vietnamese detail labels", async () => {
+    const fixture = setUp();
+    fixture.fake.setPhoneSyncOutcome(MOCK_INSTANCE.primary, {
+      status: "done",
+      reason: null,
+      result: {
+        phone_conversations: 45,
+        phone_conversations_received: 45,
+        phone_unresolved: 0,
+        phone_messages_skipped: 3,
+        phone_parts_failed: 2,
+        phone_stopped_because: null,
+        messages_new: 900,
+        messages_updated: 5,
+        api_calls: 7,
+        errors: ["phone sync partition p1: code 500", "phone sync partition p2: code 500"],
+      },
+    });
+    await advanceFakeClock(0);
+    fireEvent.click(screen.getByRole("button", { name: "Kéo lịch sử từ điện thoại" }));
+    await advanceFakeClock(2 * PHONE_STEP_MS + POLL_MS);
+
+    const card = screen.getByRole("heading", { name: "Kéo lịch sử từ điện thoại" }).closest(".card");
+    expect(card?.querySelector(".pill")?.textContent).toBe("Xong");
+    expect(card?.textContent).toContain("Bỏ qua 3 tin không lưu được");
+    expect(card?.textContent).toContain("Điện thoại không gửi được 2 phần lịch sử; phần còn lại đã lưu.");
+
+    const items = [...(card?.querySelectorAll("li") ?? [])].map((item) => item.textContent ?? "");
+    const labels = items.filter((text) => /^[^:]+: [\d.]+$/.test(text)).map((text) => text.split(":")[0] ?? "");
+    expect(labels.filter((label) => !/[^\u0000-\u007f]/.test(label))).toEqual([]);
+    expect(items).toContain("hội thoại điện thoại gửi: 45");
+    expect(items).toContain("tin bỏ qua không lưu được: 3");
+    expect(items).toContain("phần lịch sử điện thoại lỗi: 2");
+  });
+
+  it("shows legacy v0.1.1 stopped rows (normalized error and raw done with phone_sync error) as Lỗi with stored count, never Xong", async () => {
+    const now = Date.now();
+    const { fake, apiClient } = createApiClientFixture({ syncRunMs: RUN_MS, phoneSyncStepMs: PHONE_STEP_MS });
+    fake.setSyncData(MOCK_INSTANCE.primary, {
+      recentRuns: [
+        {
+          id: 901,
+          kind: "sync",
+          status: "error",
+          started_at: now - 60_000,
+          finished_at: now - 30_000,
+          summary: { accountId: 1, phoneConversations: 12, apiCalls: 2, errors: ["phone_sync: cannot store REAL value in INTEGER column messages.ttl"] },
+          reason: "phone_sync: cannot store REAL value in INTEGER column messages.ttl",
+          phone_sync: true,
+          phone_since_ms: 0,
+        },
+        {
+          id: 900,
+          kind: "sync",
+          status: "done",
+          started_at: now - 120_000,
+          finished_at: now - 90_000,
+          summary: { accountId: 1, phoneConversations: 50, phonePartsFailed: 1, apiCalls: 2, errors: ["phone sync partition p1: code 500"] },
+          reason: "phone sync partition p1: code 500",
+          phone_sync: true,
+          phone_since_ms: 0,
+        },
+      ],
+      failedPhoneRequests: [
+        {
+          id: 95,
+          status: "error",
+          run_by: "daemon",
+          since_ms: 0,
+          requested_at: now - 61_000,
+          started_at: now - 60_000,
+          finished_at: now - 30_000,
+          result: { phone_conversations: 12, errors: ["phone_sync: cannot store REAL value in INTEGER column messages.ttl"] },
+          reason: "cannot store REAL value in INTEGER column messages.ttl (dừng giữa chừng; đã lưu 12 hội thoại, bản cũ ghi nhầm là xong; chạy lại để bổ sung)",
+          run_id: 901,
+        },
+        {
+          // defense-in-depth: even if a raw done row with phone_sync: error slipped through without a matching run
+          id: 94,
+          status: "done",
+          run_by: "daemon",
+          since_ms: 0,
+          requested_at: now - 180_000,
+          started_at: now - 179_000,
+          finished_at: now - 150_000,
+          result: { phone_conversations: 9, errors: ["phone_sync: cannot store REAL value in INTEGER column messages.ttl"] },
+          reason: null,
+          run_id: 899,
+        },
+      ],
+    });
+    render(<SyncScreen instance={MOCK_INSTANCE.primary} syncApi={new SyncApiAdapter(apiClient)} pollIntervalMs={POLL_MS} />);
+    await advanceFakeClock(0);
+    await advanceFakeClock(0);
+
+    const rows = [...document.querySelectorAll(".runs > .runs__item")];
+    expect(rows).toHaveLength(3);
+    const byText = (needle: string) => rows.find((r) => r.textContent?.includes(needle));
+
+    const run901 = byText("#901");
+    expect(run901?.querySelector(".pill")?.textContent).toBe("Lỗi");
+    expect(run901?.textContent).not.toContain("Xong");
+    expect(run901?.textContent).toContain("đã lưu 12 hội thoại, bản cũ ghi nhầm là xong");
+    expect(run901?.textContent).toContain("Đã lưu 12 hội thoại; chạy lại để bổ sung phần còn thiếu");
+
+    const req94 = byText("#94");
+    expect(req94?.querySelector(".pill")?.textContent).toBe("Lỗi");
+    expect(req94?.textContent).not.toContain("Xong");
+    expect(req94?.textContent).toContain("cannot store REAL value in INTEGER column messages.ttl");
+    expect(req94?.textContent).toContain("Đã lưu 9 hội thoại; chạy lại để bổ sung phần còn thiếu");
+
+    const run900 = byText("#900");
+    expect(run900?.querySelector(".pill")?.textContent).toBe("Xong");
+    expect(run900?.textContent).toContain("Điện thoại không gửi được 1 phần lịch sử; phần còn lại đã lưu.");
+  });
 });

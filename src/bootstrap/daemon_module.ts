@@ -16,7 +16,7 @@ import { RunCloudReviewUseCase } from "../domains/messaging/drafts/index.ts";
 import { ExecuteOutboundActionUseCase } from "../domains/messaging/outbound/index.ts";
 import { DownloadAttachmentUseCase } from "../domains/media/media_files/index.ts";
 import { RunWebhookUseCase, type WebhookRunDeps } from "../domains/notification/webhook/index.ts";
-import { AccountSyncBusyError, DEFAULT_PERIODIC_SYNC, PeriodicSyncUseCase, SyncNowUseCase } from "../domains/sync/account_sync/index.ts";
+import { AccountSyncBusyError, DEFAULT_PERIODIC_SYNC, PeriodicSyncUseCase, PhoneSyncReportService, SyncNowUseCase } from "../domains/sync/account_sync/index.ts";
 import { ServePhoneSyncRequestsUseCase, type PhoneSyncOutcome } from "../domains/sync/phone_sync_requests/index.ts";
 import { CheckListenerFreeUseCase, ListenerBlockedError, RunListenerUseCase, type ListenerSummary } from "../domains/sync/listener/index.ts";
 import { McpModule, type HttpHandle } from "./mcp_module.ts";
@@ -172,11 +172,8 @@ function autoDownloader(o: DaemonOptions): ((messageId: number) => void) | undef
 async function runPhoneSync(syncNow: SyncNowUseCase, since: number): Promise<PhoneSyncOutcome> {
   try {
     const s = await syncNow.execute({ kind: "phone", since });
-    if (s.errors.length > 0 && s.phoneConversations === 0) throw new Error(s.errors.join("; "));
-    return {
-      status: "done",
-      result: { phone_conversations: s.phoneConversations, phone_unresolved: s.phoneUnresolved, messages_new: s.ingest.messagesInserted, messages_updated: s.ingest.messagesUpdated, api_calls: s.apiCalls, errors: s.errors },
-    };
+    // a pull that stopped before it was whole is an error with its counts, not a "done" (the page, the CLI and MCP say so)
+    return { status: s.phoneStoppedBecause === null ? "done" : "error", result: PhoneSyncReportService.toResult(s), stoppedBecause: s.phoneStoppedBecause };
   } catch (err) {
     if (err instanceof AccountSyncBusyError) return { status: "busy" };
     throw err;

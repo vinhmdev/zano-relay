@@ -78,6 +78,31 @@ function isBusyError(err: unknown): boolean {
   return code === 5 || code === 6;
 }
 
+/** SQLITE_CONSTRAINT (incl. extended codes such as the STRICT datatype 3091, NOT NULL, CHECK, FOREIGN KEY). */
+const SQLITE_CONSTRAINT = 19;
+/** What node:sqlite throws for a value it cannot bind (a Long object) or read back (an integer beyond 2^53 − 1). */
+const NODE_VALUE_CODES: ReadonlySet<string> = new Set(["ERR_INVALID_ARG_TYPE", "ERR_INVALID_ARG_VALUE", "ERR_OUT_OF_RANGE"]);
+
+/**
+ * The error is about the one row being written, not about the database: a constraint refused it (STRICT datatype, NOT NULL,
+ * CHECK, FOREIGN KEY), or node:sqlite could not bind or read one of its values. Writing the next row can succeed.
+ * Everything else (disk full, locked, read-only, corrupt, I/O, a bug in our own code) is not, and must end the work.
+ */
+function isRowFault(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  if ("errcode" in err && typeof err.errcode === "number") return (err.errcode & 0xff) === SQLITE_CONSTRAINT;
+  return "code" in err && typeof err.code === "string" && NODE_VALUE_CODES.has(err.code);
+}
+
+/**
+ * A row fault as a short label for a log line and a count: SQLite's own text (it names a table and a column, never a
+ * value: "cannot store REAL value in INTEGER column messages.ttl") or the node error code. Never the stored content.
+ */
+function describeRowFault(err: unknown): string {
+  if (err instanceof Error && "errcode" in err && typeof err.errcode === "number") return err.message;
+  return err && typeof err === "object" && "code" in err && typeof err.code === "string" ? err.code : "lỗi dữ liệu";
+}
+
 function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
@@ -128,4 +153,4 @@ function countRows(db: Db, table: string): number {
 }
 
 /** SQLite access shared by every feature: open with the app pragmas, transactions, small helpers. */
-export const DatabaseAdapter = { openDatabase, openReadOnlyDatabase, openReadOnlyConnection, transaction, isBusyError, pragma, countRows } as const;
+export const DatabaseAdapter = { openDatabase, openReadOnlyDatabase, openReadOnlyConnection, transaction, isBusyError, isRowFault, describeRowFault, pragma, countRows } as const;

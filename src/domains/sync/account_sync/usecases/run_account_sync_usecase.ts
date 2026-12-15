@@ -26,6 +26,7 @@ import {
 } from "../models/account_sync_summary_model.ts";
 import type { PhoneSyncProgress } from "../models/phone_sync_progress_model.ts";
 import { PhoneSyncProgressService } from "../services/phone_sync_progress_service.ts";
+import { PhoneSyncReportService } from "../services/phone_sync_report_service.ts";
 
 const { transaction } = DatabaseAdapter;
 
@@ -119,6 +120,11 @@ export class RunAccountSyncUseCase {
     this.limiter = deps.limiter ?? new RateLimiterService(this.opts.delayMs, this.sleep, this.now);
   }
 
+  /** One-line CLI summary for the end of a phone pull (keeps interface/ decoupled from services/). */
+  static describePhoneEnd(s: AccountSyncSummary): string {
+    return PhoneSyncReportService.describeEnd(PhoneSyncReportService.toResult(s), s.phoneStoppedBecause);
+  }
+
   /** Every Zalo call goes through here: rate limit + retry with backoff. */
   private async call<T>(label: string, fn: () => Promise<T>): Promise<T> {
     return RetryService.withRetry(async () => {
@@ -165,6 +171,7 @@ export class RunAccountSyncUseCase {
     const ingestor = new IngestPayloadUseCase(this.db, accountId, this.now);
     const summary: AccountSyncSummary = {
       accountId, friends: 0, groups: 0, members: 0, groupHistoryPages: 0, phoneConversations: 0, phoneUnresolved: 0,
+      phoneConversationsReceived: 0, phoneMessagesSkipped: 0, phonePartsFailed: 0, phoneStoppedBecause: null,
       apiCalls: 0, ingest: ingestor.counters, errors: [],
     };
     const phoneSync = this.opts.phoneSince !== null && this.opts.phoneSince !== undefined;
@@ -236,7 +243,9 @@ export class RunAccountSyncUseCase {
         await this.syncFromPhone(accountId, this.opts.phoneSince, ingestor, summary, !!this.opts.viaOwnListener, stop);
       }
       summary.apiCalls = this.calls;
-      this.runs.finishRun(runId, summary.errors.length ? "error" : "done", summary, summary.errors.join("\n") || null);
+      // a pull that went through but skipped messages is done, with the skipped count as its note (the page, the CLI and MCP show it)
+      const note = summary.phoneMessagesSkipped > 0 ? PhoneSyncReportService.describeSkipped(summary) : null;
+      this.runs.finishRun(runId, summary.errors.length ? "error" : "done", summary, summary.errors.join("\n") || note);
       return summary;
     } catch (err) {
       summary.apiCalls = this.calls;
@@ -445,19 +454,37 @@ export class RunAccountSyncUseCase {
         },
       });
       report(PhoneSyncProgressService.saving(progress, this.now()));
+      summary.phoneConversationsReceived = res.conversations.length;
+      summary.phonePartsFailed = res.errors.length;
+      for (const e of res.errors) summary.errors.push(`phone sync partition ${e.partition}: code ${e.code}`);
+      // the phone could not send anything at all (its conversation list failed): there is nothing to store, and nothing is "done"
+      if (res.conversations.length === 0 && res.errors.length > 0) {
+        throw new Error(`điện thoại không gửi được lịch sử (${res.errors.length} phần lỗi: ${res.errors.slice(0, 3).map((e) => `mã ${e.code}`).join(", ")}`
+          + `${res.errors.length > 3 ? ", …" : ""})`);
+      }
+      const refused = new Map<string, number>();
       for (const conv of res.conversations) {
         if (!conv.threadId) { summary.phoneUnresolved++; continue; }
         const mapped = conv.messages.map((m) => MessageMapper.fromSyncedMessage(conv, m, this.client.ownId)).filter((m): m is Message => m !== null);
-        ingestor.messagesBatch(mapped);
+        // a message without a usable time, or one the database refuses, is skipped and counted: it never ends the pull
+        summary.phoneMessagesSkipped += conv.messages.length - mapped.length;
+        const skipped = ingestor.messagesBatchSkippingRefused(mapped);
+        summary.phoneMessagesSkipped += skipped.count;
+        for (const [reason, n] of skipped.reasons) refused.set(reason, (refused.get(reason) ?? 0) + n);
         summary.phoneConversations++;
       }
-      for (const e of res.errors) summary.errors.push(`phone sync partition ${e.partition}: code ${e.code}`);
-      this.state.set(accountId, scope, { status: "done", checkpoint: { from, completedAt: this.now() }, itemsDelta: summary.phoneConversations });
+      // reasons only (SQLite names a table and a column, never a value): no message content ever reaches the log
+      for (const [reason, n] of refused) this.log.warn(`Điện thoại: bỏ qua ${n} tin không lưu được (${reason}).`);
+      this.state.set(accountId, scope, {
+        status: "done", checkpoint: { from, completedAt: this.now(), messagesSkipped: summary.phoneMessagesSkipped }, itemsDelta: summary.phoneConversations,
+      });
     } catch (err) {
       this.state.set(accountId, scope, { status: "error", error: (err as Error).message });
       if (err instanceof AccountSyncStoppedError || this.signal?.aborted) throw new AccountSyncStoppedError("Đồng bộ từ điện thoại đã dừng giữa chừng.");
+      // the pull ended before it was whole: what was stored stays (a re-run fills in the rest), and it is reported as stopped, never as done
+      summary.phoneStoppedBecause = PhoneSyncReportService.describeStop(summary, (err as Error).message);
       summary.errors.push(`phone_sync: ${(err as Error).message}`);
-      this.log.warn(`Đồng bộ từ điện thoại thất bại: ${(err as Error).message}`);
+      this.log.warn(`Đồng bộ từ điện thoại dừng giữa chừng: ${summary.phoneStoppedBecause}`);
     }
   }
 }

@@ -63,7 +63,9 @@ Mã QR hết hạn sau khoảng 100 giây và trang tự thay mã mới, tối �
 - **Đồng bộ ngay** lấy bạn bè, nhóm, thành viên và lịch sử nhóm. Lần sau đi tiếp từ chỗ lần trước dừng.
 - **Kéo lịch sử từ điện thoại** lấy cả tin 1-1 mà điện thoại còn giữ. Chọn số ngày gần đây (gõ số bất kỳ, hoặc chọn
   7, 30, 90, 365), chọn từ một ngày, hoặc chọn toàn bộ lịch sử. Bấm xong thì xác nhận trên điện thoại. Trang hiện tiến
-  độ trong lúc kéo; tải lại trang hay mở tab khác vẫn thấy lần kéo đang chạy.
+  độ trong lúc kéo; tải lại trang hay mở tab khác vẫn thấy lần kéo đang chạy. Nếu lượt kéo dừng giữa chừng, trang báo
+  **Lỗi** (không bao giờ báo **Xong**) kèm lý do và số hội thoại đã lưu (`đã lưu X/Y hội thoại`); nếu hoàn tất nhưng có
+  tin bỏ qua hoặc phần lịch sử lỗi thì báo rõ số lượng.
 - Danh sách các lần đồng bộ gần đây ghi kết quả từng lần, kể cả lần kéo bị lỗi hay bị huỷ, kèm lý do.
 
 Mỗi lúc chỉ một lượt đồng bộ chạy. Bấm khi đang có lượt khác thì trang báo lượt nào đang chạy; chờ lượt đó xong rồi bấm

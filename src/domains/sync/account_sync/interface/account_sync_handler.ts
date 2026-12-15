@@ -53,13 +53,18 @@ function register(program: Command, deps: CliDeps, phoneByDaemon?: PhoneSyncByDa
         }, { limiter, ...(deps.sleep ? { sleep: deps.sleep } : {}) });
         const s = await sync.run();
         deps.out([
-          "Đồng bộ xong:",
+          s.phoneStoppedBecause === null ? "Đồng bộ xong:" : "Đồng bộ CHƯA xong (kéo từ điện thoại dừng giữa chừng):",
           `  bạn bè ${s.friends}, nhóm ${s.groups}, lượt thành viên ${s.members}, trang lịch sử nhóm ${s.groupHistoryPages}`,
           `  tin mới ${s.ingest.messagesInserted}, tin cập nhật ${s.ingest.messagesUpdated}, sửa ${s.ingest.edits}`,
           `  hội thoại từ điện thoại ${s.phoneConversations}${s.phoneUnresolved ? ` (không xác định id: ${s.phoneUnresolved})` : ""}`,
           `  lời gọi API ${s.apiCalls}${s.errors.length ? `, lỗi ${s.errors.length} (xem \`stats\`)` : ""}`,
         ].join("\n"));
         PersistSessionUseCase.execute(client, paths, log);
+        // the phone part says how it ended; one that stopped before it was whole ends the command as a failure (exit 1), never as "xong"
+        if (opts.phoneSync && !isByDaemon) {
+          deps.out(RunAccountSyncUseCase.describePhoneEnd(s));
+          if (s.phoneStoppedBecause !== null) throw new Error("Kéo từ điện thoại dừng giữa chừng: lịch sử chưa đủ, chạy lại lệnh để bổ sung.");
+        }
         if (isByDaemon && phoneByDaemon) deps.out((await phoneByDaemon.runByDaemon(db, opts.since ?? TimeService.parseSince(DEFAULT_PHONE_SINCE))).join("\n"));
       });
     });

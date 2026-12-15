@@ -1251,3 +1251,49 @@ test("an instance that fails to open is tried again on the next request (a fixed
     await s.server.close();
   }
 });
+
+test("HTTP phone-sync-requests normalizes legacy v0.1.1 early-stopped rows to error while keeping partition-error-only rows done", async () => {
+  const s = await start();
+  try {
+    assert.equal((await s.api("GET", "/instances/default/sync", undefined)).status, 200);
+    let legacyId = 0;
+    let partitionOnlyId = 0;
+    const db = DatabaseAdapter.openDatabase(path.join(DATA_DIR, "zano-relay.db"));
+    try {
+      const accountId = new SaveAccountUseCase(db).ensureAccount(s.client.ownId);
+      const now = Date.now();
+      const ins = db.prepare(`INSERT INTO phone_sync_requests (account_id, since_ms, status, run_by, requested_at, started_at, finished_at, result_json, reason)
+        VALUES (?, 0, 'done', 'daemon', ?, ?, ?, ?, NULL) RETURNING id`);
+      legacyId = Number((ins.get(accountId, now - 10_000, now - 9_000, now - 8_000, JSON.stringify({
+        phone_conversations: 12,
+        errors: ["phone_sync: cannot store REAL value in INTEGER column messages.ttl"],
+      })) as { id: number }).id);
+      partitionOnlyId = Number((ins.get(accountId, now - 5_000, now - 4_000, now - 3_000, JSON.stringify({
+        phone_conversations: 50,
+        errors: ["phone sync partition p1: code 500"],
+      })) as { id: number }).id);
+    } finally {
+      db.close();
+    }
+
+    const legacyRes = await s.api("GET", `/instances/default/phone-sync-requests/${legacyId}`, undefined);
+    assert.equal(legacyRes.status, 200);
+    assert.equal(legacyRes.json?.status, "error");
+    assert.match(str(legacyRes.json?.reason), /cannot store REAL value in INTEGER column messages\.ttl.*đã lưu 12 hội thoại/);
+
+    const partRes = await s.api("GET", `/instances/default/phone-sync-requests/${partitionOnlyId}`, undefined);
+    assert.equal(partRes.status, 200);
+    assert.equal(partRes.json?.status, "done");
+    assert.equal(partRes.json?.reason, null);
+
+    const listRes = await s.api("GET", "/instances/default/phone-sync-requests", undefined);
+    assert.equal(listRes.status, 200);
+    const recent = listRes.json?.recent_requests as unknown as Array<{ id: number; status: string; reason: string | null }>;
+    const foundLegacy = recent.find((r) => r.id === legacyId);
+    assert.ok(foundLegacy, "legacy stopped row appears in recent_requests");
+    assert.equal(foundLegacy?.status, "error");
+    assert.equal(recent.some((r) => r.id === partitionOnlyId), false, "partition-error-only done row stays out of recent_requests");
+  } finally {
+    await s.server.close();
+  }
+});

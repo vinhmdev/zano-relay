@@ -67,6 +67,7 @@ interface InstanceState {
   isLoginFinalApplied: boolean;
   syncRuns: Map<number, { run: Schemas["SyncRun"]; startedAt: number }>;
   phoneRequests: Map<number, { request: Schemas["PhoneSyncRequest"]; requestedAt: number }>;
+  nextPhoneOutcome: { status: Schemas["PhoneSyncRequest"]["status"]; result: Record<string, unknown> | null; reason: string | null } | null;
   /** the send switch as the mock config.yaml says (ADR-0010) */
   isSendEnabled: boolean;
   /** the Cloud review switch as the mock config.yaml says (`cloud_review.enabled`, ADR-0007 §7.2) */
@@ -161,6 +162,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       isLoginFinalApplied: false,
       syncRuns: new Map(),
       phoneRequests: new Map(),
+      nextPhoneOutcome: null,
       isSendEnabled: fixture.status?.send.is_send_enabled ?? false,
       isCloudReviewEnabled: false,
       cloudLink: { state: "none", line: null, linked_at: null, thread_name: null },
@@ -242,7 +244,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
     return entry.run;
   }
 
-  function phoneRequestView(entry: { request: Schemas["PhoneSyncRequest"]; requestedAt: number }): Schemas["PhoneSyncRequest"] {
+  function phoneRequestView(state: InstanceState, entry: { request: Schemas["PhoneSyncRequest"]; requestedAt: number }): Schemas["PhoneSyncRequest"] {
     const elapsed = now() - entry.requestedAt;
     if (entry.request.status === "queued" && elapsed >= phoneSyncStepMs) {
       entry.request = { ...entry.request, status: "running", started_at: entry.requestedAt + phoneSyncStepMs };
@@ -258,7 +260,19 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       };
     }
     if (entry.request.status === "running" && elapsed >= 2 * phoneSyncStepMs) {
-      entry.request = { ...entry.request, status: "done", finished_at: now(), result: { phone_conversations: 46, phone_unresolved: 2, messages_new: 1_287, messages_updated: 0, api_calls: 3, errors: [] } };
+      const custom = state.nextPhoneOutcome;
+      entry.request = {
+        ...entry.request,
+        status: custom?.status ?? "done",
+        finished_at: now(),
+        result: custom
+          ? custom.result
+          : {
+              phone_conversations: 46, phone_conversations_received: 48, phone_messages_skipped: 0, phone_parts_failed: 0,
+              phone_stopped_because: null, phone_unresolved: 2, messages_new: 1_287, messages_updated: 0, api_calls: 3, errors: [],
+            },
+        reason: custom?.reason ?? null,
+      };
     }
     return entry.request;
   }
@@ -519,7 +533,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
     }
     if (route === "POST phone-sync-requests") {
       for (const entry of state.phoneRequests.values()) {
-        const status = phoneRequestView(entry).status;
+        const status = phoneRequestView(state, entry).status;
         if (status === "queued" || status === "running") return error(409, "busy", "Đang có một yêu cầu kéo lịch sử.");
       }
       // this page's own "Đồng bộ ngay" holds the sync lock: refused, nothing stored (QA df55bfe #3, round 2)
@@ -546,14 +560,14 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       return json(202, request);
     }
     if (route === "GET phone-sync-requests") {
-      const views = [...state.phoneRequests.values()].map(phoneRequestView);
+      const views = [...state.phoneRequests.values()].map((entry) => phoneRequestView(state, entry));
       const open = views.find((request) => request.status === "queued" || request.status === "running");
       const failed = views.filter((request) => request.status === "error" || request.status === "cancelled").reverse();
       return json(200, { open_request: open ?? null, recent_requests: [...failed, ...(fixture.failedPhoneRequests ?? [])].slice(0, 10) });
     }
     if (method === "GET" && rest[0] === "phone-sync-requests" && rest.length === 2) {
       const entry = state.phoneRequests.get(Number(rest[1]));
-      return entry === undefined ? error(404, "not_found", "Không thấy yêu cầu này.") : json(200, phoneRequestView(entry));
+      return entry === undefined ? error(404, "not_found", "Không thấy yêu cầu này.") : json(200, phoneRequestView(state, entry));
     }
     // ADR-0008: the background listener card (from the fixture's daemon state), Bật lại and Đăng xuất
     if (route === "GET daemon") return json(200, listenerStatus(state));
@@ -622,6 +636,26 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
         state.refusedAt = change.sessionCheck === "refused" ? now() : null;
       }
       if (change.daemonState !== undefined) setDaemonState(state, change.daemonState);
+    },
+
+    /** Test hook: what the next phone sync finishes with, or replacing recent runs / failed phone requests. */
+    setPhoneSyncOutcome(
+      name: string,
+      outcome: { status: Schemas["PhoneSyncRequest"]["status"]; result: Record<string, unknown> | null; reason: string | null } | null,
+    ): void {
+      const state = instances.get(name);
+      if (state === undefined) throw new Error(`no instance ${name} in the fake`);
+      state.nextPhoneOutcome = outcome;
+    },
+
+    setSyncData(
+      name: string,
+      data: { recentRuns?: Schemas["SyncRun"][]; failedPhoneRequests?: Schemas["PhoneSyncRequest"][] },
+    ): void {
+      const state = instances.get(name);
+      if (state === undefined) throw new Error(`no instance ${name} in the fake`);
+      if (data.recentRuns !== undefined) state.fixture.sync.recent_runs = data.recentRuns;
+      if (data.failedPhoneRequests !== undefined) state.fixture.failedPhoneRequests = data.failedPhoneRequests;
     },
 
     handle(request: FakeRequest): FakeResponse {

@@ -2045,9 +2045,15 @@ export interface components {
             status: "running" | "done" | "error" | "stopped";
             started_at?: components["schemas"]["EpochMs"];
             finished_at?: components["schemas"]["EpochMs"] | null;
+            /**
+             * @description Run summary (AccountSyncSummary or ListenerSummary). Phone sync runs include `phoneConversations`,
+             *     `phoneUnresolved`, `phoneConversationsReceived`, `phoneMessagesSkipped`, `phonePartsFailed`,
+             *     and `phoneStoppedBecause` (null when the pull went through to the end).
+             */
             summary?: {
                 [key: string]: unknown;
             };
+            /** @description Error reason for `error` runs, or skipped-message note when a `done` phone sync skipped messages. */
             reason?: string | null;
             /** @description ADR-0009 addition. A sync that pulled history from the phone (`sync --phone-sync`, or a phone sync request). */
             phone_sync?: boolean;
@@ -2077,7 +2083,12 @@ export interface components {
         };
         PhoneSyncRequest: {
             id: number;
-            /** @enum {string} */
+            /**
+             * @description A pull that stopped before storing everything it received ends in `error` (with `reason` and partial counts
+             *     in `result`). Legacy v0.1.1 rows stored as `done` with `"phone_sync: ..."` in `result.errors` are normalized
+             *     on read to `error` with their reason without rewriting the stored row; partition errors alone keep `done`.
+             * @enum {string}
+             */
             status: "queued" | "running" | "done" | "error" | "cancelled";
             /** @enum {string} */
             run_by?: "daemon" | "ui";
@@ -2089,8 +2100,12 @@ export interface components {
             /** @description ADR-0009 addition. Where the running sync stands; null until the runner reports, kept after it ends. */
             progress?: components["schemas"]["PhoneSyncProgress"] | null;
             /**
-             * @description The finished sync's counts: `phone_conversations` (stored), `phone_unresolved` (sent by the phone but Zalo gave
-             *     no id, not stored; ADR-0009 addition, QA df55bfe #6), `messages_new`, `messages_updated`, `api_calls`, `errors`.
+             * @description The finished (or stopped-early) sync's counts: `phone_conversations` (stored), `phone_conversations_received`
+             *     (sent by the phone), `phone_unresolved` (sent by the phone but Zalo gave no id, not stored; ADR-0009 addition,
+             *     QA df55bfe #6), `phone_messages_skipped` (unusable time or DB constraint refusal), `phone_parts_failed`
+             *     (history partitions the phone failed to send), `phone_stopped_because` (string when stopped early, or null),
+             *     `messages_new`, `messages_updated`, `api_calls`, `errors`. Non-null on `error` when the pull stopped early
+             *     after storing partial counts.
              */
             result?: {
                 [key: string]: unknown;
@@ -2105,7 +2120,8 @@ export interface components {
             /**
              * @description The account's last requests that ended in `error` or `cancelled`, newest first, with their reason: one that
              *     never started a run (`run_id` null: the daemon did not pick it up, the listener was taken) shows only here.
-             *     A request refused at POST (409) is not stored and is not listed.
+             *     Legacy v0.1.1 early-stopped rows normalized on read to `error` are included here, whereas pulls with only
+             *     partition errors keep `done` and are excluded. A request refused at POST (409) is not stored and is not listed.
              */
             recent_requests: components["schemas"]["PhoneSyncRequest"][];
         };

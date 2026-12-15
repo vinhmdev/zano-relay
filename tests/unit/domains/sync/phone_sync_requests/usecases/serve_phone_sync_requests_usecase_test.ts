@@ -20,7 +20,7 @@ function setup(holder: "daemon" | "listen" | null) {
   const accountId = new SaveAccountUseCase(db, now).ensureAccount("7001000000000000001");
   if (holder) new ListenerLeaseRepository(db, { now }).acquire(accountId, { holderId: holder, holderKind: holder, pid: process.pid, hostname: "test" });
   const ranHere: number[] = [];
-  const request = new RequestPhoneSyncUseCase(db, log, { now, runHere: async (ms) => { ranHere.push(ms); return { phone_conversations: 3 }; } });
+  const request = new RequestPhoneSyncUseCase(db, log, { now, runHere: async (ms) => { ranHere.push(ms); return { result: { phone_conversations: 3 }, stoppedBecause: null }; } });
   return { db, now, advance: (ms: number) => { t += ms; }, request, ranHere };
 }
 
@@ -33,7 +33,7 @@ test("with the daemon on the lease the request is queued, the daemon runs it, an
   assert.deepEqual(s.ranHere, [], "the UI never runs it while the daemon holds the listener");
   assert.throws(() => s.request.execute(42), PhoneSyncRequestBusyError, "one open request per account");
 
-  const outcomes = [{ status: "busy" as const }, { status: "done" as const, result: { phone_conversations: 5 } }];
+  const outcomes = [{ status: "busy" as const }, { status: "done" as const, result: { phone_conversations: 5 }, stoppedBecause: null }];
   const runs: number[] = [];
   const serve = new ServePhoneSyncRequestsUseCase(s.db, async (ms) => { runs.push(ms); return outcomes.shift() ?? { status: "busy" }; }, log, { now: s.now });
   assert.equal(await serve.serveOnce(), true);
@@ -82,7 +82,7 @@ test("start/stop: the poll loop serves queued requests and stops cleanly", async
   const s = setup("daemon");
   const id = s.request.execute(5).request.id;
   let served = 0;
-  const serve = new ServePhoneSyncRequestsUseCase(s.db, async () => { served++; return { status: "done", result: {} }; }, log, { now: s.now, pollMs: 1 });
+  const serve = new ServePhoneSyncRequestsUseCase(s.db, async () => { served++; return { status: "done", result: {}, stoppedBecause: null }; }, log, { now: s.now, pollMs: 1 });
   serve.start();
   for (let i = 0; i < 100 && served === 0; i++) await new Promise((r) => setTimeout(r, 5));
   await serve.stop();
@@ -107,7 +107,7 @@ test("the daemon writes a running request's progress at every change; a late rep
     onProgress(progressAt("receiving", 60, 2));
     seen.push(GetPhoneSyncRequestUseCase.execute(s.db, request.id)?.progress?.conversationsReceived);
     late = onProgress;
-    return { status: "done", result: { phone_conversations: 90 } };
+    return { status: "done", result: { phone_conversations: 90 }, stoppedBecause: null };
   }, log, { now: s.now });
   await serve.serveOnce();
   assert.deepEqual(seen, [30, 60]);
@@ -127,7 +127,7 @@ test("a request the config UI runs itself records its progress too (ADR-0009)", 
     await Promise.resolve();
     onProgress(progressAt("receiving", 30, 5));
     during = GetPhoneSyncRequestUseCase.execute(db, id)?.progress?.stage;
-    return { phone_conversations: 90 };
+    return { result: { phone_conversations: 90 }, stoppedBecause: null };
   } });
   const started = request.execute(0);
   id = started.request.id;
@@ -148,13 +148,13 @@ test("a second request names who is already pulling: this page (with its range),
   const accountId = new SaveAccountUseCase(db, now).ensureAccount("7001000000000000001");
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
-  const page = new RequestPhoneSyncUseCase(db, log, { now, pid: process.pid, runHere: async () => { await gate; return {}; } });
+  const page = new RequestPhoneSyncUseCase(db, log, { now, pid: process.pid, runHere: async () => { await gate; return { result: {}, stoppedBecause: null }; } });
   const started = page.execute(0);
   // the page's own phone sync holds the lease while it runs (as RunAccountSyncUseCase does)
   new ListenerLeaseRepository(db, { now }).acquire(accountId, { holderId: "page", holderKind: "phone_sync", pid: process.pid, hostname: "test" });
   assert.throws(() => page.execute(0), (err: Error) => err instanceof PhoneSyncRequestBusyError
     && err.message === "Trang này đang kéo lịch sử từ điện thoại (khoảng toàn bộ lịch sử), chờ xong.");
-  const otherPage = new RequestPhoneSyncUseCase(db, log, { now, pid: process.pid + 1, runHere: async () => ({}) });
+  const otherPage = new RequestPhoneSyncUseCase(db, log, { now, pid: process.pid + 1, runHere: async () => ({ result: {}, stoppedBecause: null }) });
   assert.throws(() => otherPage.execute(0), says(`^Một trang cấu hình khác đang kéo lịch sử từ điện thoại \\(yêu cầu #${started.request.id}, pid ${process.pid}, khoảng toàn bộ lịch sử\\), chờ xong\\.$`));
   release();
   await started.work;
@@ -210,7 +210,7 @@ test("a request records the run it started (daemon and page); failed requests ar
 
   // the page runs one itself: its run is recorded too
   const page = setup(null);
-  const here = new RequestPhoneSyncUseCase(page.db, log, { now: page.now, runHere: async (_ms, _progress, onRunStarted) => { onRunStarted(77); return { phone_conversations: 1 }; } });
+  const here = new RequestPhoneSyncUseCase(page.db, log, { now: page.now, runHere: async (_ms, _progress, onRunStarted) => { onRunStarted(77); return { result: { phone_conversations: 1 }, stoppedBecause: null }; } });
   const { request, work } = here.execute(0);
   await work;
   assert.equal(GetPhoneSyncRequestUseCase.execute(page.db, request.id)?.runId, 77);
@@ -230,7 +230,7 @@ test("while this page's own 'Đồng bộ ngay' runs, a phone request is refused
 
   // another process (CLI `sync`, another page) is syncing: the old wording, still refused before anything is stored
   const other = runs.startRun(accountId, "sync", 4242);
-  const page = new RequestPhoneSyncUseCase(s.db, log, { now: s.now, isAlive: () => true, runHere: async () => ({}) });
+  const page = new RequestPhoneSyncUseCase(s.db, log, { now: s.now, isAlive: () => true, runHere: async () => ({ result: {}, stoppedBecause: null }) });
   assert.throws(() => page.execute(0), says(/^Một lượt đồng bộ khác đang chạy \(pid 4242\); không chạy chồng\. Thử lại sau\.$/));
   assert.equal(rows(), 0);
   runs.finishRun(other, "done", {});
@@ -265,4 +265,74 @@ test("a page sync that starts in the instant before the phone run is named as th
   const listed = GetPhoneSyncRequestUseCase.list(s.db, { now: s.now }).recentFailed;
   assert.equal(listed.find((r) => r.id === ownRow)?.reason, soft);
   assert.equal(listed.find((r) => r.id === otherRow)?.reason, "Một lượt đồng bộ khác đang chạy (pid 777); không chạy chồng. Thử lại sau.");
+});
+
+test("early-stopped pulls (daemon and page) are stored as error with partial counts, never done", async () => {
+  const daemonSide = setup("daemon");
+  const req1 = daemonSide.request.execute(0).request;
+  const partial = { phone_conversations: 12, phone_conversations_received: 623, messages_new: 400, errors: ["phone_sync: disk full"] };
+  const reason = "disk full (đã lưu 12/623 hội thoại điện thoại đã gửi)";
+  const serve = new ServePhoneSyncRequestsUseCase(daemonSide.db, async () => ({
+    status: "error", result: partial, stoppedBecause: reason,
+  }), log, { now: daemonSide.now });
+  assert.equal(await serve.serveOnce(), true);
+  const stored1 = GetPhoneSyncRequestUseCase.execute(daemonSide.db, req1.id);
+  assert.equal(stored1?.status, "error");
+  assert.equal(stored1?.reason, reason);
+  assert.deepEqual(stored1?.result, partial);
+  assert.equal(GetPhoneSyncRequestUseCase.list(daemonSide.db, { now: daemonSide.now }).recentFailed[0]?.id, req1.id);
+
+  const pageSide = setup(null);
+  const here = new RequestPhoneSyncUseCase(pageSide.db, log, {
+    now: pageSide.now,
+    runHere: async () => ({ result: partial, stoppedBecause: reason }),
+  });
+  const started = here.execute(0);
+  await started.work;
+  const stored2 = GetPhoneSyncRequestUseCase.execute(pageSide.db, started.request.id);
+  assert.equal(stored2?.status, "error");
+  assert.equal(stored2?.reason, reason);
+  assert.deepEqual(stored2?.result, partial);
+});
+
+test("legacy v0.1.1 done rows with 'phone_sync: ' in result.errors normalize to error on read without rewriting DB; partition-error-only rows stay done", () => {
+  const s = setup("daemon");
+  const accountId = (s.db.prepare("SELECT id FROM accounts").get() as { id: number }).id;
+  const ins = s.db.prepare(`INSERT INTO phone_sync_requests (account_id, since_ms, status, run_by, requested_at, started_at, finished_at, result_json, reason)
+    VALUES (?, 0, 'done', 'daemon', ?, ?, ?, ?, NULL) RETURNING id`);
+
+  const legacyId = Number((ins.get(accountId, s.now(), s.now(), s.now(), JSON.stringify({
+    phone_conversations: 12,
+    errors: ["phone_sync: cannot store REAL value in INTEGER column messages.ttl"],
+  })) as { id: number }).id);
+
+  const partitionOnlyId = Number((ins.get(accountId, s.now() + 1, s.now() + 1, s.now() + 1, JSON.stringify({
+    phone_conversations: 50,
+    errors: ["phone sync partition p1: code 500"],
+  })) as { id: number }).id);
+
+  const falsePositiveNoteId = Number((ins.get(accountId, s.now() + 2, s.now() + 2, s.now() + 2, JSON.stringify({
+    phone_conversations: 5,
+    note: "phone_sync: ignore me",
+    errors: [],
+  })) as { id: number }).id);
+
+  const badJsonId = Number((ins.get(accountId, s.now() + 3, s.now() + 3, s.now() + 3, "{broken-json") as { id: number }).id);
+
+  const legacy = GetPhoneSyncRequestUseCase.execute(s.db, legacyId);
+  assert.equal(legacy?.status, "error");
+  assert.match(legacy?.reason ?? "", /cannot store REAL value in INTEGER column messages\.ttl.*đã lưu 12 hội thoại/);
+
+  // raw SQLite row is never mutated
+  const raw = s.db.prepare("SELECT status, reason FROM phone_sync_requests WHERE id = ?").get(legacyId) as { status: string; reason: string | null };
+  assert.equal(raw.status, "done");
+  assert.equal(raw.reason, null);
+
+  assert.equal(GetPhoneSyncRequestUseCase.execute(s.db, partitionOnlyId)?.status, "done");
+  assert.equal(GetPhoneSyncRequestUseCase.execute(s.db, partitionOnlyId)?.reason, null);
+  assert.equal(GetPhoneSyncRequestUseCase.execute(s.db, falsePositiveNoteId)?.status, "done");
+  assert.equal(GetPhoneSyncRequestUseCase.execute(s.db, badJsonId)?.status, "done");
+
+  const failedIds = GetPhoneSyncRequestUseCase.list(s.db, { now: s.now }).recentFailed.map((r) => r.id);
+  assert.deepEqual(failedIds, [legacyId]);
 });

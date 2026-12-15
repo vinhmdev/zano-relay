@@ -7,3 +7,4 @@ export { SyncToolHandler } from "./interface/sync_tool_handler.ts";
 export { SyncHttpHandler } from "./interface/sync_http_handler.ts";
 export { GetSyncStatusUseCase } from "./usecases/get_sync_status_usecase.ts";
 export type { PhoneSyncProgress } from "./models/phone_sync_progress_model.ts";
+export { PhoneSyncReportService } from "./services/phone_sync_report_service.ts";

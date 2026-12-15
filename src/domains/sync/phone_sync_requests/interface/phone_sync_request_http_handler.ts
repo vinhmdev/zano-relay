@@ -3,8 +3,8 @@ import { SharedPacingAdapter } from "../../../../core/pacing/shared_pacing_adapt
 import { TimeService } from "../../../../core/time/time_service.ts";
 import { UiHttpError, UiResponseService } from "../../../../shared/ui/ui_response_service.ts";
 import type { UiInstanceContext, UiRoute } from "../../../../shared/ui/ui_route_model.ts";
-import { SyncNowUseCase, type PhoneSyncProgress } from "../../account_sync/index.ts";
-import { PhoneSyncNoAccountError, PhoneSyncRequestBusyError, type PhoneSyncRequest } from "../models/phone_sync_request_model.ts";
+import { PhoneSyncReportService, SyncNowUseCase, type PhoneSyncProgress } from "../../account_sync/index.ts";
+import { PhoneSyncNoAccountError, PhoneSyncRequestBusyError, type PhoneSyncEnd, type PhoneSyncRequest } from "../models/phone_sync_request_model.ts";
 import { GetPhoneSyncRequestUseCase } from "../usecases/get_phone_sync_request_usecase.ts";
 import { RequestPhoneSyncUseCase } from "../usecases/request_phone_sync_usecase.ts";
 
@@ -32,19 +32,14 @@ const describe = (r: PhoneSyncRequest): Record<string, unknown> => ({
  */
 async function runHere(
   ctx: UiInstanceContext, sinceMs: number, signal: AbortSignal, onPhoneProgress: (progress: PhoneSyncProgress) => void, onRunStarted: (runId: number) => void,
-): Promise<Record<string, unknown>> {
+): Promise<PhoneSyncEnd> {
   const client = await ctx.zalo();
   if (signal.aborted) throw new Error("Đã đăng xuất trong lúc kết nối Zalo: không kéo lịch sử từ điện thoại.");
   const s = await new SyncNowUseCase({
     db: ctx.db, client, log: ctx.log, pacer: new SharedPacingAdapter(ctx.db, `zalo:${client.ownId}`, ctx.config.pacing.minDelayMs),
     delayMs: ctx.config.pacing.minDelayMs, maxPagesPerGroup: 1, ownsListener: false, mayTakeListener: true, signal, onPhoneProgress, onRunStarted,
   }).execute({ kind: "phone", since: sinceMs });
-  if (s.errors.length > 0 && s.phoneConversations === 0) throw new Error(s.errors.join("; "));
-  return {
-    // conversations whose id Zalo could not resolve are counted apart, as the CLI does (QA df55bfe #6)
-    phone_conversations: s.phoneConversations, phone_unresolved: s.phoneUnresolved, messages_new: s.ingest.messagesInserted, messages_updated: s.ingest.messagesUpdated,
-    api_calls: s.apiCalls, errors: s.errors,
-  };
+  return { result: PhoneSyncReportService.toResult(s), stoppedBecause: s.phoneStoppedBecause };
 }
 
 /**

@@ -7,10 +7,10 @@ import { AccountSyncBusyError, type PhoneSyncProgress } from "../../account_sync
 import { ListenerLeaseRepository } from "../../listener_leases/index.ts";
 import { SyncRunRepository } from "../../sync_runs/index.ts";
 import { PhoneSyncRequestRepository } from "../adapters/phone_sync_request_repository.ts";
-import { PhoneSyncNoAccountError, PhoneSyncRequestBusyError, type PhoneSyncRequest } from "../models/phone_sync_request_model.ts";
+import { PhoneSyncNoAccountError, PhoneSyncRequestBusyError, type PhoneSyncEnd, type PhoneSyncRequest } from "../models/phone_sync_request_model.ts";
 
-/** Runs one phone sync in this process after taking the free listener lease; resolves with its summary. */
-export type PhoneSyncRunHere = (sinceMs: number, onProgress: (progress: PhoneSyncProgress) => void, onRunStarted: (runId: number) => void) => Promise<Record<string, unknown>>;
+/** Runs one phone sync in this process after taking the free listener lease; resolves with how it ended. */
+export type PhoneSyncRunHere = (sinceMs: number, onProgress: (progress: PhoneSyncProgress) => void, onRunStarted: (runId: number) => void) => Promise<PhoneSyncEnd>;
 
 export interface RequestPhoneSyncDeps {
   runHere: PhoneSyncRunHere;
@@ -73,7 +73,15 @@ export class RequestPhoneSyncUseCase {
     }
     const request = this.requests.create(account.id, sinceMs, "ui");
     const work = this.deps.runHere(sinceMs, (progress) => this.requests.setProgress(request.id, progress), (runId) => this.requests.setRunId(request.id, runId)).then(
-      (result) => this.requests.finish(request.id, "done", result, null),
+      (end) => {
+        if (end.stoppedBecause === null) {
+          this.requests.finish(request.id, "done", end.result, null);
+          return;
+        }
+        const reason = SecretRedactionService.redactText(end.stoppedBecause);
+        this.log.warn(`Đồng bộ từ điện thoại (giao diện cấu hình) dừng giữa chừng: ${reason}`);
+        this.requests.finish(request.id, "error", end.result, reason);
+      },
       (err: unknown) => {
         // a sync of this page started in the instant between the check above and this run
         const ownBusy = err instanceof AccountSyncBusyError && err.busy !== null && err.busy.pid === ownPid ? err.busy : null;

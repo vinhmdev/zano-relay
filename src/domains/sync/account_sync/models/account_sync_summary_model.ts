@@ -38,8 +38,18 @@ export interface AccountSyncSummary {
   groups: number;
   members: number;
   groupHistoryPages: number;
+  /** conversations of the phone pull that were stored (messages and all) */
   phoneConversations: number;
+  /** conversations the phone sent that Zalo gave no id for: not stored */
   phoneUnresolved: number;
+  /** conversations the phone sent, stored or not: the total `phoneConversations` is read against */
+  phoneConversationsReceived: number;
+  /** messages the phone sent that could not be stored (a value the database refuses) or read (no usable time) */
+  phoneMessagesSkipped: number;
+  /** pieces of the history the phone itself failed to send (zca-js `errors`): the rest of the result is still stored */
+  phonePartsFailed: number;
+  /** why the phone pull stopped before storing everything it received; null when it went through to the end */
+  phoneStoppedBecause: string | null;
   apiCalls: number;
   ingest: IngestCounters;
   errors: string[];
