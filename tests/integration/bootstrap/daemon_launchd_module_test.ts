@@ -246,7 +246,7 @@ test("Bật lại pressed twice while launchd refuses the new plist four times: 
 
 test("an install that launchd refuses with nothing loaded keeps trying too: after a good Nâng cấp, and after one refused because the job was slow to stop", async (t) => {
   const upgraded = await olderListener(t);
-  await DaemonLaunchdModule.withListenerStopped(config(), upgraded.deps, () => null, () => 1);
+  await DaemonLaunchdModule.withListenerStopped(config(), upgraded.deps, () => null, () => 1, async () => undefined);
   upgraded.timing.bootstrapErrors = 2;
   assert.match(await messageOf(DaemonLaunchdModule.install(config(), upgraded.deps)), STILL_TRYING);
   await isBack(upgraded);
@@ -254,7 +254,7 @@ test("an install that launchd refuses with nothing loaded keeps trying too: afte
 
   const slow = await olderListener(t);
   slow.timing.exitMs = 40_000;
-  assert.match(await messageOf(DaemonLaunchdModule.withListenerStopped(config(), slow.deps, () => null, () => 1)), /Chưa nâng cấp gì/);
+  assert.match(await messageOf(DaemonLaunchdModule.withListenerStopped(config(), slow.deps, () => null, () => 1, async () => undefined)), /Chưa nâng cấp gì/);
   slow.timing.now += 60_000;
   slow.timing.bootstrapErrors = 2;
   assert.match(await messageOf(DaemonLaunchdModule.install(config(), slow.deps)), STILL_TRYING);
@@ -264,7 +264,7 @@ test("an install that launchd refuses with nothing loaded keeps trying too: afte
 
 test("the watch after a refused new plist ends when somebody else loads the job: no warning about it later, and a bootout by hand stays", async (t) => {
   const l = await olderListener(t);
-  await DaemonLaunchdModule.withListenerStopped(config(), l.deps, () => null, () => 1);
+  await DaemonLaunchdModule.withListenerStopped(config(), l.deps, () => null, () => 1, async () => undefined);
   l.timing.bootstrapErrors = 2;
   const logs: string[] = [];
   const log = LoggerAdapter.createLogger("info", (line) => logs.push(line));
@@ -310,6 +310,71 @@ async function logout(l: ReturnType<typeof fakeLaunchd>): Promise<string | null>
     return e.message;
   });
 }
+
+/** One clock for Date.now and launchd's own time; after a bootout every print takes 15 s (its timeout) and fails. */
+function hangingPrints(t: TestContext, l: ReturnType<typeof fakeLaunchd>): { sinceStop: () => number } {
+  let now = 1_000_000;
+  let stoppedAt: number | null = null;
+  const clock = mock.method(Date, "now", () => now);
+  t.after(() => clock.mock.restore());
+  const real = { ...l.deps };
+  l.deps.sleep = async (ms) => {
+    await real.sleep?.(ms);
+    now += ms;
+  };
+  l.deps.bootout = async (label) => {
+    stoppedAt = now;
+    return real.bootout(label);
+  };
+  l.deps.jobState = async (label) => {
+    if (stoppedAt !== null) {
+      now += 15_000;
+      l.timing.printErrors = 1;
+    }
+    return real.jobState(label);
+  };
+  return { sinceStop: () => now - (stoppedAt ?? now) };
+}
+
+for (const [what, act] of [
+  ["Bật lại", (l: ReturnType<typeof fakeLaunchd>) => messageOf(DaemonLaunchdModule.install(config(), l.deps))],
+  ["Nâng cấp", (l: ReturnType<typeof fakeLaunchd>) => messageOf(DaemonLaunchdModule.withListenerStopped(config(), l.deps, () => null, () => 1, async () => undefined))],
+  ["Đăng xuất", async (l: ReturnType<typeof fakeLaunchd>) => await logout(l) ?? ""],
+] as const) {
+  test(`${what} when every launchctl print after the stop hangs for 15 s: answered by the clock, in about 45 s`, async (t) => {
+    const l = await olderListener(t);
+    // the watch would go on with the fake clock after the answer
+    const page = new AbortController();
+    l.deps.signal = page.signal;
+    const { sinceStop } = hangingPrints(t, l);
+    const message = await act(l);
+    const waited = sinceStop();
+    page.abort();
+    assert.ok(waited >= 30_000 && waited <= 46_000, String(waited));
+    assert.match(message, /không đọc được trạng thái của nó/);
+    assert.doesNotMatch(message, /sau 30 giây/);
+  });
+}
+
+test("the watch over a job still stopping ends 10 minutes later by the clock, also when every launchctl print hangs for 15 s", async (t) => {
+  const l = await olderListener(t);
+  const logs: string[] = [];
+  l.deps.log = LoggerAdapter.createLogger("info", (line) => logs.push(line));
+  const { sinceStop } = hangingPrints(t, l);
+  await messageOf(DaemonLaunchdModule.install(config(), l.deps));
+  for (let i = 0; i < 1000 && logs.length === 0; i++) await new Promise((r) => setTimeout(r, 2));
+  assert.match(logs.join("\n"), /Sau 10 phút vẫn không đọc được trạng thái/);
+  assert.ok(sinceStop() >= 600_000 && sinceStop() <= 11.5 * 60_000, String(sinceStop()));
+});
+
+test("Bật lại asked for just before a logout: the logout goes first, and the listener is not installed again without a session", async (t) => {
+  const l = await olderListener(t);
+  const out = logout(l);
+  const again = messageOf(DaemonLaunchdModule.install(config(), l.deps));
+  assert.equal(await out, null);
+  assert.match(await again, /đã đăng xuất trong lúc đó, nên không cài lại/);
+  assert.deepEqual([l.jobs.has(LABEL), fs.existsSync(PLIST), fs.existsSync(SESSION)], [false, false, false]);
+});
 
 test("Đăng xuất while launchctl print fails: one failure is read again and the logout goes through; a lasting one refuses it with nothing stopped", async (t) => {
   const lasting = await olderListener(t);
@@ -422,7 +487,7 @@ test("a failed Bật lại says only what is true: not 'đã chạy lại' when 
     const l = await olderListener(t);
     const failed = await messageOf(DaemonLaunchdModule.withListenerStopped(config(), l.deps, () => null, () => {
       throw new Error(why);
-    }));
+    }, async () => undefined));
     assert.equal(failed, "Chưa nâng cấp xong: Hết giờ chờ. Nghe tin nền đã chạy lại như cũ.");
   }
   const locked = await olderListener(t);

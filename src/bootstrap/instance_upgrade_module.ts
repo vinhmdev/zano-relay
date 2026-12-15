@@ -48,21 +48,23 @@ async function execute(config: ResolvedConfig, d: DaemonLaunchdDeps, log: Logger
   if (!MigrationAdapter.isUpgradeNeeded(dbFile)) {
     return { appliedMigrationCount: 0, isListenerReinstalled: false, message: "Dữ liệu đã dùng được với bản này, không cần nâng cấp." };
   }
-  const { value: count, hadListener, isLabelFree } = await DaemonLaunchdModule.withListenerStopped(config, d, () => holderIn(dbFile), () => migrateFile(dbFile));
-  log.info(`Đã nâng cấp dữ liệu của instance ${config.instance.name} (${count} bước).`);
-  if (!hadListener) return { appliedMigrationCount: count, isListenerReinstalled: false, message: "Đã nâng cấp dữ liệu." };
-  try {
-    const installed = await DaemonLaunchdModule.install(config, d, { isLabelFree });
-    log.info(`Nghe tin nền ${installed.label} đã chạy lại bằng bản ${installed.copy.id}.`);
-    return { appliedMigrationCount: count, isListenerReinstalled: true, message: "Đã nâng cấp dữ liệu. Nghe tin nền đã chạy lại bằng bản mới." };
-  } catch (err) {
-    const why = SecretRedactionService.redactText((err as Error).message);
-    log.warn(`Đã nâng cấp dữ liệu nhưng nghe tin nền chưa chạy lại: ${why}`);
-    return {
-      appliedMigrationCount: count, isListenerReinstalled: false,
-      message: `Đã nâng cấp dữ liệu, nhưng nghe tin nền chưa chạy lại. Mở Tổng quan rồi bấm Bật lại. Lý do: ${why}`,
-    };
-  }
+  return DaemonLaunchdModule.withListenerStopped(config, d, () => holderIn(dbFile), () => migrateFile(dbFile), async (count, reinstall) => {
+    log.info(`Đã nâng cấp dữ liệu của instance ${config.instance.name} (${count} bước).`);
+    if (reinstall === null) return { appliedMigrationCount: count, isListenerReinstalled: false, message: "Đã nâng cấp dữ liệu." };
+    try {
+      const installed = await reinstall();
+      log.info(`Nghe tin nền ${installed.label} đã chạy lại bằng bản ${installed.copy.id}.`);
+      return { appliedMigrationCount: count, isListenerReinstalled: true, message: "Đã nâng cấp dữ liệu. Nghe tin nền đã chạy lại bằng bản mới." };
+    } catch (err) {
+      const why = SecretRedactionService.redactText((err as Error).message);
+      log.warn(`Đã nâng cấp dữ liệu nhưng chưa cài lại được nghe tin nền: ${why}`);
+      const isLoggedOut = (err as { code?: unknown }).code === "session_refused";
+      return {
+        appliedMigrationCount: count, isListenerReinstalled: false,
+        message: isLoggedOut ? `Đã nâng cấp dữ liệu. ${why}` : `Đã nâng cấp dữ liệu, nhưng chưa cài lại được nghe tin nền. Mở Tổng quan rồi bấm Bật lại. Lý do: ${why}`,
+      };
+    }
+  });
 }
 
 export const InstanceUpgradeModule = { execute } as const;

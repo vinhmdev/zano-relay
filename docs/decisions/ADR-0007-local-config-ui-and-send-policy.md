@@ -1130,6 +1130,8 @@ page could migrate it under an older installed listener that went on writing.
   has no limit of its own: it waits for a running sync, then up to 5 s for the webhook. launchd sets the limit, since it
   kills the job at its exit timeout: 5 s by `launchctl print` on macOS 27 (read 2026-12-15), 20 s by default before. Our
   plists do not set `ExitTimeOut`. So the page waits **30 s** (it was 10 s), for **Nâng cấp**, **Bật lại** and logout.
+  Both this limit and the 10 minutes below also count by the clock, since one hanging `launchctl print` takes 15 s: the
+  answer then comes about 45 s after the stop.
   - Still there after 30 s: 409 `refused`, the data is not touched, and the message says the listener still runs and may
     stop at any moment. The page then looks every 5 s and loads the old job from its own plist once it has gone. Another
     install, upgrade or logout of that label ends this watch; so does a deleted plist. After 10 minutes with the job still
@@ -1148,12 +1150,17 @@ page could migrate it under an older installed listener that went on writing.
     first: 3 more times, 0.5 s apart, 1.5 s in all. No new read starts after 5 s, because a print that hangs takes 15 s.
     Still unknown: nothing is stopped or deleted, and the message says so. Two cases differ:
     - The install after a good **Nâng cấp** goes on: the upgrade left nothing loaded under the label. launchd refuses a
-      second job with one label, so this cannot replace a job somebody else loaded meanwhile.
+      second job with one label, so this cannot replace a job another process loaded meanwhile.
     - Unknown for the whole 30 s after a `bootout` is not "still running". The message says the state could not be read.
       **Nâng cấp** and **Bật lại** then watch as above. A logout keeps the session and says how to start the listener.
   - **Logout** deletes the session only when no listener of this instance can be running. A job whose arguments cannot be
     read may be ours, so it refuses the logout too, with the command that stops the job. Once the state is known, the
     logout ends any watch on the label, so nothing loads the listener after it.
+  - **Between the upgrade and its install** the page keeps the label, so its own installs and logouts wait. Another
+    process (a CLI logout, `make daemon-install`) does not see that. So right before it writes the plist, the install
+    checks that the plist is the one the upgrade found, and that a session that was there has not been deleted.
+    Otherwise it writes and loads nothing and says why. The session check holds for **Bật lại** too. An upgrade never
+    takes the login lock, which a logout holds while it waits for the label, so the two cannot block each other.
   - The page process ends during the wait or the watch: the job may be unloaded with nobody to load it. The plist, its
     runtime copy and the data stay as they were, so launchd starts the old listener at the next macOS login. To get it
     back sooner, the owner opens the page and presses **Nâng cấp**, or **Bật lại** when the data needs no upgrade.

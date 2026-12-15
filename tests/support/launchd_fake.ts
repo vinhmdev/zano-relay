@@ -6,7 +6,7 @@ import { LaunchdPlistService } from "../../src/core/process/launchd_plist_servic
 
 /**
  * A fake launchd: never the machine's real launchctl. bootstrap reads the plist it is given and "runs" it; bootout
- * unloads; print shows what a loaded job runs (its arguments and PATH), like `launchctl print`.
+ * unloads, and refuses a label that is already loaded; print shows what a loaded job runs (its arguments and PATH), like `launchctl print`.
  */
 export function createLaunchdFake(o: { home: string; packageDir: string; nodePath: string }, preloaded: Record<string, LaunchdKnownState> = {}) {
   const jobs = new Map<string, LaunchdKnownState>(Object.entries(preloaded));
@@ -42,6 +42,7 @@ export function createLaunchdFake(o: { home: string; packageDir: string; nodePat
       if (stuck.isBootstrapStuck || timing.bootstrapErrors-- > 0) return { code: 5 };
       const xml = fs.readFileSync(file, "utf8");
       const label = /<key>Label<\/key>\s*<string>([^<]+)<\/string>/.exec(xml)?.[1] ?? "";
+      if (jobs.has(label)) return { code: 37 };
       const pid = nextPid++;
       jobs.set(label, {
         loaded: true, running: true, pid, lastExitCode: null,
