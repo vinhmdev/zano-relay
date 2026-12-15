@@ -424,7 +424,7 @@ describe("SyncScreen (ADR-0007 §5)", () => {
         phone_messages_skipped: 9,
         phone_parts_failed: 0,
         phone_stopped_because: "quá nhiều tin không lưu được (9/9 tin): CHECK constraint failed ×9",
-        phone_refused_too_many: true,
+        phone_too_many_not_stored: true,
         messages_new: 1200,
         messages_updated: 0,
         api_calls: 19,
@@ -437,9 +437,9 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     const card = screen.getByRole("heading", { name: "Kéo lịch sử từ điện thoại" }).closest(".card");
     expect(card?.querySelector(".notice--warn")?.textContent).toContain("Đã lưu tin của 480/640 hội thoại; 160 hội thoại không có tin nào lưu được.");
     expect(card?.textContent).not.toContain("640/640");
-    // the refusals are met again by a re-run, so the page does not tell the owner to pull again for them
+    // a re-run gives the same result for those messages, so the page does not tell the owner to pull again for them
     expect(card?.querySelector(".notice--warn")?.textContent).not.toContain("Chạy lại để bổ sung");
-    expect(card?.querySelector(".notice--warn")?.textContent).toContain("Tin bị từ chối sẽ vẫn bị từ chối khi chạy lại");
+    expect(card?.querySelector(".notice--warn")?.textContent).toContain("Tin không lưu được sẽ vẫn không lưu được khi chạy lại");
   });
 
   it("shows skipped messages and failed history parts notices when a pull completes, with Vietnamese detail labels", async () => {

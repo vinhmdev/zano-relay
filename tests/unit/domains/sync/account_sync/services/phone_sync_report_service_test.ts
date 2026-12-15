@@ -18,7 +18,7 @@ function summary(over: Partial<AccountSyncSummary> = {}): AccountSyncSummary {
     phoneMessagesSkipped: 0,
     phonePartsFailed: 0,
     phoneStoppedBecause: null,
-    phoneRefusedTooMany: false,
+    phoneTooManyNotStored: false,
     apiCalls: 5,
     ingest: { ...emptyIngestCounters(), messagesInserted: 100, messagesUpdated: 2 },
     errors: [],
@@ -53,7 +53,7 @@ describe("PhoneSyncReportService", () => {
       phone_messages_skipped: 3,
       phone_parts_failed: 2,
       phone_stopped_because: "ngắt",
-      phone_refused_too_many: false,
+      phone_too_many_not_stored: false,
       messages_new: 100,
       messages_updated: 2,
       api_calls: 5,
@@ -88,32 +88,31 @@ describe("PhoneSyncReportService", () => {
     assert.equal(legacy, "hội thoại 9, tin mới 45, tin cập nhật 0");
   });
 
-  test("isSystematicRefusal, on final totals: nothing stored (3 or more skipped, all of them) or a large share refused by the database (5 or more, 10 %)", () => {
-    const is = PhoneSyncReportService.isSystematicRefusal; // (seen, skipped, refused by the database)
-    assert.equal(is(3, 1, 1), false, "one odd message in a 3-message pull stays done");
-    assert.equal(is(2, 2, 2), false, "too few messages to call it systematic");
-    assert.equal(is(3, 3, 3), true, "every message refused");
-    assert.equal(is(3, 3, 0), true, "every message unusable: nothing is stored at all");
-    assert.equal(is(10_000, 4, 4), false, "a handful in thousands");
-    assert.equal(is(10_000, 1_000, 1_000), true, "10 % of a large pull refused");
-    assert.equal(is(10_000, 999, 999), false);
-    assert.equal(is(40, 5, 5), true);
-    assert.equal(is(1_760, 480, 0), false, "a quarter without a usable time, the rest stored: done (QA's feed)");
-    assert.equal(is(258_000, 3, 3), false, "three odd messages in a quarter of a million");
+  test("isTooManyNotStored, on final totals, one rule for both kinds: nothing stored (3 or more skipped, all of them) or 5 or more not stored and at least 10 % of those seen", () => {
+    const is = PhoneSyncReportService.isTooManyNotStored; // (seen, skipped: no usable time or refused by the database)
+    assert.equal(is(3, 1), false, "one odd message in a 3-message pull stays done");
+    assert.equal(is(2, 2), false, "too few messages to call it systematic");
+    assert.equal(is(3, 3), true, "nothing stored at all");
+    assert.equal(is(10_000, 4), false, "a handful in thousands");
+    assert.equal(is(10_000, 1_000), true, "10 % of a large pull not stored");
+    assert.equal(is(10_000, 999), false);
+    assert.equal(is(40, 5), true);
+    assert.equal(is(1_760, 480), true, "a quarter without a usable time is a pull missing a quarter of its messages (QA's feed)");
+    assert.equal(is(258_000, 3), false, "three odd messages in a quarter of a million");
   });
 
   test("describeRerun: a re-run is advised for what is missing, never for refused messages", () => {
     assert.match(PhoneSyncReportService.describeRerun(false, true), /^Chạy lại để bổ sung/);
-    assert.match(PhoneSyncReportService.describeRerun(true, false), /vẫn bị từ chối khi chạy lại/);
+    assert.match(PhoneSyncReportService.describeRerun(true, false), /vẫn không lưu được khi chạy lại/);
     assert.doesNotMatch(PhoneSyncReportService.describeRerun(true, false), /Chạy lại để bổ sung/);
     assert.match(PhoneSyncReportService.describeRerun(true, true), /chỉ bổ sung được các phần lịch sử điện thoại không gửi được/);
-    const stopped = PhoneSyncReportService.describeEnd({ phone_conversations: 5, phone_refused_too_many: true }, "quá nhiều tin không lưu được (9/10 tin; các tin còn lại đã lưu): x ×9");
+    const stopped = PhoneSyncReportService.describeEnd({ phone_conversations: 5, phone_too_many_not_stored: true }, "quá nhiều tin không lưu được (9/10 tin; các tin còn lại đã lưu): 9 tin không có thời gian dùng được");
     assert.doesNotMatch(stopped, /Chạy lại để bổ sung/);
   });
 
-  test("describeRefusals names counts and the most frequent reasons, never content", () => {
-    const text = PhoneSyncReportService.describeRefusals(40, 12, new Map([["CHECK constraint failed: a", 2], ["x", 9], ["y", 1]]));
-    assert.equal(text, "quá nhiều tin không lưu được (12/40 tin; các tin còn lại đã lưu): x ×9; CHECK constraint failed: a ×2; y ×1");
-    assert.equal(PhoneSyncReportService.describeRefusals(4, 4, new Map([["x", 4]])), "quá nhiều tin không lưu được (4/4 tin): x ×4", "nothing was stored: it does not say the rest is");
+  test("describeNotStored gives counts, then the two causes apart (no usable time; refused by the database with the most frequent reasons), never content", () => {
+    const text = PhoneSyncReportService.describeNotStored(40, 12, 3, new Map([["CHECK constraint failed: a", 2], ["x", 6], ["y", 1]]));
+    assert.equal(text, "quá nhiều tin không lưu được (12/40 tin; các tin còn lại đã lưu): 3 tin không có thời gian dùng được; 9 tin bị cơ sở dữ liệu từ chối (x ×6; CHECK constraint failed: a ×2; y ×1)");
+    assert.equal(PhoneSyncReportService.describeNotStored(4, 4, 4, new Map()), "quá nhiều tin không lưu được (4/4 tin): 4 tin không có thời gian dùng được", "nothing was stored: it does not say the rest is");
   });
 });

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Zano-relay config UI API
-  version: 0.9.3
+  version: 0.9.4
   description: |
     Local HTTP API served by `zano-relay web` on 127.0.0.1 for the on-demand config page. ADR-0007. Phase A is built
     (x-phase: a): instances, status, login, daemon restart, sync, phone sync, agent-app detection and snippets, ping
@@ -107,6 +107,13 @@ info:
     (boolean): true when the pull ended for that reason, and then a re-run is refused the same way, so no surface tells
     the owner to pull again for those messages. When failed history parts and too many refusals happen together, `reason`
     names both, and a re-run is advised only for the parts.
+
+    0.9.4 (fix round 3, 2026-12-15): no migration. Messages with no usable time count in the share, so the final rule is
+    one: at least 5 messages not stored (no usable time, or one value the database refuses) and at least 10 % of those
+    seen, or nothing stored with at least 3 skipped, ends the pull `error`; everything storable is stored first. The
+    0.9.3 field `phone_refused_too_many` is renamed `phone_too_many_not_stored` (a pull that ended for that reason: a re-run
+    gives the same result, so no one is told to pull again for those messages), and `reason` keeps the two causes
+    separate: "N tin không có thời gian dùng được; M tin bị cơ sở dữ liệu từ chối (…)".
 servers:
   - url: http://127.0.0.1:{port}/api/v1
     variables:
@@ -1323,7 +1330,7 @@ components:
             missing), `phone_conversations_without_messages` (arrived, nothing storable in them; 0.9.2),
             `phone_conversations_received` (sent by the phone), `phone_unresolved` (sent by the phone but Zalo gave no id, not stored; ADR-0009 addition,
             QA df55bfe #6), `phone_messages_skipped` (unusable time, or one value the archive's table refuses), `phone_parts_failed`
-            (history partitions the phone failed to send: the request is `error` when above 0), `phone_stopped_because` (string when stopped early, or null), `phone_refused_too_many` (true when it ended for too many refused messages: a re-run is refused the same way; 0.9.3),
+            (history partitions the phone failed to send: the request is `error` when above 0), `phone_stopped_because` (string when stopped early, or null), `phone_too_many_not_stored` (true when it ended because too many messages could not be stored: a re-run gives the same result; 0.9.4, was `phone_refused_too_many` in 0.9.3),
             `messages_new`, `messages_updated`, `api_calls`, `errors`. Non-null on `error` when the pull stopped early
             after storing partial counts.
         reason: { type: [string, "null"] }

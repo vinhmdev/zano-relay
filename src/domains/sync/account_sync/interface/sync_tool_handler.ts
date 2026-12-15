@@ -71,7 +71,7 @@ async function runWithin(ctx: McpToolContext, target: SyncTarget, maxPagesPerGro
   // a phone pull that stopped before it was whole is an error result, never "done": what is stored stays, a new pull fills in the rest
   if (outcome.s.phoneStoppedBecause !== null) {
     return fail(`Kéo từ điện thoại dừng giữa chừng: ${outcome.s.phoneStoppedBecause}. ${DescribePhoneSyncUseCase.rerun(outcome.s)}`,
-      { status: "stopped_early", phone_stopped_because: outcome.s.phoneStoppedBecause, phone_refused_too_many: outcome.s.phoneRefusedTooMany, ...summary });
+      { status: "stopped_early", phone_stopped_because: outcome.s.phoneStoppedBecause, phone_too_many_not_stored: outcome.s.phoneTooManyNotStored, ...summary });
   }
   // failed history parts end the pull as stopped_early above, so a done pull has none; skipped messages are the only note
   return ok({

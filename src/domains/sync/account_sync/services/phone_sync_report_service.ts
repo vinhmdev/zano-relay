@@ -2,37 +2,39 @@ import type { AccountSyncSummary } from "../models/account_sync_summary_model.ts
 
 const count = (n: number): string => n.toLocaleString("vi-VN");
 
-/** The reason counted for a message whose time the phone sent as a number that is not a safe integer (it has no place in the archive). */
-const UNUSABLE_TIME_REASON = "thời gian không dùng được";
-
 /**
- * When refused messages are not odd data but a fault of the schema or of our own code, the pull ends as an error. It is judged
- * ONCE, on the final totals, after everything that arrived is stored (a cluster of odd messages early in a large feed must
- * not end the save, and a re-run would stop at the same place). `seen` is every message of the conversations looked at,
- * `skipped` those not stored (an unusable time, or refused by the database), `refused` those the database refused:
+ * When so many messages could not be stored that it is not odd data (a fault of the schema or of our own code, or a feed
+ * the phone sent broken), the pull ends as an error. It is judged ONCE, on the final totals, after everything that arrived
+ * is stored (a cluster of odd messages early in a large feed must not end the save, and a re-run would stop at the same
+ * place). `seen` is every message of the conversations looked at, `skipped` those not stored: no usable time, or refused by
+ * the database. One rule, both kinds counted together:
  *  - nothing stored at all: every message skipped, and at least 3 of them; or
- *  - a large share refused by the database: at least 5 and at least 10 % of `seen`.
- * Messages without a usable time are the phone's own data, named in the counts but not a share of the second rule: a feed
- * where a quarter of the messages have no time and the rest are stored is done. One odd message in a 3-message pull (1 of
- * 3), or a handful in thousands, stays done.
+ *  - a large share not stored: at least 5 of them and at least 10 % of `seen`.
+ * One odd message in a 3-message pull (1 of 3), or a handful in thousands, stays done.
  */
-const SYSTEMATIC_ALL_MIN = 3;
-const SYSTEMATIC_SHARE_MIN = 5;
-const SYSTEMATIC_SHARE = 0.1;
+const NOT_STORED_ALL_MIN = 3;
+const NOT_STORED_SHARE_MIN = 5;
+const NOT_STORED_SHARE = 0.1;
 
-function isSystematicRefusal(seen: number, skipped: number, refused: number): boolean {
-  if (skipped >= SYSTEMATIC_ALL_MIN && skipped === seen) return true;
-  return refused >= SYSTEMATIC_SHARE_MIN && refused >= seen * SYSTEMATIC_SHARE;
+function isTooManyNotStored(seen: number, skipped: number): boolean {
+  if (skipped >= NOT_STORED_ALL_MIN && skipped === seen) return true;
+  return skipped >= NOT_STORED_SHARE_MIN && skipped >= seen * NOT_STORED_SHARE;
 }
 
 /**
- * Why the pull ended for it: how many of how many, that the rest is stored (a re-run is refused the same way, so it is not
- * advised), and the reasons (SQLite's text or the node code, never content), the most frequent first.
+ * Why the pull ended for it: how many of how many, that the rest is stored (a re-run gives the same result, so it is not
+ * advised), then the two causes apart: messages with no usable time, and messages the database refused with its reasons
+ * (SQLite's text or the node code, never content), the most frequent first.
  */
-function describeRefusals(seen: number, skipped: number, reasons: ReadonlyMap<string, number>): string {
-  const top = [...reasons.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([reason, n]) => `${reason} ×${count(n)}`).join("; ");
+function describeNotStored(seen: number, skipped: number, unusableTime: number, refusedReasons: ReadonlyMap<string, number>): string {
+  const refused = [...refusedReasons.values()].reduce((sum, n) => sum + n, 0);
+  const top = [...refusedReasons.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([reason, n]) => `${reason} ×${count(n)}`).join("; ");
+  const causes = [
+    ...(unusableTime > 0 ? [`${count(unusableTime)} tin không có thời gian dùng được`] : []),
+    ...(refused > 0 ? [`${count(refused)} tin bị cơ sở dữ liệu từ chối (${top})`] : []),
+  ].join("; ");
   const rest = skipped < seen ? "; các tin còn lại đã lưu" : "";
-  return `quá nhiều tin không lưu được (${count(skipped)}/${count(seen)} tin${rest}): ${top}`;
+  return `quá nhiều tin không lưu được (${count(skipped)}/${count(seen)} tin${rest}): ${causes}`;
 }
 
 /** "bỏ qua 3 tin không lưu được": the one note of a pull that went through but could not store some messages. */
@@ -62,7 +64,7 @@ function toResult(s: AccountSyncSummary): Record<string, unknown> {
     phone_conversations_received: s.phoneConversationsReceived,
     // conversations whose id Zalo could not resolve are counted apart, as the CLI does (QA df55bfe #6)
     phone_unresolved: s.phoneUnresolved, phone_messages_skipped: s.phoneMessagesSkipped, phone_parts_failed: s.phonePartsFailed,
-    phone_stopped_because: s.phoneStoppedBecause, phone_refused_too_many: s.phoneRefusedTooMany,
+    phone_stopped_because: s.phoneStoppedBecause, phone_too_many_not_stored: s.phoneTooManyNotStored,
     messages_new: s.ingest.messagesInserted, messages_updated: s.ingest.messagesUpdated, api_calls: s.apiCalls, errors: s.errors,
   };
 }
@@ -90,21 +92,21 @@ function describeCounts(result: Record<string, unknown> | null): string {
   ].join(", ");
 }
 
-/** The advice after a stopped pull: a re-run fills in what is missing, except for refusals, which it would meet again. */
-function describeRerun(isRefusal: boolean, hasFailedParts: boolean): string {
-  if (!isRefusal) return "Chạy lại để bổ sung phần còn thiếu (tin đã lưu không bị lưu trùng).";
+/** The advice after a stopped pull: a re-run fills in what is missing, except for messages not stored, which it would meet again. */
+function describeRerun(isNotStored: boolean, hasFailedParts: boolean): string {
+  if (!isNotStored) return "Chạy lại để bổ sung phần còn thiếu (tin đã lưu không bị lưu trùng).";
   return hasFailedParts
-    ? "Chạy lại chỉ bổ sung được các phần lịch sử điện thoại không gửi được; tin bị từ chối vẫn sẽ bị từ chối cho tới khi sửa nguyên nhân (xem lý do)."
-    : "Tin bị từ chối sẽ vẫn bị từ chối khi chạy lại: cần sửa nguyên nhân trước (xem lý do).";
+    ? "Chạy lại chỉ bổ sung được các phần lịch sử điện thoại không gửi được; tin không lưu được vẫn sẽ không lưu được cho tới khi sửa nguyên nhân (xem lý do)."
+    : "Tin không lưu được sẽ vẫn không lưu được khi chạy lại: cần sửa nguyên nhân trước (xem lý do).";
 }
 
 /** What the CLI prints when a phone pull ends: done with its counts, or stopped early with why and how far it got. */
 function describeEnd(result: Record<string, unknown> | null, stoppedBecause: string | null, via = ""): string {
   if (stoppedBecause === null) return `Đồng bộ từ điện thoại xong${via}: ${describeCounts(result)}.`;
-  return `Đồng bộ từ điện thoại DỪNG GIỮA CHỪNG${via}: ${stoppedBecause}. Đã lưu: ${describeCounts(result)}. ${describeRerun(result?.phone_refused_too_many === true, num(result, "phone_parts_failed") > 0)}`;
+  return `Đồng bộ từ điện thoại DỪNG GIỮA CHỪNG${via}: ${stoppedBecause}. Đã lưu: ${describeCounts(result)}. ${describeRerun(result?.phone_too_many_not_stored === true, num(result, "phone_parts_failed") > 0)}`;
 }
 
 /** Words for the end of a phone pull, shared by the CLI, the daemon's outcome, the config page's request and MCP. */
 export const PhoneSyncReportService = {
-  UNUSABLE_TIME_REASON, isSystematicRefusal, describeRefusals, describeRerun, describeSkipped, describeStop, toResult, describeCounts, describeEnd,
+  isTooManyNotStored, describeNotStored, describeRerun, describeSkipped, describeStop, toResult, describeCounts, describeEnd,
 } as const;

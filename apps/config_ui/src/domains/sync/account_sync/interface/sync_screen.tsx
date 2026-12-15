@@ -224,8 +224,8 @@ interface PhonePullNotes {
   skipped: number;
   partsFailed: number;
   stoppedBecause: string | null;
-  /** it stopped because too many messages were refused: a re-run is refused the same way (0.9.2) */
-  refusedTooMany: boolean;
+  /** it stopped because too many messages could not be stored: a re-run gives the same result (0.9.4) */
+  tooManyNotStored: boolean;
 }
 
 const LEGACY_STOP_PREFIX = "phone_sync: ";
@@ -254,7 +254,7 @@ function phonePullNotes(record: Record<string, unknown> | null | undefined): Pho
     skipped: numField(record, "phone_messages_skipped", "phoneMessagesSkipped"),
     partsFailed: numField(record, "phone_parts_failed", "phonePartsFailed"),
     stoppedBecause: explicitStop ?? legacyStoppedError(record),
-    refusedTooMany: record?.phone_refused_too_many === true || record?.phoneRefusedTooMany === true,
+    tooManyNotStored: record?.phone_too_many_not_stored === true || record?.phoneTooManyNotStored === true,
   };
 }
 
@@ -271,11 +271,11 @@ function stoppedSentence(notes: PhonePullNotes): string {
     notes.withoutMessages > 0 ? `${notes.received > 0 || notes.stored > 0 ? "; " : ""}${n(notes.withoutMessages)} hội thoại không có tin nào lưu được` : "",
   ].filter((part) => part !== "");
   const head = parts.length > 1 ? `${parts[0]} ${parts.slice(1).join("")}.` : parts[0];
-  if (!notes.refusedTooMany) return `${head} Chạy lại để bổ sung phần còn thiếu (tin đã lưu không bị lưu trùng).`;
-  // a re-run meets the same refusals: no one is told to pull again for them
+  if (!notes.tooManyNotStored) return `${head} Chạy lại để bổ sung phần còn thiếu (tin đã lưu không bị lưu trùng).`;
+  // a re-run gives the same result for them: no one is told to pull again for them
   return notes.partsFailed > 0
-    ? `${head} Chạy lại chỉ bổ sung được các phần lịch sử điện thoại không gửi được; tin bị từ chối vẫn bị từ chối cho tới khi sửa nguyên nhân.`
-    : `${head} Tin bị từ chối sẽ vẫn bị từ chối khi chạy lại; cần sửa nguyên nhân trước (xem Chi tiết lý do dừng).`;
+    ? `${head} Chạy lại chỉ bổ sung được các phần lịch sử điện thoại không gửi được; tin không lưu được vẫn không lưu được cho tới khi sửa nguyên nhân.`
+    : `${head} Tin không lưu được sẽ vẫn không lưu được khi chạy lại; cần sửa nguyên nhân trước (xem Chi tiết lý do dừng).`;
 }
 
 /**

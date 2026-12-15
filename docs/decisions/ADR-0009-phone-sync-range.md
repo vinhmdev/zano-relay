@@ -144,18 +144,19 @@ failed with `cannot store REAL value in INTEGER column messages.ttl`, yet the re
 
 An independent review and QA of the amendment above led to these changes; none needs a migration.
 
-- **A refusal that is everywhere is not odd data, and it is judged at the end.** Refused or unusable messages never end
-  the save loop (only a fault that is not about a row, a stop, a cancel or a lost lease does): a first version judged
-  running totals and would have stopped a 258,000-message pull on 3 odd messages in the first conversation, and every
-  re-run at the same place. After everything that arrived is stored, the final totals decide: nothing stored at all (3 or
-  more messages, all skipped), or at least 5 messages refused by the database and at least 10 % of those seen, ends the
-  pull as `error` with the counts and the most frequent reasons (`quá nhiều tin không lưu được (N/M tin; các tin còn lại
-  đã lưu): …`); one odd message in a 3-message pull, or a handful in thousands, stays `done`. Messages with no usable
-  time are the phone's own data: counted and shown, but not part of the 10 % share (a feed where a quarter have no time
-  and the rest are stored is `done`). The check also catches our own bug that hits every message (node's
-  `ERR_INVALID_ARG_TYPE` for an undefined value). A re-run is refused the same way, so the text never tells the owner to
-  pull again for those messages (`phone_refused_too_many`, contract 0.9.3); with failed history parts as well, both are
-  named and a re-run is advised only for the parts. The thresholds are in `PhoneSyncReportService`.
+- **Too many messages not stored is judged at the end.** Refused or unusable messages never end the save loop (only a
+  fault that is not about a row, a stop, a cancel or a lost lease does): a first version judged running totals and would
+  have stopped a 258,000-message pull on 3 odd messages in the first conversation, and every re-run at the same place.
+  After everything that arrived is stored, the final totals decide with one rule that counts both kinds of message not
+  stored (no usable time, or refused by the database): nothing stored at all (3 or more messages, all skipped), or at
+  least 5 not stored and at least 10 % of those seen, ends the pull as `error` with the counts
+  (`quá nhiều tin không lưu được (N/M tin; các tin còn lại đã lưu): …`) and the two causes apart (`K tin không có thời
+  gian dùng được; J tin bị cơ sở dữ liệu từ chối (reason ×n; …)`). One odd message in a 3-message pull, or a handful in
+  thousands, stays `done`; a pull missing a quarter of its messages never says `done` (QA's 480 of 1,760 feed ends
+  `error` with 1,280 stored). The check also catches our own bug that hits every message (node's `ERR_INVALID_ARG_TYPE`
+  for an undefined value). A re-run gives the same result, so the text never tells the owner to pull again for those
+  messages (`phone_too_many_not_stored`, contract 0.9.4, was `phone_refused_too_many` in 0.9.3); with failed history
+  parts as well, both are named and a re-run is advised only for the parts. The thresholds are in `PhoneSyncReportService`.
 - **A pull with failed history parts is incomplete.** After everything that arrived is stored, a pull whose phone failed to
   send N parts ends `error` ("điện thoại không gửi được N phần lịch sử"), exits 1 and is `stopped_early` in MCP; the
   `sync_runs` row agrees. Rows a v0.1.1 listener stored as `done` with only partition errors stay `done` on read.

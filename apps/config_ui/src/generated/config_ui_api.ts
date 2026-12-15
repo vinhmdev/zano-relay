@@ -2104,7 +2104,7 @@ export interface components {
              *     missing), `phone_conversations_without_messages` (arrived, nothing storable in them; 0.9.2),
              *     `phone_conversations_received` (sent by the phone), `phone_unresolved` (sent by the phone but Zalo gave no id, not stored; ADR-0009 addition,
              *     QA df55bfe #6), `phone_messages_skipped` (unusable time, or one value the archive's table refuses), `phone_parts_failed`
-             *     (history partitions the phone failed to send: the request is `error` when above 0), `phone_stopped_because` (string when stopped early, or null), `phone_refused_too_many` (true when it ended for too many refused messages: a re-run is refused the same way; 0.9.3),
+             *     (history partitions the phone failed to send: the request is `error` when above 0), `phone_stopped_because` (string when stopped early, or null), `phone_too_many_not_stored` (true when it ended because too many messages could not be stored: a re-run gives the same result; 0.9.4, was `phone_refused_too_many` in 0.9.3),
              *     `messages_new`, `messages_updated`, `api_calls`, `errors`. Non-null on `error` when the pull stopped early
              *     after storing partial counts.
              */

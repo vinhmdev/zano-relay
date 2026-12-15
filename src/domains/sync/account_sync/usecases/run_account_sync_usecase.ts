@@ -167,7 +167,7 @@ export class RunAccountSyncUseCase {
     const ingestor = new IngestPayloadUseCase(this.db, accountId, this.now);
     const summary: AccountSyncSummary = {
       accountId, friends: 0, groups: 0, members: 0, groupHistoryPages: 0, phoneConversations: 0, phoneUnresolved: 0,
-      phoneConversationsWithoutMessages: 0, phoneRefusedTooMany: false, phoneConversationsReceived: 0, phoneMessagesSkipped: 0, phonePartsFailed: 0, phoneStoppedBecause: null,
+      phoneConversationsWithoutMessages: 0, phoneTooManyNotStored: false, phoneConversationsReceived: 0, phoneMessagesSkipped: 0, phonePartsFailed: 0, phoneStoppedBecause: null,
       apiCalls: 0, ingest: ingestor.counters, errors: [],
     };
     const phoneSync = this.opts.phoneSince !== null && this.opts.phoneSince !== undefined;
@@ -473,7 +473,7 @@ export class RunAccountSyncUseCase {
       const failedPartitions = new Set(res.errors.map((e) => e.partition));
       const refused = new Map<string, number>();
       let seen = 0;
-      let rejectedByDatabase = 0;
+      let unusableTime = 0;
       try {
         for (const conv of res.conversations) {
           // saving is synchronous: give the event loop a turn first, so a SIGTERM, a cancel or the lease heartbeat that is waiting is
@@ -488,11 +488,10 @@ export class RunAccountSyncUseCase {
           // a message without a usable time, or one the database refuses, is skipped and counted, and never ends the saving: whether
           // there were too many is judged once, on the final totals, after everything that arrived is stored
           const unusable = conv.messages.length - mapped.length;
-          if (unusable > 0) refused.set(PhoneSyncReportService.UNUSABLE_TIME_REASON, (refused.get(PhoneSyncReportService.UNUSABLE_TIME_REASON) ?? 0) + unusable);
+          unusableTime += unusable;
           const skipped = ingestor.messagesBatchSkippingRefused(mapped);
           for (const [reason, n] of skipped.reasons) refused.set(reason, (refused.get(reason) ?? 0) + n);
           seen += conv.messages.length;
-          rejectedByDatabase += skipped.count;
           summary.phoneMessagesSkipped += unusable + skipped.count;
           // "stored" is a conversation that has messages in the archive; one that has none (the phone sent none, or every one was
           // unusable or refused) is counted apart, and one whose history part the phone failed to send is neither (the pull ends as an error for it)
@@ -504,15 +503,16 @@ export class RunAccountSyncUseCase {
         }
       } finally {
         // reasons only (SQLite names a table and a column, never a value): no message content ever reaches the log
+        if (unusableTime > 0) this.log.warn(`Điện thoại: bỏ qua ${unusableTime} tin không lưu được (thời gian không dùng được).`);
         for (const [reason, n] of refused) this.log.warn(`Điện thoại: bỏ qua ${n} tin không lưu được (${reason}).`);
       }
-      // everything is stored; now the pull is judged on its final totals. Failed history parts, or so many refused messages that it
-      // is the schema or our own code and not odd data, make it an error (both are named when both happen)
+      // everything is stored; now the pull is judged on its final totals. Failed history parts, or so many messages not stored that it
+      // is not odd data, make it an error (both are named when both happen)
       const problems: string[] = [];
       if (res.errors.length > 0) problems.push(`điện thoại không gửi được ${res.errors.length} phần lịch sử`);
-      if (PhoneSyncReportService.isSystematicRefusal(seen, summary.phoneMessagesSkipped, rejectedByDatabase)) {
-        summary.phoneRefusedTooMany = true;
-        problems.push(PhoneSyncReportService.describeRefusals(seen, summary.phoneMessagesSkipped, refused));
+      if (PhoneSyncReportService.isTooManyNotStored(seen, summary.phoneMessagesSkipped)) {
+        summary.phoneTooManyNotStored = true;
+        problems.push(PhoneSyncReportService.describeNotStored(seen, summary.phoneMessagesSkipped, unusableTime, refused));
       }
       if (problems.length > 0) throw new Error(problems.join("; "));
       this.state.set(accountId, scope, {

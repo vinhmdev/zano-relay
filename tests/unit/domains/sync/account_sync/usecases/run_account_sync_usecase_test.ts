@@ -476,8 +476,8 @@ describe("RunAccountSyncUseCase", () => {
     failOn(db, "row_fault", "1", checkFault);
     client.phone = { errors: [], conversations: [phoneConv(1, [phoneMsg(1, "a")]), phoneConv(2, [phoneMsg(2, "b")]), phoneConv(3, [phoneMsg(3, "c")]), phoneConv(4, [phoneMsg(4, "d")])] };
     const s = await runPhone(db, client);
-    assert.match(s.phoneStoppedBecause ?? "", /^quá nhiều tin không lưu được \(4\/4 tin\): CHECK constraint failed: simulated row fault ×4 \(đã lưu tin của 0\/4 hội thoại/);
-    assert.equal(s.phoneRefusedTooMany, true);
+    assert.match(s.phoneStoppedBecause ?? "", /^quá nhiều tin không lưu được \(4\/4 tin\): 4 tin bị cơ sở dữ liệu từ chối \(CHECK constraint failed: simulated row fault ×4\) \(đã lưu tin của 0\/4 hội thoại/);
+    assert.equal(s.phoneTooManyNotStored, true);
     assert.equal(s.phoneConversations, 0);
     assert.equal(s.phoneConversationsWithoutMessages, 4);
     assert.equal(count(db, "messages", "source = 'phone_sync'"), 0);
@@ -495,7 +495,7 @@ describe("RunAccountSyncUseCase", () => {
     };
     const s = await runPhone(db, client);
     assert.equal(s.phoneStoppedBecause, null, "6 refused of 300 (2 %) is below the threshold");
-    assert.equal(s.phoneRefusedTooMany, false);
+    assert.equal(s.phoneTooManyNotStored, false);
     assert.equal(s.phoneMessagesSkipped, 6);
     assert.equal(count(db, "messages", "source = 'phone_sync'"), 294, "all the others are stored");
     assert.equal(s.phoneConversations, 98);
@@ -503,22 +503,38 @@ describe("RunAccountSyncUseCase", () => {
     assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "done");
   });
 
-  test("a cluster of messages without a usable time at the start of a large feed is done with the exact count (QA's feed shape)", async () => {
+  test("a cluster of messages without a usable time at the start of a large feed, below the threshold, is done with the exact count", async () => {
     const { db, client } = make();
-    // the first 11 conversations (44 of 160 messages) have no usable time at all; the rest are stored
+    // the first 3 conversations (12 of 160 messages, 7.5 %) have no usable time at all; the rest are stored
     client.phone = {
       errors: [],
-      conversations: Array.from({ length: 40 }, (_, i) => phoneConv(i + 1, [0, 1, 2, 3].map((k) => phoneMsg(i + 1, `m${i}-${k}`, i < 11 ? Number.NaN : T0)))),
+      conversations: Array.from({ length: 40 }, (_, i) => phoneConv(i + 1, [0, 1, 2, 3].map((k) => phoneMsg(i + 1, `m${i}-${k}`, i < 3 ? Number.NaN : T0)))),
     };
     const s = await runPhone(db, client);
     assert.equal(s.phoneStoppedBecause, null);
-    assert.equal(s.phoneMessagesSkipped, 44);
-    assert.equal(count(db, "messages", "source = 'phone_sync'"), 116);
-    assert.equal(s.phoneConversations, 29);
-    assert.equal(s.phoneConversationsWithoutMessages, 11);
+    assert.equal(s.phoneMessagesSkipped, 12);
+    assert.equal(count(db, "messages", "source = 'phone_sync'"), 148);
+    assert.equal(s.phoneConversations, 37);
+    assert.equal(s.phoneConversationsWithoutMessages, 3);
   });
 
-  test("the same cluster above the final threshold: error with counts and reasons, every storable message already stored, and no advice to run again for the refused ones (F1)", async () => {
+  test("QA's feed shape (a quarter of the messages without a usable time, the rest stored) is an error with everything storable stored, and says the two causes apart", async () => {
+    const { db, client } = make();
+    failOn(db, "row_fault", "NEW.msg_id LIKE 'bad-%'", checkFault);
+    // 160 messages: the first 11 conversations (44) have no usable time, conversation 12 has 2 refused by the database
+    client.phone = {
+      errors: [],
+      conversations: Array.from({ length: 40 }, (_, i) => phoneConv(i + 1, [0, 1, 2, 3].map((k) => phoneMsg(i + 1, i === 11 && k < 2 ? `bad-${k}` : `m${i}-${k}`, i < 11 ? Number.NaN : T0)))),
+    };
+    const s = await runPhone(db, client);
+    assert.equal(count(db, "messages", "source = 'phone_sync'"), 114, "every storable message is stored before it ends");
+    assert.equal(s.phoneMessagesSkipped, 46);
+    assert.equal(s.phoneTooManyNotStored, true);
+    assert.match(s.phoneStoppedBecause ?? "", /^quá nhiều tin không lưu được \(46\/160 tin; các tin còn lại đã lưu\): 44 tin không có thời gian dùng được; 2 tin bị cơ sở dữ liệu từ chối \(CHECK constraint failed: simulated row fault ×2\)/);
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "error");
+  });
+
+  test("the same cluster above the final threshold: error with counts and reasons, every storable message already stored, and no advice to run again for the messages not stored (F1)", async () => {
     const { db, client } = make();
     failOn(db, "row_fault", "NEW.msg_id LIKE 'bad-%'", checkFault);
     // 6 refused of 40 (15 %), all at the start: the save goes on to the end and the verdict comes after it
@@ -528,13 +544,13 @@ describe("RunAccountSyncUseCase", () => {
     };
     const s = await runPhone(db, client);
     assert.equal(count(db, "messages", "source = 'phone_sync'"), 34, "everything storable is stored before it ends");
-    assert.equal(s.phoneRefusedTooMany, true);
-    assert.match(s.phoneStoppedBecause ?? "", /^quá nhiều tin không lưu được \(6\/40 tin; các tin còn lại đã lưu\): CHECK constraint failed: simulated row fault ×6 \(đã lưu tin của 34\/40 hội thoại/);
+    assert.equal(s.phoneTooManyNotStored, true);
+    assert.match(s.phoneStoppedBecause ?? "", /^quá nhiều tin không lưu được \(6\/40 tin; các tin còn lại đã lưu\): 6 tin bị cơ sở dữ liệu từ chối \(CHECK constraint failed: simulated row fault ×6\) \(đã lưu tin của 34\/40 hội thoại/);
     assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "error");
     assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_state WHERE scope = 'phone_sync'").status, "error");
     const said = PhoneSyncReportService.describeEnd(PhoneSyncReportService.toResult(s), s.phoneStoppedBecause);
     assert.doesNotMatch(said, /Chạy lại để bổ sung/);
-    assert.match(said, /vẫn bị từ chối khi chạy lại/);
+    assert.match(said, /vẫn không lưu được khi chạy lại/);
   });
 
   test("failed history parts and too many refusals together are both named (F1, F2)", async () => {
@@ -556,7 +572,7 @@ describe("RunAccountSyncUseCase", () => {
     failOn(db, "arg_type", "1", () => Object.assign(new TypeError("Provided value cannot be bound to SQLite parameter 3."), { code: "ERR_INVALID_ARG_TYPE" }));
     client.phone = { errors: [], conversations: [phoneConv(1, [phoneMsg(1, "a"), phoneMsg(1, "b")]), phoneConv(2, [phoneMsg(2, "c")])] };
     const s = await runPhone(db, client);
-    assert.match(s.phoneStoppedBecause ?? "", /quá nhiều tin không lưu được \(3\/3 tin\): ERR_INVALID_ARG_TYPE ×3/);
+    assert.match(s.phoneStoppedBecause ?? "", /quá nhiều tin không lưu được \(3\/3 tin\): 3 tin bị cơ sở dữ liệu từ chối \(ERR_INVALID_ARG_TYPE ×3\)/);
     assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "error");
   });
 
