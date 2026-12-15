@@ -341,3 +341,44 @@ test("legacy v0.1.1 done rows with 'phone_sync: ' or 'phone sync partition ' in 
   const failedIds = GetPhoneSyncRequestUseCase.list(s.db, { now: s.now }).recentFailed.map((r) => r.id);
   assert.deepEqual(failedIds, [partitionOnlyId, legacyId]);
 });
+
+test("recentFailed never throws on a done row whose result is not the JSON we wrote, and lists exactly the rows that read as legacy stops (F7)", () => {
+  const s = setup("daemon");
+  const accountId = (s.db.prepare("SELECT id FROM accounts").get() as { id: number }).id;
+  const ins = s.db.prepare(`INSERT INTO phone_sync_requests (account_id, since_ms, status, run_by, requested_at, started_at, finished_at, result_json, reason)
+    VALUES (?, 0, 'done', 'daemon', ?, ?, ?, ?, NULL) RETURNING id`);
+  const rows: Array<[string | null, boolean]> = [
+    ["{bad", false], ["", false], ["5", false], ["[]", false], ['"phone_sync: x"', false], ['{"errors":"phone_sync: x"}', false],
+    ['{"errors":[1,null,{"a":1}]}', false], ["{errors:['phone_sync: x']}", false], [null, false], ['{"errors":[]}', false],
+    ['{"errors":["Phone_sync: x"]}', false], ['{"phone_conversations":"x"}', false], ['{"errors":null}', false],
+    ['{"errors":["phone sync partition p1: code 500","phone_sync: one","phone_sync: two"]}', true],
+    ['{"errors":["phone_sync: disk full"]}', true],
+  ];
+  const ids = rows.map(([json], i) => ({ id: Number((ins.get(accountId, s.now() + i, s.now() + i, s.now() + i, json) as { id: number }).id), isLegacy: rows[i]![1] }));
+  const listed = GetPhoneSyncRequestUseCase.list(s.db, { now: s.now }).recentFailed.map((r) => r.id).sort((a, b) => a - b);
+  assert.deepEqual(listed, ids.filter((r) => r.isLegacy).map((r) => r.id));
+  for (const r of ids) {
+    const got = GetPhoneSyncRequestUseCase.execute(s.db, r.id);
+    assert.equal(got?.status, r.isLegacy ? "error" : "done", `row ${r.id} reads the same as it is listed`);
+  }
+});
+
+test("rows v0.2.0 wrote read back as they are: an early stop with its reason and counts, and a done pull with skipped messages", () => {
+  const s = setup("daemon");
+  const accountId = (s.db.prepare("SELECT id FROM accounts").get() as { id: number }).id;
+  const ins = s.db.prepare(`INSERT INTO phone_sync_requests (account_id, since_ms, status, run_by, requested_at, started_at, finished_at, result_json, reason)
+    VALUES (?, 0, ?, 'daemon', ?, ?, ?, ?, ?) RETURNING id`);
+  const counts = { phone_conversations: 1, phone_conversations_received: 100, phone_unresolved: 0, phone_messages_skipped: 2, phone_parts_failed: 0, messages_new: 18, messages_updated: 0, api_calls: 1 };
+  const reason = "quá nhiều tin không lưu được (2/20): tin không có thời gian dùng được (đã lưu 1/100 hội thoại điện thoại đã gửi)";
+  const stopped = { ...counts, phone_stopped_because: reason, errors: ["phone_sync: quá nhiều tin không lưu được (2/20): tin không có thời gian dùng được"] };
+  const done = { ...counts, phone_conversations: 100, phone_stopped_because: null, errors: [] };
+  const t = s.now();
+  const stoppedId = Number((ins.get(accountId, "error", t, t, t, JSON.stringify(stopped), reason) as { id: number }).id);
+  const doneId = Number((ins.get(accountId, "done", t + 1, t + 1, t + 1, JSON.stringify(done), null) as { id: number }).id);
+
+  const readStopped = GetPhoneSyncRequestUseCase.execute(s.db, stoppedId);
+  assert.deepEqual([readStopped?.status, readStopped?.reason, readStopped?.result], ["error", reason, stopped]);
+  const readDone = GetPhoneSyncRequestUseCase.execute(s.db, doneId);
+  assert.deepEqual([readDone?.status, readDone?.reason, readDone?.result], ["done", null, done]);
+  assert.deepEqual(GetPhoneSyncRequestUseCase.list(s.db, { now: s.now }).recentFailed.map((r) => r.id), [stoppedId]);
+});

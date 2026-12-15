@@ -8,6 +8,7 @@ import type { McpToolContext } from "../../../../shared/mcp/mcp_tool_context_mod
 import { READ_ONLY_TOOL as READ_ONLY, ToolResultService } from "../../../../shared/mcp/tool_result_service.ts";
 import { describeConversation, ResolveConversationUseCase } from "../../../messaging/conversations/index.ts";
 import { AccountSyncBusyError, type AccountSyncSummary } from "../models/account_sync_summary_model.ts";
+import { DescribePhoneSyncUseCase } from "../usecases/describe_phone_sync_usecase.ts";
 import { GetSyncStatusUseCase } from "../usecases/get_sync_status_usecase.ts";
 import { GetArchiveCoverageUseCase } from "../usecases/get_archive_coverage_usecase.ts";
 import type { SyncRunKind } from "../../sync_runs/index.ts";
@@ -27,6 +28,7 @@ function isAboutHiddenGroup(text: string, hidden: ReadonlySet<string>): boolean 
 
 const describeSummary = (s: AccountSyncSummary, hidden: ReadonlySet<string>): Record<string, unknown> => ({
   friends: s.friends, groups: s.groups, members: s.members, group_history_pages: s.groupHistoryPages, phone_conversations: s.phoneConversations,
+  phone_conversations_without_messages: s.phoneConversationsWithoutMessages,
   // a phone pull says how much of what the phone sent is stored, how many messages were skipped, and why it stopped when it did
   phone_conversations_received: s.phoneConversationsReceived, phone_messages_skipped: s.phoneMessagesSkipped, phone_parts_failed: s.phonePartsFailed,
   messages_new: s.ingest.messagesInserted, messages_updated: s.ingest.messagesUpdated, api_calls: s.apiCalls,
@@ -68,14 +70,13 @@ async function runWithin(ctx: McpToolContext, target: SyncTarget, maxPagesPerGro
   const summary = describeSummary(outcome.s, ctx.hiddenZaloThreadIds?.() ?? new Set<string>());
   // a phone pull that stopped before it was whole is an error result, never "done": what is stored stays, a new pull fills in the rest
   if (outcome.s.phoneStoppedBecause !== null) {
-    return fail(`Kéo từ điện thoại dừng giữa chừng: ${outcome.s.phoneStoppedBecause}. Chạy sync_from_phone lại để bổ sung phần còn thiếu (tin đã lưu không bị lưu trùng).`,
-      { status: "stopped_early", phone_stopped_because: outcome.s.phoneStoppedBecause, ...summary });
+    return fail(DescribePhoneSyncUseCase.stopped(outcome.s, "sync_from_phone"),
+      { status: "stopped_early", phone_stopped_because: outcome.s.phoneStoppedBecause, phone_too_many_not_stored: outcome.s.phoneTooManyNotStored, ...summary });
   }
-  const notes: string[] = [];
-  if (outcome.s.phoneMessagesSkipped > 0) notes.push(SyncNowUseCase.describePhoneSkipped(outcome.s));
+  // failed history parts end the pull as stopped_early above, so a done pull has none; skipped messages are the only note
   return ok({
     status: "done", ...summary,
-    ...(notes.length > 0 ? { note: `${notes.join("; ")}; phần còn lại đã lưu.` } : {}),
+    ...(outcome.s.phoneMessagesSkipped > 0 ? { note: `${DescribePhoneSyncUseCase.skipped(outcome.s)}; phần còn lại đã lưu.` } : {}),
   });
 }
 

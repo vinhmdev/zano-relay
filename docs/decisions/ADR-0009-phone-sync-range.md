@@ -86,9 +86,10 @@ The wrapper relies on zca-js 2.4.0 reading `api.decryptGlobalID` off the API obj
   message included).
 - **Not resumable.** zca-js returns the whole result only at the end, in memory; there is no cursor to continue from,
   and asking in several windows would mean several sync sessions, each of which may need the owner's confirmation on
-  the phone. A sync that fails or is stopped midway stores nothing from that attempt; the owner runs it again, and
-  thanks to idempotency that is safe. `sync_state` scope `phone_sync` records the requested start and when it last
-  completed.
+  the phone. A sync that fails while the phone is still sending stores nothing from that attempt; one that fails while
+  saving keeps the conversations already saved (one transaction each; see the amendment below). Either way the owner
+  runs it again, and thanks to idempotency that is safe. `sync_state` scope `phone_sync` records the requested start and
+  when it last completed.
 - **A stop is not immediate while the phone is sending.** zca-js `syncMessages` takes no abort signal, so while the
   phone is sending, a stop takes effect only when the phone finishes or stalls: zca-js gives up after 120 s without a
   confirm (or without the phone coming back from the background) and after 30 s without the next batch
@@ -109,3 +110,76 @@ The wrapper relies on zca-js 2.4.0 reading `api.decryptGlobalID` off the API obj
   in the daemon; `get_sync_status` shows the `phone_sync` state.
 - The real limit on how far back is the phone's storage, which this project cannot see or test without a real account.
   If a real run shows the phone trimming old ranges, that is recorded here and in docs/development.md, not hidden.
+
+## Amendment 2026-12-15: one bad message ends nothing, and an early stop is never "done"
+
+Found on the owner's install: both full pulls (625 conversations, 258,118 messages) stored 9 to 12 conversations and then
+failed with `cannot store REAL value in INTEGER column messages.ttl`, yet the request rows said `done` with an empty reason.
+
+- **Cause.** zca-js 2.4.0 decodes protobuf fields of kind `number` (`ttl`, `timestamp`, `lastTs`, …) as
+  `Number(unsigned 64-bit varint)` (`dist/sync/proto.js`). A `ttl` of -1 is written as the varint 2^64−1 and arrives as the
+  double 1.8446744073709552e19. The phone path wrote `meta.ttl` unconverted (the listener path used `toInt`), node:sqlite
+  binds it as REAL and the STRICT INTEGER column refuses. The pull's single catch ended it, after the conversations
+  already saved (each conversation is its own transaction). Reproduced through the real decoder with a one-message chunk.
+  The phone's real value was not seen (UNVERIFIED); any fraction, infinity or integer beyond 2^53−1 fails the same way.
+- **One conversion.** `TimeService.toInt` returns a safe integer or `null` (never a fraction, `NaN`, an infinity, a Long
+  object or an integer beyond ±(2^53−1)); every number the phone path writes to an INTEGER column goes through it
+  (`MessageMapper`: `sent_at`, `ttl`, mention `pos`/`len`/`type`, attachment size and dimensions). A message whose time
+  is unusable is skipped; a mention whose position is unusable is dropped.
+- **Blast radius.** `IngestPayloadUseCase.messagesBatchSkippingRefused` writes a conversation in one transaction; if the
+  database refuses a row for its value (`DatabaseAdapter.isRowFault`: STRICT datatype, NOT NULL or CHECK, or a value
+  node:sqlite cannot bind or read) it writes the conversation again in one transaction with a SAVEPOINT per message and
+  skips exactly the refused ones, counted in `phoneMessagesSkipped` and logged by reason only; counters and pending
+  hooks of a refused message roll back with it. Any other error (foreign key, unique key, trigger, disk full, locked,
+  corrupt, a bug) is not about one message and ends the pull as an error. Hooks run after the commit and a hook error is
+  never taken for a refused row.
+- **Report.** `AccountSyncSummary.phoneStoppedBecause` is set when the pull ends before it was whole (including a phone
+  that sent nothing but errors). The request is then `error` with `reason` and the partial `result` (contract
+  config_ui_api 0.10.1, which says what differs from v0.2.0); the CLI exits 1; MCP `sync_from_phone` answers an error result. A run that only skipped
+  messages is `done` with the count. No migration: `result_json` and `reason` already exist, and a v0.1.1 listener
+  keeps working. Rows a v0.1.1 listener wrote as `done` with a `phone_sync: …` or `phone sync partition …` entry in `result.errors` are shown as
+  `error` on read (the stored row is not rewritten).
+
+### Round 1 of the review (same day; released in v0.2.1)
+
+An independent review and QA of the amendment above led to these changes; none needs a migration.
+
+- **Too many messages not stored is judged at the end.** Refused or unusable messages never end the save loop (only a
+  fault that is not about a row, a stop, a cancel or a lost lease does): v0.2.0 judged running totals (over 5 % after 20
+  messages) and stopped a 2,000-message pull on 2 odd messages in the first conversation, and every re-run at the same place.
+  After everything that arrived is stored, the final totals decide with one rule that counts both kinds of message not
+  stored (no usable time, or refused by the database): nothing stored at all (3 or more messages, all skipped), or at
+  least 5 not stored and at least 10 % of those seen, ends the pull as `error` with the counts
+  (`quá nhiều tin không lưu được (N/M tin; các tin còn lại đã lưu): …`) and the two causes apart (`K tin không có thời
+  gian dùng được; J tin bị cơ sở dữ liệu từ chối (reason ×n; …)`). One odd message in a 3-message pull, or a handful in
+  thousands, stays `done`; a pull missing a quarter of its messages never says `done` (QA's 480 of 1,760 feed ends
+  `error` with 1,280 stored). The check also catches our own bug that hits every message (node's `ERR_INVALID_ARG_TYPE`
+  for an undefined value). A re-run gives the same result, so the text never tells the owner to pull again for those
+  messages (`phone_too_many_not_stored`, contract 0.10.1); with failed history
+  parts as well, both are named and a re-run is advised only for the parts. The thresholds are in `PhoneSyncReportService`.
+- **A pull with failed history parts is incomplete.** After everything that arrived is stored, a pull whose phone failed to
+  send N parts ends `error` ("điện thoại không gửi được N phần lịch sử"), exits 1 and is `stopped_early` in MCP; the
+  `sync_runs` row agrees. Rows a v0.1.1 listener stored as `done` with only partition errors read as `error` too, as
+  v0.2.0 already shows them.
+- **Counts say what is stored.** `phone_conversations` counts conversations with at least one message stored and no
+  failed part; `phone_conversations_without_messages` counts those that arrived with nothing storable.
+- **A stop is heard while saving.** The save loop yields to the event loop after each conversation, then checks the stop
+  signal and the lease-loss signal: a cancelled pull ends cancelled/stopped, a lost lease ends `error`, and what is stored
+  stays, with the stored count in the stop's text. Each conversation is an independent committed transaction, so a writer or a second process in between breaks
+  nothing; the lease still excludes a second pull.
+- **A locked database at the end.** `sync_runs` closing is retried on busy errors (4 retries with backoff); if the
+  database stays locked, the pull's own outcome is still returned and the row stays `running` until the next start closes
+  it as `error` (dead process, or no heartbeat for 5 minutes), as for a killed process. The `sync_state` write in the
+  failure path is guarded the same way.
+- **The reason is redacted at its source** (`SecretRedactionService.redactText`), so the page, CLI and MCP print the same
+  text. The page says the plain sentence first and keeps the technical reason under "Chi tiết lý do dừng".
+- **After updating, restart the background listener before pulling again**: the pull runs in the process that holds the
+  listener, and an old process runs the old code (see CHANGELOG and development.md).
+- **An error that never got anywhere is not "stopped midway".** A request nobody picked up in 60 seconds, or that the phone
+  declined, has no conversations received or stored, no failed part and no refusals: the page shows its real reason as the
+  plain error text, and the CLI and MCP say "không xong: <reason>" without "dừng giữa chừng" or "chạy lại để bổ sung phần
+  còn thiếu" (`PhoneSyncReportService.hasProgress`). The sentence and its Chi tiết disclosure are for a pull that got
+  somewhere.
+- **The error text is redacted once**, where the error is caught, and that one text is written to `sync_state.last_error`,
+  `summary.errors` (so `sync_runs.error`, MCP `errors` and `result_json.errors`) and `phoneStoppedBecause`.
+

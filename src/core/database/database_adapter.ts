@@ -79,26 +79,25 @@ function isBusyError(err: unknown): boolean {
 }
 
 /**
- * Extended SQLite constraint errcodes caused solely by a single row's column value:
- *   - 275  (SQLITE_CONSTRAINT_CHECK)
- *   - 1299 (SQLITE_CONSTRAINT_NOTNULL)
- *   - 3091 (SQLITE_CONSTRAINT_DATATYPE, STRICT table type mismatch)
- * Structural/schema/integrity errors such as FOREIGN KEY (787), PRIMARY KEY (1555), TRIGGER (1811), and UNIQUE (2067)
- * are intentionally excluded so they fail the run rather than being swallowed.
+ * The SQLite result codes one row's value can cause: STRICT datatype (SQLITE_CONSTRAINT_DATATYPE, 3091), NOT NULL (1299)
+ * and CHECK (275). FOREIGN KEY, UNIQUE, PRIMARY KEY and TRIGGER are deliberately absent: the rows they refer to are made in
+ * the same transaction, so they are never about one message's value; they mean the schema or our code is wrong for every message.
  */
-const ROW_FAULT_SQLITE_CODES: ReadonlySet<number> = new Set([275, 1299, 3091]);
-/** What node:sqlite throws for a value it cannot bind (a Long object) or read back (an integer beyond 2^53 − 1). */
+const ROW_VALUE_CODES: ReadonlySet<number> = new Set([3091, 1299, 275]);
+/**
+ * What node:sqlite throws for a value it cannot bind (a Long object, an `undefined`) or read back (an integer beyond
+ * 2^53 − 1). An `undefined` is our own bug when it is every message; the caller that counts refusals must stop on that.
+ */
 const NODE_VALUE_CODES: ReadonlySet<string> = new Set(["ERR_INVALID_ARG_TYPE", "ERR_INVALID_ARG_VALUE", "ERR_OUT_OF_RANGE"]);
 
 /**
- * The error is about the one row being written, not about the database or schema: a single-row value constraint
- * refused it (STRICT datatype, NOT NULL, CHECK), or node:sqlite could not bind or read one of its values. Writing the
- * next row can succeed. Everything else (FOREIGN KEY, UNIQUE, PRIMARY KEY, TRIGGER, disk full, locked, read-only,
- * corrupt, I/O, a bug in our own code) is not, and must end the work.
+ * The error is about the one row being written: SQLite refused its value (STRICT datatype, NOT NULL, CHECK), or
+ * node:sqlite could not bind or read one of its values. Writing the next row can succeed. Everything else (a foreign key,
+ * a unique key, a trigger, disk full, locked, read-only, corrupt, I/O, a bug in our own code) is not, and must end the work.
  */
 function isRowFault(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
-  if ("errcode" in err && typeof err.errcode === "number") return ROW_FAULT_SQLITE_CODES.has(err.errcode);
+  if ("errcode" in err && typeof err.errcode === "number") return ROW_VALUE_CODES.has(err.errcode);
   return "code" in err && typeof err.code === "string" && NODE_VALUE_CODES.has(err.code);
 }
 

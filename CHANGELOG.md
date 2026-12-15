@@ -5,13 +5,27 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 
 ## [Chưa phát hành]
 
+## [0.2.1] - 2026-12-15
+
+**Khởi động lại tiến trình nghe tin nền trước khi kéo lại lịch sử từ điện thoại.** Mở trang cấu hình của bản mới, vào
+**Tổng quan** và bấm **Bật lại** ở thẻ **Nghe tin mới**. Nếu cài bằng `make` thì chạy `make daemon-install`. Lần kéo chạy
+trong tiến trình đó, nên tiến trình chưa khởi động lại vẫn chạy mã cũ. Sau đó bấm **Kéo lịch sử từ điện thoại**. Tin đã lưu
+không bị trùng.
+
 ### Sửa
 
+- Kéo lịch sử từ điện thoại không còn dừng sớm vì vài tin lạ. Ở bản 0.2.0, hai tin không có giờ trong hội thoại đầu có thể
+  làm dừng cả lần kéo, và kéo lại vẫn dừng ở đúng chỗ đó. Nay trang lưu hết các tin lưu được rồi mới xét kết quả.
+- Lần kéo báo **Lỗi** khi không lưu được từ 5 tin trở lên và số đó chiếm từ 10% số tin nhận được, hoặc khi nhận từ 3 tin mà
+  không lưu được tin nào. Trang nói rõ lúc nào kéo lại cũng không thêm được tin.
+- Dừng giữa lúc đang lưu nay có tác dụng ngay sau hội thoại đang lưu. Phần đã lưu được giữ lại.
+- Số hội thoại đã lưu chỉ tính hội thoại có tin trong kho. Hội thoại không có tin nào lưu được thì đếm riêng.
+- Điện thoại từ chối, hoặc không ai nhận yêu cầu kéo, thì trang chỉ nêu lý do và không còn báo là dừng giữa chừng.
 - macOS chưa nhận nghe tin nền thì trang tự thử lại khoảng một phút sau mỗi lần bấm **Bật lại** hoặc **Nâng cấp**. Trang chỉ
   báo đã chạy lại khi tiến trình đó còn đủ file để chạy.
-- Đăng xuất không xoá phiên khi chưa biết chắc nghe tin nền đã dừng. Không đọc được trạng thái của nó từ macOS thì trang báo
-  và giữ phiên. Đăng xuất trong lúc đang nâng cấp hay bật lại thì nghe tin nền không bị cài lại sau đó.
-- Thông báo có đường dẫn dài tự xuống dòng; trước đây trang bị kéo ngang trên màn hình hẹp.
+- Đăng xuất không xoá phiên khi chưa biết chắc nghe tin nền đã dừng. Đăng xuất trong lúc đang nâng cấp hay bật lại thì nghe
+  tin nền không bị cài lại sau đó.
+- Thông báo có đường dẫn dài tự xuống dòng. Trước đây trang bị kéo ngang trên màn hình hẹp.
 
 ## [0.2.0] - 2026-12-15
 
@@ -149,7 +163,8 @@ Bản phát hành đầu tiên.
 - Nhiều tài khoản Zalo trên một máy, mỗi tài khoản một instance.
 - Lệnh `stats`, `search`, `export`, `logout`, `delete-data`.
 
-[Chưa phát hành]: https://github.com/vinhmdev/zano-relay/compare/v0.2.0...HEAD
+[Chưa phát hành]: https://github.com/vinhmdev/zano-relay/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/vinhmdev/zano-relay/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/vinhmdev/zano-relay/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/vinhmdev/zano-relay/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/vinhmdev/zano-relay/releases/tag/v0.1.0

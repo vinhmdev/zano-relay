@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/preact";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../../../../../../src/core/http/api_client_adapter.ts";
 import { SyncApiAdapter } from "../../../../../../src/domains/sync/account_sync/adapters/sync_api_adapter.ts";
@@ -15,6 +15,13 @@ function setUp() {
   const fixture = createApiClientFixture({ syncRunMs: RUN_MS, phoneSyncStepMs: PHONE_STEP_MS });
   render(<SyncScreen instance={MOCK_INSTANCE.primary} syncApi={new SyncApiAdapter(fixture.apiClient)} pollIntervalMs={POLL_MS} />);
   return fixture;
+}
+
+/** What a person sees: the text of an element without anything inside a `hidden` element (a collapsed Chi tiết panel). */
+function visibleText(element: Element): string {
+  const copy = element.cloneNode(true) as Element;
+  copy.querySelectorAll("[hidden]").forEach((hidden) => hidden.remove());
+  return copy.textContent ?? "";
 }
 
 describe("SyncScreen (ADR-0007 §5)", () => {
@@ -333,6 +340,17 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     // other runs carry no range
     expect(item("#412")).not.toContain("Khoảng");
     expect(item("#409")).not.toContain("điện thoại");
+
+    // N1: nothing was received or stored for #408 (the phone declined) and #66 (never picked up): the real reason is the VISIBLE text,
+    // and nothing says the pull stopped "midway" or that there is a missing part to fill in (hidden text does not count)
+    const rows = [...document.querySelectorAll(".runs > .runs__item")];
+    const visible = (id: string): string => visibleText(rows.find((row) => row.textContent?.includes(id)) as Element);
+    expect(visible("#408")).toContain("Điện thoại đã từ chối yêu cầu.");
+    expect(visible("#408")).not.toMatch(/dừng giữa chừng|bổ sung phần còn thiếu/);
+    expect(visible("#66")).toContain("tiến trình nền không nhận yêu cầu trong 60 giây");
+    expect(visible("#66")).not.toMatch(/dừng giữa chừng|bổ sung phần còn thiếu/);
+    expect(rows.find((row) => row.textContent?.includes("#66"))?.textContent).not.toContain("Chi tiết lý do dừng");
+    expect(rows.find((row) => row.textContent?.includes("#408"))?.textContent).not.toContain("Chi tiết lý do dừng");
   });
 
   it("says Zano-relay asks the phone, not 'the background process': with no daemon installed the page runs it itself (QA df55bfe #5)", async () => {
@@ -350,7 +368,7 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     await advanceFakeClock(2 * PHONE_STEP_MS + POLL_MS);
     const card = screen.getByRole("heading", { name: "Kéo lịch sử từ điện thoại" }).closest(".card");
     const counts = [...(card?.querySelectorAll("li") ?? [])].map((item) => item.textContent ?? "");
-    expect(counts).toContain("hội thoại từ điện thoại: 46");
+    expect(counts).toContain("hội thoại có tin đã lưu từ điện thoại: 46");
     expect(counts).toContain("hội thoại không xác định id: 2");
   });
 
@@ -382,7 +400,7 @@ describe("SyncScreen (ADR-0007 §5)", () => {
 
     // the main counts are shown; every count (API calls, reconnects…) is in Chi tiết, hidden until opened
     const items = screen.getAllByRole("listitem", { hidden: true }).map((item) => item.textContent ?? "");
-    for (const expected of ["bạn bè: 214", "thành viên nhóm: 1.342", "lời gọi API: 57", "tin mới: 642", "lần kết nối lại: 2", "hội thoại từ điện thoại: 46"]) {
+    for (const expected of ["bạn bè: 214", "thành viên nhóm: 1.342", "lời gọi API: 57", "tin mới: 642", "lần kết nối lại: 2", "hội thoại có tin đã lưu từ điện thoại: 46"]) {
       expect(items).toContain(expected);
     }
     const labels = items.filter((text) => /^[^:]+: [\d.]+$/.test(text)).map((text) => text.split(":")[0] ?? "");
@@ -442,8 +460,48 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     expect(pill?.textContent).toBe("Lỗi");
     expect(pill?.className).toContain("pill--bad");
     expect(card?.textContent).not.toContain("Xong");
-    expect(card?.textContent).toContain("lỗi kết nối (đã lưu 12/623 hội thoại điện thoại đã gửi)");
-    expect(card?.textContent).toContain("Đã lưu 12/623 hội thoại; chạy lại để bổ sung phần còn thiếu");
+    // plain Vietnamese first (QA-F2): the sentence, then the technical reason one click away under Chi tiết lý do dừng, never as the red line above it
+    const notice = card?.querySelector(".notice--warn");
+    expect(notice?.textContent).toBe("Lượt kéo từ điện thoại dừng giữa chừng. Đã lưu tin của 12/623 hội thoại. Chạy lại để bổ sung phần còn thiếu (tin đã lưu không bị lưu trùng).");
+    expect(card?.querySelector("p.text-bad")).toBeNull();
+    expect(visibleText(card as Element)).toContain("Lượt kéo từ điện thoại dừng giữa chừng. Đã lưu tin của 12/623 hội thoại.");
+    const panel = card?.querySelector(".disclosure__panel");
+    expect(panel?.hasAttribute("hidden")).toBe(true);
+    expect(panel?.textContent).toContain("lỗi kết nối (đã lưu 12/623 hội thoại điện thoại đã gửi)");
+    expect(notice && panel && (notice.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true);
+    fireEvent.click(within(card as HTMLElement).getByRole("button", { name: "Chi tiết lý do dừng" }));
+    expect(card?.querySelector(".disclosure__panel")?.hasAttribute("hidden")).toBe(false);
+  });
+
+  it("a stopped pull says how many conversations have messages stored and how many had nothing storable (QA-F1)", async () => {
+    const fixture = setUp();
+    fixture.fake.setPhoneSyncOutcome(MOCK_INSTANCE.primary, {
+      status: "error",
+      reason: "quá nhiều tin không lưu được (9/9 tin): CHECK constraint failed ×9",
+      result: {
+        phone_conversations: 480,
+        phone_conversations_without_messages: 160,
+        phone_conversations_received: 640,
+        phone_unresolved: 0,
+        phone_messages_skipped: 9,
+        phone_parts_failed: 0,
+        phone_stopped_because: "quá nhiều tin không lưu được (9/9 tin): CHECK constraint failed ×9",
+        phone_too_many_not_stored: true,
+        messages_new: 1200,
+        messages_updated: 0,
+        api_calls: 19,
+        errors: ["phone_sync: quá nhiều tin không lưu được (9/9 tin): CHECK constraint failed ×9"],
+      },
+    });
+    await advanceFakeClock(0);
+    fireEvent.click(screen.getByRole("button", { name: "Kéo lịch sử từ điện thoại" }));
+    await advanceFakeClock(2 * PHONE_STEP_MS + POLL_MS);
+    const card = screen.getByRole("heading", { name: "Kéo lịch sử từ điện thoại" }).closest(".card");
+    expect(card?.querySelector(".notice--warn")?.textContent).toContain("Đã lưu tin của 480/640 hội thoại; 160 hội thoại không có tin nào lưu được.");
+    expect(card?.textContent).not.toContain("640/640");
+    // a re-run gives the same result for those messages, so the page does not tell the owner to pull again for them
+    expect(card?.querySelector(".notice--warn")?.textContent).not.toContain("Chạy lại để bổ sung");
+    expect(card?.querySelector(".notice--warn")?.textContent).toContain("Tin không lưu được sẽ vẫn không lưu được khi chạy lại");
   });
 
   it("shows failed history parts as Lỗi (never Xong) while completed pulls with skipped messages stay Xong, with Vietnamese detail labels (F2)", async () => {
@@ -472,7 +530,7 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     expect(card?.querySelector(".pill")?.textContent).toBe("Lỗi");
     expect(card?.querySelector(".pill")?.className).toContain("pill--bad");
     expect(card?.textContent).not.toContain("Xong");
-    expect(card?.textContent).toContain("Đã lưu 45/45 hội thoại; chạy lại để bổ sung phần còn thiếu");
+    expect(card?.textContent).toContain("Đã lưu tin của 45/45 hội thoại. Chạy lại để bổ sung phần còn thiếu");
     expect(card?.textContent).toContain("Bỏ qua 3 tin không lưu được");
     expect(card?.textContent).toContain("Điện thoại không gửi được 2 phần lịch sử; phần còn lại đã lưu.");
 
@@ -509,7 +567,7 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     const card = screen.getByRole("heading", { name: "Kéo lịch sử từ điện thoại" }).closest(".card");
     expect(card?.querySelector(".pill")?.textContent).toBe("Xong");
     expect(card?.textContent).toContain("Bỏ qua 3 tin không lưu được");
-    expect(card?.textContent).not.toContain("chạy lại để bổ sung phần còn thiếu");
+    expect(card?.textContent).not.toMatch(/chạy lại để bổ sung phần còn thiếu/i);
   });
 
   it("shows legacy v0.1.1 stopped/partition-failed rows as Lỗi, hides partial phone banner when cloud-only error happened, and shows it on stopped phone runs", async () => {
@@ -618,13 +676,13 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     expect(run901?.querySelector(".pill")?.textContent).toBe("Lỗi");
     expect(run901?.textContent).not.toContain("Xong");
     expect(run901?.textContent).toContain("đã lưu 12 hội thoại, bản cũ ghi nhầm là xong");
-    expect(run901?.textContent).toContain("Đã lưu 12 hội thoại; chạy lại để bổ sung phần còn thiếu");
+    expect(run901?.textContent).toContain("Đã lưu tin của 12 hội thoại. Chạy lại để bổ sung phần còn thiếu");
 
     const req94 = byText("#94");
     expect(req94?.querySelector(".pill")?.textContent).toBe("Lỗi");
     expect(req94?.textContent).not.toContain("Xong");
     expect(req94?.textContent).toContain("cannot store REAL value in INTEGER column messages.ttl");
-    expect(req94?.textContent).toContain("Đã lưu 9 hội thoại; chạy lại để bổ sung phần còn thiếu");
+    expect(req94?.textContent).toContain("Đã lưu tin của 9 hội thoại. Chạy lại để bổ sung phần còn thiếu");
 
     const run900 = byText("#900");
     expect(run900?.querySelector(".pill")?.textContent).toBe("Lỗi");
@@ -635,10 +693,50 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     const run898 = byText("#898");
     expect(run898?.querySelector(".pill")?.textContent).toBe("Lỗi");
     expect(run898?.textContent).toContain("group_history:g1: timeout");
-    expect(run898?.textContent).not.toContain("Đã lưu 45/45 hội thoại; chạy lại để bổ sung phần còn thiếu");
+    expect(run898?.textContent).not.toMatch(/dừng giữa chừng|Đã lưu tin của|bổ sung phần còn thiếu/);
 
     const run897 = byText("#897");
     expect(run897?.querySelector(".pill")?.textContent).toBe("Đã dừng");
-    expect(run897?.textContent).toContain("Đã lưu 2/5 hội thoại; chạy lại để bổ sung phần còn thiếu");
+    expect(run897?.textContent).toContain("Đã lưu tin của 2/5 hội thoại. Chạy lại để bổ sung phần còn thiếu");
+  });
+
+  it("reads a pull v0.2.0 ended for 2 odd messages of 20: Lỗi, what it stored, and to pull again, as this version stores the rest", async () => {
+    const reason = "quá nhiều tin không lưu được (2/20): tin không có thời gian dùng được (đã lưu 1/100 hội thoại điện thoại đã gửi)";
+    const { fake, apiClient } = createApiClientFixture({ syncRunMs: RUN_MS, phoneSyncStepMs: PHONE_STEP_MS });
+    fake.setSyncData(MOCK_INSTANCE.primary, {
+      recentRuns: [],
+      failedPhoneRequests: [
+        {
+          id: 95,
+          status: "error",
+          run_by: "daemon",
+          since_ms: 0,
+          requested_at: Date.now() - 60_000,
+          finished_at: Date.now() - 30_000,
+          // v0.2.0 wrote no phone_conversations_without_messages and no phone_too_many_not_stored
+          result: {
+            phone_conversations: 1,
+            phone_conversations_received: 100,
+            phone_unresolved: 0,
+            phone_messages_skipped: 2,
+            phone_parts_failed: 0,
+            phone_stopped_because: reason,
+            messages_new: 18,
+            messages_updated: 0,
+            api_calls: 1,
+            errors: ["phone_sync: quá nhiều tin không lưu được (2/20): tin không có thời gian dùng được"],
+          },
+          reason,
+          run_id: null,
+        },
+      ],
+    });
+    render(<SyncScreen instance={MOCK_INSTANCE.primary} syncApi={new SyncApiAdapter(apiClient)} pollIntervalMs={POLL_MS} />);
+    await advanceFakeClock(0);
+    const row = document.querySelector(".runs > .runs__item");
+    expect(row?.querySelector(".pill")?.textContent).toBe("Lỗi");
+    expect(visibleText(row as Element)).toContain("Đã lưu tin của 1/100 hội thoại. Chạy lại để bổ sung phần còn thiếu");
+    expect(visibleText(row as Element)).toContain("Bỏ qua 2 tin không lưu được");
+    expect(row?.querySelector(".disclosure__panel")?.textContent).toContain(reason);
   });
 });

@@ -21,10 +21,10 @@ function jsonObject(v: unknown): Record<string, unknown> | null {
 }
 
 /**
- * A listener of v0.1.1 closed a pull that stopped early (or with failed history partitions) as `done` (reason empty)
- * and kept the cause in `result.errors` as "phone_sync: <message>" or "phone sync partition <p>: code <c>".
- * The row is not rewritten (a v0.1.1 listener may still be running and writes more of them); every read shows it as
- * the error it was, with that message as its reason.
+ * A listener of v0.1.1 closed a pull that stopped early, or whose phone failed to send some history parts, as `done`
+ * (reason empty) and kept the cause in `result.errors` as "phone_sync: <message>" or "phone sync partition <p>: code <c>".
+ * The row is not rewritten (a v0.1.1 listener may still be running and writes more of them); every read shows it as the
+ * error it was, with its reason.
  */
 const LEGACY_STOP_PREFIX = "phone_sync: ";
 const LEGACY_PARTITION_PREFIX = "phone sync partition ";
@@ -33,16 +33,11 @@ function legacyStop(status: string, result: Record<string, unknown> | null): str
   if (status !== "done" || !Array.isArray(result?.errors)) return null;
   const errors = (result.errors as unknown[]).filter((e): e is string => typeof e === "string");
   const rawStored = Number(result.phone_conversations ?? 0);
-  const stored = Number.isFinite(rawStored) ? rawStored : 0;
+  const stored = `đã lưu ${(Number.isFinite(rawStored) ? rawStored : 0).toLocaleString("vi-VN")} hội thoại, bản cũ ghi nhầm là xong; chạy lại để bổ sung`;
   const hit = errors.find((e) => e.startsWith(LEGACY_STOP_PREFIX));
-  if (hit !== undefined) {
-    return `${hit.slice(LEGACY_STOP_PREFIX.length)} (dừng giữa chừng; đã lưu ${stored.toLocaleString("vi-VN")} hội thoại, bản cũ ghi nhầm là xong; chạy lại để bổ sung)`;
-  }
-  const partErrors = errors.filter((e) => e.startsWith(LEGACY_PARTITION_PREFIX));
-  if (partErrors.length > 0) {
-    return `điện thoại không gửi được ${partErrors.length.toLocaleString("vi-VN")} phần lịch sử (đã lưu ${stored.toLocaleString("vi-VN")} hội thoại, bản cũ ghi nhầm là xong; chạy lại để bổ sung)`;
-  }
-  return null;
+  if (hit !== undefined) return `${hit.slice(LEGACY_STOP_PREFIX.length)} (dừng giữa chừng; ${stored})`;
+  const failedParts = errors.filter((e) => e.startsWith(LEGACY_PARTITION_PREFIX)).length;
+  return failedParts > 0 ? `điện thoại không gửi được ${failedParts.toLocaleString("vi-VN")} phần lịch sử (${stored})` : null;
 }
 
 function toRequest(r: Row): PhoneSyncRequest {
@@ -109,29 +104,19 @@ export class PhoneSyncRequestRepository {
   /**
    * The account's last requests that ended in 'error' or 'cancelled', newest first, so the page lists them with their
    * reason (QA df55bfe #4); a request refused at POST is never stored. A `done` one that a v0.1.1 listener closed after
-   * the pull stopped early (see legacyStop) is listed too, as the error it was.
+   * the pull stopped early or missed history parts (see legacyStop) is listed too, as the error it was.
    */
   recentFailed(accountId: number, limit = 10): PhoneSyncRequest[] {
     this.expireStale();
     return (this.db.prepare(`SELECT * FROM phone_sync_requests
       WHERE account_id = ? AND (
         status IN ('error', 'cancelled')
-        OR (
-          status = 'done'
-          AND CASE WHEN json_valid(result_json) THEN json_type(result_json, '$.errors') END = 'array'
-          AND EXISTS (
-            SELECT 1
-            FROM json_each(
-              CASE
-                WHEN json_valid(result_json) THEN
-                  CASE WHEN json_type(result_json, '$.errors') = 'array' THEN result_json ELSE '{"errors":[]}' END
-                ELSE '{"errors":[]}'
-              END,
-              '$.errors'
-            )
-            WHERE typeof(value) = 'text' AND (value GLOB ? OR value GLOB ?)
-          )
-        )
+        OR (status = 'done' AND CASE
+          -- CASE evaluates in order (AND does not): json_type and json_each throw on malformed JSON
+          WHEN result_json IS NULL OR NOT json_valid(result_json) THEN 0
+          WHEN json_type(result_json, '$.errors') IS NOT 'array' THEN 0
+          ELSE EXISTS (SELECT 1 FROM json_each(result_json, '$.errors') WHERE typeof(value) = 'text' AND (value GLOB ? OR value GLOB ?))
+        END)
       )
       ORDER BY requested_at DESC, id DESC LIMIT ?`).all(accountId, `${LEGACY_STOP_PREFIX}*`, `${LEGACY_PARTITION_PREFIX}*`, limit) as Row[]).map(toRequest);
   }

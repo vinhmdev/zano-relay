@@ -38,8 +38,10 @@ export interface AccountSyncSummary {
   groups: number;
   members: number;
   groupHistoryPages: number;
-  /** conversations of the phone pull that were stored (messages and all) */
+  /** conversations of the phone pull with their messages stored (at least one message stored, and no history part the phone failed to send) */
   phoneConversations: number;
+  /** conversations with an id that have no message in the archive after the pull: the phone sent none in the range, or every one was unusable or refused */
+  phoneConversationsWithoutMessages: number;
   /** conversations the phone sent that Zalo gave no id for: not stored */
   phoneUnresolved: number;
   /** conversations the phone sent, stored or not: the total `phoneConversations` is read against */
@@ -50,6 +52,8 @@ export interface AccountSyncSummary {
   phonePartsFailed: number;
   /** why the phone pull stopped before storing everything it received; null when it went through to the end */
   phoneStoppedBecause: string | null;
+  /** the pull ended because too many messages could not be stored (judged on the final totals): a re-run gives the same result, so no one is told to run it again for them */
+  phoneTooManyNotStored: boolean;
   apiCalls: number;
   ingest: IngestCounters;
   errors: string[];

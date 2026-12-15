@@ -2154,11 +2154,10 @@ export interface components {
         PhoneSyncRequest: {
             id: number;
             /**
-             * @description A pull that stopped before storing everything it received — or whose phone failed to send any history
-             *     partition (`phone_parts_failed > 0`) — saves received conversations and ends in `error` (never `done`),
-             *     with `reason` and partial counts in `result`. Legacy v0.1.1 rows stored as `done` with `"phone_sync: ..."`
-             *     or `"phone sync partition ..."` in `result.errors` are normalized on read to `error` with their reason
-             *     without rewriting the stored row.
+             * @description A pull that stopped before storing everything it received ends in `error` (with `reason` and partial counts
+             *     in `result`), also when only some history parts failed (`phone_parts_failed > 0`). Legacy v0.1.1 rows stored as
+             *     `done` with `"phone_sync: ..."` or `"phone sync partition ..."` in `result.errors` are normalized on read to
+             *     `error` with their reason without rewriting the stored row.
              * @enum {string}
              */
             status: "queued" | "running" | "done" | "error" | "cancelled";
@@ -2172,10 +2171,11 @@ export interface components {
             /** @description ADR-0009 addition. Where the running sync stands; null until the runner reports, kept after it ends. */
             progress?: components["schemas"]["PhoneSyncProgress"] | null;
             /**
-             * @description The finished (or stopped-early) sync's counts: `phone_conversations` (stored), `phone_conversations_received`
-             *     (sent by the phone), `phone_unresolved` (sent by the phone but Zalo gave no id, not stored; ADR-0009 addition,
-             *     QA df55bfe #6), `phone_messages_skipped` (unusable time or DB constraint refusal), `phone_parts_failed`
-             *     (history partitions the phone failed to send), `phone_stopped_because` (string when stopped early, or null),
+             * @description The finished (or stopped-early) sync's counts: `phone_conversations` (conversations with messages stored, no part
+             *     missing), `phone_conversations_without_messages` (arrived, nothing storable in them),
+             *     `phone_conversations_received` (sent by the phone), `phone_unresolved` (sent by the phone but Zalo gave no id, not stored; ADR-0009 addition,
+             *     QA df55bfe #6), `phone_messages_skipped` (unusable time, or one value the archive's table refuses), `phone_parts_failed`
+             *     (history partitions the phone failed to send: the request is `error` when above 0), `phone_stopped_because` (string when stopped early, or null), `phone_too_many_not_stored` (true when it ended because too many messages could not be stored: a re-run gives the same result),
              *     `messages_new`, `messages_updated`, `api_calls`, `errors`. Non-null on `error` when the pull stopped early
              *     after storing partial counts.
              */

@@ -79,10 +79,10 @@ Mã QR hết hạn sau khoảng 100 giây và trang tự thay mã mới, tối �
 - **Đồng bộ ngay** lấy bạn bè, nhóm, thành viên và lịch sử nhóm. Lần sau đi tiếp từ chỗ lần trước dừng.
 - **Kéo lịch sử từ điện thoại** lấy cả tin 1-1 mà điện thoại còn giữ. Chọn số ngày gần đây (gõ số bất kỳ, hoặc chọn
   7, 30, 90, 365), chọn từ một ngày, hoặc chọn toàn bộ lịch sử. Bấm xong thì xác nhận trên điện thoại. Trang hiện tiến
-  độ trong lúc kéo; tải lại trang hay mở tab khác vẫn thấy lần kéo đang chạy. Nếu lượt kéo dừng giữa chừng hoặc có phần
-  lịch sử điện thoại bị lỗi, các hội thoại nhận được vẫn được lưu và trang báo **Lỗi** (không bao giờ báo **Xong**) kèm
-  lý do, số hội thoại đã lưu (`đã lưu X/Y hội thoại`) và số phần lịch sử lỗi; nếu hoàn tất nhưng có tin bị bỏ qua thì
-  báo rõ số lượng.
+  độ trong lúc kéo; tải lại trang hay mở tab khác vẫn thấy lần kéo đang chạy. Nếu lượt kéo dừng giữa chừng, trang báo
+  **Lỗi** (không bao giờ báo **Xong**): câu tiếng Việt thường nói trước (`Lượt kéo từ điện thoại dừng giữa chừng. Đã lưu tin
+  của X/Y hội thoại; N hội thoại không có tin nào lưu được.`), lý do kỹ thuật nằm dưới **Chi tiết lý do dừng**; nếu hoàn
+  tất nhưng có vài tin bỏ qua thì báo rõ số lượng. Điện thoại không gửi được một phần lịch sử cũng là **Lỗi**. Lượt kéo lỗi mà chưa nhận hay lưu được gì (không ai nhận yêu cầu trong 60 giây, điện thoại từ chối) chỉ hiện lý do, không nói "dừng giữa chừng".
 - Danh sách các lần đồng bộ gần đây ghi kết quả từng lần, kể cả lần kéo bị lỗi hay bị huỷ, kèm lý do.
 
 Mỗi lúc chỉ một lượt đồng bộ chạy. Bấm khi đang có lượt khác thì trang báo lượt nào đang chạy; chờ lượt đó xong rồi bấm

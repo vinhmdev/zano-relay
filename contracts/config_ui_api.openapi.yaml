@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Zano-relay config UI API
-  version: 0.10.0
+  version: 0.10.1
   description: |
     Local HTTP API served by `zano-relay web` on 127.0.0.1 for the on-demand config page. ADR-0007. Phase A is built
     (x-phase: a): instances, status, login, daemon restart, sync, phone sync, agent-app detection and snippets, ping
@@ -96,6 +96,17 @@ info:
     Nâng cấp, `POST /instances/{instance}/upgrade`.
     DaemonListenerStatus gains `running_build`, `update_by` and `update_command`: whether the listener that runs now is
     an older build than the page. Such a listener may not follow changes made here (v0.1.1 knows one ping target only).
+
+    0.10.1 (Zano-relay 0.2.1, 2026-12-15, ADR-0009 amendment), what differs from v0.2.0 (contract 0.10.0); no migration and no
+    route changes. A phone pull stores everything storable before it is judged, once, on the final totals: it ends `error` for
+    too many messages not stored when at least 5 were not (no usable time, or one value the database refuses) and they are at
+    least 10 % of those seen, or when nothing was stored and at least 3 were skipped. v0.2.0 judged running totals (over 5 %
+    after 20 messages) and left the rest unstored. The phone sync `result` gains `phone_too_many_not_stored` (true then: a
+    re-run gives the same result for those messages) and `phone_conversations_without_messages`; `phone_conversations` now
+    counts only conversations with at least one message stored and no failed part. Both keys are missing from rows v0.2.0
+    wrote. A stop takes effect after the conversation being saved. An error that never got anywhere (nobody picked the
+    request up, the phone declined) is not called stopped midway. `reason` and `errors` are redacted of secrets. Rows a
+    v0.1.1 listener stored as `done` are still returned as `error`, as in v0.2.0.
 servers:
   - url: http://127.0.0.1:{port}/api/v1
     variables:
@@ -1345,11 +1356,10 @@ components:
           type: string
           enum: [queued, running, done, error, cancelled]
           description: |
-            A pull that stopped before storing everything it received — or whose phone failed to send any history
-            partition (`phone_parts_failed > 0`) — saves received conversations and ends in `error` (never `done`),
-            with `reason` and partial counts in `result`. Legacy v0.1.1 rows stored as `done` with `"phone_sync: ..."`
-            or `"phone sync partition ..."` in `result.errors` are normalized on read to `error` with their reason
-            without rewriting the stored row.
+            A pull that stopped before storing everything it received ends in `error` (with `reason` and partial counts
+            in `result`), also when only some history parts failed (`phone_parts_failed > 0`). Legacy v0.1.1 rows stored as
+            `done` with `"phone_sync: ..."` or `"phone sync partition ..."` in `result.errors` are normalized on read to
+            `error` with their reason without rewriting the stored row.
         run_by: { type: string, enum: [daemon, ui] }
         since_ms:
           allOf: [{ $ref: "#/components/schemas/EpochMs" }]
@@ -1364,10 +1374,11 @@ components:
           type: [object, "null"]
           additionalProperties: true
           description: |
-            The finished (or stopped-early) sync's counts: `phone_conversations` (stored), `phone_conversations_received`
-            (sent by the phone), `phone_unresolved` (sent by the phone but Zalo gave no id, not stored; ADR-0009 addition,
-            QA df55bfe #6), `phone_messages_skipped` (unusable time or DB constraint refusal), `phone_parts_failed`
-            (history partitions the phone failed to send), `phone_stopped_because` (string when stopped early, or null),
+            The finished (or stopped-early) sync's counts: `phone_conversations` (conversations with messages stored, no part
+            missing), `phone_conversations_without_messages` (arrived, nothing storable in them),
+            `phone_conversations_received` (sent by the phone), `phone_unresolved` (sent by the phone but Zalo gave no id, not stored; ADR-0009 addition,
+            QA df55bfe #6), `phone_messages_skipped` (unusable time, or one value the archive's table refuses), `phone_parts_failed`
+            (history partitions the phone failed to send: the request is `error` when above 0), `phone_stopped_because` (string when stopped early, or null), `phone_too_many_not_stored` (true when it ended because too many messages could not be stored: a re-run gives the same result),
             `messages_new`, `messages_updated`, `api_calls`, `errors`. Non-null on `error` when the pull stopped early
             after storing partial counts.
         reason: { type: [string, "null"] }

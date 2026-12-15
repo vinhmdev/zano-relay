@@ -5,6 +5,7 @@ import { CliContextAdapter, type CliDeps } from "../../../../shared/cli/cli_cont
 import type { Db } from "../../../../core/database/database_adapter.ts";
 import { MIN_DELAY_MS } from "../../../../shared/config/app_config.ts";
 import { PersistSessionUseCase } from "../../../identity/session/index.ts";
+import { DescribePhoneSyncUseCase } from "../usecases/describe_phone_sync_usecase.ts";
 import { RunAccountSyncUseCase } from "../usecases/run_account_sync_usecase.ts";
 
 const { intArg, sinceArg } = CliContextAdapter;
@@ -62,8 +63,8 @@ function register(program: Command, deps: CliDeps, phoneByDaemon?: PhoneSyncByDa
         PersistSessionUseCase.execute(client, paths, log);
         // the phone part says how it ended; one that stopped before it was whole ends the command as a failure (exit 1), never as "xong"
         if (opts.phoneSync && !isByDaemon) {
-          deps.out(RunAccountSyncUseCase.describePhoneEnd(s));
-          if (s.phoneStoppedBecause !== null) throw new Error("Kéo từ điện thoại dừng giữa chừng: lịch sử chưa đủ, chạy lại lệnh để bổ sung.");
+          deps.out(DescribePhoneSyncUseCase.end(s));
+          if (s.phoneStoppedBecause !== null) throw new Error(DescribePhoneSyncUseCase.stopped(s, "lệnh"));
         }
         if (isByDaemon && phoneByDaemon) deps.out((await phoneByDaemon.runByDaemon(db, opts.since ?? TimeService.parseSince(DEFAULT_PHONE_SINCE))).join("\n"));
       });

@@ -316,8 +316,17 @@ describe("daemon", () => {
       assert.equal(stopped.data.status, "stopped_early");
       assert.equal(stopped.data.phone_conversations, 0);
       assert.equal(stopped.data.phone_conversations_received, 0);
-      assert.match(stopped.data.phone_stopped_because as string, /điện thoại không gửi được lịch sử/);
+      assert.match(stopped.data.phone_stopped_because as string, /điện thoại không gửi được 1 phần lịch sử/);
       assert.match(stopped.data.error as string, /dừng giữa chừng/);
+      assert.equal(stopped.data.phone_conversations_without_messages, 0);
+
+      // the phone declines before anything is received: an error result with the reason, not "stopped midway" or a part to fill in (N1)
+      d.zalo.failures.syncMessages = [new Error("Điện thoại đã từ chối yêu cầu.")];
+      const declined = await callTool(c, "sync_from_phone", { since: "all" });
+      assert.equal(declined.isError, true);
+      assert.equal(declined.data.status, "stopped_early");
+      assert.match(declined.data.error as string, /^Kéo từ điện thoại không xong: Điện thoại đã từ chối yêu cầu\./);
+      assert.doesNotMatch(declined.data.error as string, /dừng giữa chừng|bổ sung phần còn thiếu/);
 
       // 1b. Partial history failure (conversations.length > 0 && errors.length > 0): stores conversations AND returns stopped_early (F2)
       d.zalo.phone = {
