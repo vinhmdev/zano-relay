@@ -320,3 +320,21 @@ test("after a failed migration launchd may answer 5 once while it clears the old
   assert.equal(launchd.jobs.get(LABEL)?.loaded, true);
   assert.deepEqual(launchd.writes(), [`bootout ${LABEL}`, `bootstrap ${PLIST}`, `bootstrap ${PLIST}`]);
 });
+
+test("reinstall right after Nâng cấp keeps retrying if launchd temporarily rejects bootstrap", async () => {
+  const { launchd } = await oldInstance();
+  const ac = new AbortController();
+  const deps = { ...launchd.deps, signal: ac.signal };
+  try {
+    launchd.timing.bootstrapErrors = 3;
+    const r = await InstanceUpgradeModule.execute(config(), deps, LoggerAdapter.silentLogger);
+    assert.equal(r.appliedMigrationCount, 2);
+    assert.equal(r.isListenerReinstalled, false);
+    assert.match(r.message, /trang còn thử lại/);
+    assert.equal(launchd.jobs.has(LABEL), false);
+    await until(() => launchd.jobs.has(LABEL));
+    assert.equal(launchd.jobs.get(LABEL)?.loaded, true);
+  } finally {
+    ac.abort();
+  }
+});

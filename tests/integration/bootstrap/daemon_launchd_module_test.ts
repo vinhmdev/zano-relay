@@ -447,3 +447,74 @@ test("page: Đăng xuất during a background phone pull ends it on the page: 'C
     await server.close();
   }
 });
+
+test("second Bật lại while stopped (and bootstrap failure on new build) starts a comeback watch for the newly written plist", async () => {
+  resetFiles();
+  const l = fakeLaunchd();
+  const ac = new AbortController();
+  const deps = { ...l.deps, signal: ac.signal };
+  try {
+    const first = await DaemonLaunchdModule.install(config(), deps);
+    l.timing.bootstrapErrors = 4;
+    fs.writeFileSync(path.join(PACKAGE, "dist", "cli.js"), "// build v2\n");
+    // 1. First Bật lại (isReplaced=true) fails bootstrap -> starts watch for PLIST, job stays unloaded
+    await assert.rejects(() => DaemonLaunchdModule.install(config(), deps), /Nghe tin nền đang dừng; trang còn thử lại/);
+    assert.equal(l.jobs.has(LABEL), false);
+
+    // 2. Second Bật lại while unloaded (isReplaced=false) on build v3, bootstrap still fails twice then recovers
+    fs.writeFileSync(path.join(PACKAGE, "dist", "cli.js"), "// build v3\n");
+    l.timing.bootstrapErrors = 4;
+    await assert.rejects(() => DaemonLaunchdModule.install(config(), deps), /Nghe tin nền đang dừng; trang còn thử lại/);
+    assert.equal(l.jobs.has(LABEL), false);
+    for (let i = 0; i < 500 && !l.jobs.has(LABEL); i++) await new Promise((r) => setTimeout(r, 2));
+    assert.equal(l.jobs.has(LABEL), true, "second Bật lại watch brought the listener back");
+    const runningCli = l.jobs.get(LABEL)?.job?.arguments?.[1] ?? "";
+    assert.ok(!runningCli.includes(first.copy.id), "must run the newly written build, not the first copy");
+  } finally {
+    ac.abort();
+    fs.writeFileSync(path.join(PACKAGE, "dist", "cli.js"), "// cli\n");
+  }
+});
+
+test("reinstall from a different old plistPath retries the new PLIST on bootstrap failure, and unrunnable recover never claims restarted", async () => {
+  resetFiles();
+  const customOldPlist = path.join(home, "custom-old.plist");
+  const missingCli = path.join(home, "missing-old", "dist", "cli.js");
+  const oldArgs = [NODE, path.join(PACKAGE, "dist", "cli.js"), "--instance", "default", "daemon", "--launchd"];
+  fs.writeFileSync(customOldPlist, LaunchdPlistService.render({ label: LABEL, programArguments: oldArgs, workingDirectory: PACKAGE, environment: {}, logFile: path.join(home, "o.log") }));
+  const l = fakeLaunchd({
+    [LABEL]: { loaded: true, running: true, pid: 7777, lastExitCode: null, job: { plistPath: customOldPlist, arguments: oldArgs, environment: {}, workingDirectory: null } },
+  });
+  const ac = new AbortController();
+  const deps = { ...l.deps, signal: ac.signal };
+  try {
+    l.timing.bootstrapErrors = 3;
+    await assert.rejects(
+      () => DaemonLaunchdModule.install(config(), deps),
+      (err: Error) => err.message.includes(`bootstrap ${PLIST}`) && err.message.includes("trang còn thử lại"),
+    );
+    for (let i = 0; i < 500 && !l.jobs.has(LABEL); i++) await new Promise((r) => setTimeout(r, 2));
+    assert.equal(l.jobs.has(LABEL), true);
+    assert.equal(l.jobs.get(LABEL)?.job?.plistPath, PLIST, "watch loaded the NEW PLIST, not customOldPlist");
+  } finally {
+    ac.abort();
+    fs.rmSync(customOldPlist, { force: true });
+  }
+
+  // Unrunnable recover: old job pointed to missingCli (and no plist text on disk), prepare(true) fails -> must NOT call bootstrap or claim restarted
+  resetFiles();
+  const bad = fakeLaunchd({
+    [LABEL]: { loaded: true, running: true, pid: 8888, lastExitCode: null, job: { plistPath: customOldPlist, arguments: [NODE, missingCli, "--instance", "default", "daemon", "--launchd"], environment: {}, workingDirectory: null } },
+  });
+  fs.mkdirSync(path.dirname(PLIST), { recursive: true });
+  fs.chmodSync(path.dirname(PLIST), 0o500);
+  try {
+    await assert.rejects(
+      () => DaemonLaunchdModule.install(config(), bad.deps),
+      (err: Error) => /không còn file chạy hợp lệ/.test(err.message) && !/đã chạy lại/.test(err.message) && !/còn thử lại/.test(err.message),
+    );
+    assert.deepEqual(bad.writes(), [`bootout ${LABEL}`], "bootstrap is never called for an unrunnable plist");
+  } finally {
+    fs.chmodSync(path.dirname(PLIST), 0o700);
+  }
+});
