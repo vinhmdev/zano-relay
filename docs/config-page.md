@@ -136,7 +136,8 @@ Bật công tắc này thì không cần mở trang mới duyệt được nháp
 tôi" trên Zalo, chủ tài khoản trả lời ngay trong Zalo trên điện thoại. Công tắc mặc định tắt.
 
 Điều kiện: tiến trình nghe tin nền đang chạy ([Nghe tin nền](background-listener.md)) và `send.dry_run: false`. Khi
-`send.dry_run: true`, luồng này tạm dừng và thẻ công tắc báo như vậy.
+`send.dry_run: true`, anh vẫn nối và xác nhận sẵn "Cloud của tôi" được, nhưng chưa có tin nào gửi vào Cloud và thẻ
+công tắc báo như vậy.
 
 1. Ở mục **Nháp**, bấm công tắc **Duyệt nháp trong "Cloud của tôi"**, rồi bấm **Bật duyệt trong Cloud** để xác nhận.
 2. Lần bật đầu tiên, thẻ hiện **Bước cuối: nối "Cloud của tôi"** với một dòng như `Zano K7M4`. Mở Zalo trên điện thoại,

@@ -29,12 +29,13 @@ export interface RunCloudReviewOptions {
 /**
  * The daemon's loop for drafts (ADR-0007 §7.2 to §7.4), one tick every 3 s, never two at once, so no Cloud post is in
  * flight while replies are read (its msgId is known before its listener copy is looked at). Each tick: expired drafts
- * are written down; drafts the owner answered himself close; and, while the Cloud review switch is on and `send.dry_run`
- * is off (in the file now and when the daemon started): "Cloud của tôi" is linked if it is not yet (a link code waits for
- * the owner's note, then his confirmation on the page that the thread named there is "Cloud của tôi"), then, once the
- * listener has been connected long enough to store what it missed, the owner's
- * replies there are read and answered, and new drafts get their notices. While it is off, or someone other than the
- * account has written in the linked thread, the Cloud messages are skipped, so turning it on never replays old replies.
+ * are written down; drafts the owner answered himself close; while the Cloud review switch is on, "Cloud của tôi" is
+ * linked if it is not yet (a link code waits for the owner's note, then his confirmation on the page that the thread
+ * named there is "Cloud của tôi"; this sends nothing, so it still runs while `send.dry_run` is on); and, when
+ * `send.dry_run` is also off (in the file now and when the daemon started), once the listener has been connected long
+ * enough to store what it missed, the owner's replies there are read and answered, and new drafts get their notices.
+ * While it is off, paused on `send.dry_run`, or someone other than the account has written in the linked thread, the
+ * Cloud messages are skipped, so turning it on never replays old replies.
  */
 export class RunCloudReviewUseCase {
   private readonly deps: CloudReviewDeps;
@@ -95,16 +96,23 @@ export class RunCloudReviewUseCase {
       this.drafts.closeDue();
       this.replied.execute();
       const state = this.switchState();
-      if (state !== this.lastState) {
-        this.lastState = state;
-        this.deps.log.info(`Duyệt nháp trong "Cloud của tôi": ${state}`);
+      if (state.label !== this.lastState) {
+        this.lastState = state.label;
+        this.deps.log.info(`Duyệt nháp trong "Cloud của tôi": ${state.label}`);
       }
-      if (state !== "bật") {
+      if (state.kind === "off") {
         this.replies.skipAll();
         return;
       }
+      // Linking never sends anything to Zalo: only reads local SQLite for the owner's link line, so linking and
+      // confirmation work even while send.dry_run pauses posting notices and acting on replies.
       this.link.request();
-      if (!this.link.execute()) return;
+      const isLinked = this.link.execute();
+      if (state.kind === "dry_run") {
+        this.replies.skipAll();
+        return;
+      }
+      if (!isLinked) return;
       if (this.isLinkSuspect() || !this.isLinkConfirmed()) {
         this.replies.skipAll();
         return;
@@ -144,17 +152,19 @@ export class RunCloudReviewUseCase {
     return readyFor !== null && readyFor >= (this.opts.catchUpSettleMs ?? DEFAULT_CATCH_UP_SETTLE_MS);
   }
 
-  /** "bật", or why it does nothing now. A config.yaml that cannot be read counts as off (fail closed). */
-  private switchState(): string {
+  /** `"on"` / `"dry_run"` / `"off"` and its log label. A config.yaml that cannot be read counts as off (fail closed). */
+  private switchState(): { kind: "on" | "dry_run" | "off"; label: string } {
     let isEnabled: boolean;
     try {
       isEnabled = new CloudReviewSettingsRepository(this.opts.configFile).read().isEnabled;
     } catch (err) {
-      return `tắt (không đọc được file cấu hình: ${(err as Error).message})`;
+      return { kind: "off", label: `tắt (không đọc được file cấu hình: ${(err as Error).message})` };
     }
-    if (!isEnabled) return "tắt";
-    if (this.opts.isDryRun || this.isDryRunInFile()) return "tạm dừng vì send.dry_run đang bật (không gửi thật được)";
-    return "bật";
+    if (!isEnabled) return { kind: "off", label: "tắt" };
+    if (this.opts.isDryRun || this.isDryRunInFile()) {
+      return { kind: "dry_run", label: "tạm dừng vì send.dry_run đang bật (không gửi thật được)" };
+    }
+    return { kind: "on", label: "bật" };
   }
 
   /** `send.dry_run` as config.yaml says now; a file that cannot be read counts as a dry run (fail closed). */

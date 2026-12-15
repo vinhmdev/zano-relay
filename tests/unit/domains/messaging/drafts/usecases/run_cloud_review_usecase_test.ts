@@ -751,11 +751,26 @@ test("switch off: nothing is posted or read, and replies typed meanwhile are nev
   s.cleanup();
 });
 
-test("send.dry_run pauses the channel, as the daemon started or as config.yaml says now; an unreadable config.yaml counts as off", async () => {
+test("send.dry_run pauses notices and replies, as the daemon started or as config.yaml says now, while linking still works; an unreadable config.yaml counts as off", async () => {
   const s = await setup({}, { isDryRun: true, isLinked: false });
   s.create("Ok anh");
   await s.review.tick();
-  assert.equal(s.linkCode(), null, "paused: not even a link code");
+  const code = s.linkCode();
+  assert.ok(code, "a link code still opens while send.dry_run is true");
+  s.ownerSays(`Zano ${code}`);
+  await s.review.tick();
+  assert.equal(count(s.db, "cloud_threads", "zalo_thread_id = ?", CLOUD), 1, "linking still succeeds without sending");
+  assert.equal(s.sentTo(CLOUD).length, 0);
+  s.confirm();
+  await s.review.tick();
+  assert.deepEqual(s.sentTo(CLOUD), [], "still paused: no notice posted after confirm while dry_run is true");
+  // an "ok" typed while paused on dry_run is skipped and never replayed later
+  const d = s.create("Hẹn 7h");
+  const fakeMsgId = "8500000000999";
+  s.ownerSays("ok", { msgId: fakeMsgId, text: `Nháp ${d.shortCode}` });
+  await s.review.tick();
+  assert.equal(s.get(d.id).status, "pending");
+
   const t = await setup();
   writeConfig(t.configFile, true, true);
   t.create("Ok anh");
@@ -765,8 +780,63 @@ test("send.dry_run pauses the channel, as the daemon started or as config.yaml s
   fs.chmodSync(t.configFile, 0o644);
   await t.review.tick();
   assert.deepEqual(t.sentTo(CLOUD), []);
+  // unreadable config on an unlinked account counts as off (no link code opened)
+  const u = await setup({}, { isDryRun: false, isLinked: false });
+  fs.chmodSync(u.configFile, 0o644);
+  await u.review.tick();
+  assert.equal(u.linkCode(), null, "unreadable config fails closed: no link code");
   s.cleanup();
   t.cleanup();
+  u.cleanup();
+});
+
+test("live scenario: omitted send.dry_run (defaults to true), >200 own 1-1 messages backlog, >24h gap and toggle off/on still links on one tick without sending", async () => {
+  const s = await setup({}, { isDryRun: true, isLinked: false });
+  const LIVE_CLOUD = "5148847111420578330";
+  // config.yaml written by UI switches only: send.dry_run omitted (defaults to true)
+  fs.writeFileSync(s.configFile, "cloud_review:\n  enabled: true\nsend:\n  enabled: true\n", { mode: 0o600 });
+  await s.review.tick();
+  const code = s.linkCode();
+  assert.ok(code);
+  // 250 own 1-1 messages in another thread after the cursor (exceeds BATCH = 200)
+  for (let i = 0; i < 250; i++) s.ownerSays(`ghi chú ${i}`, undefined, { thread: OTHER_1_1 });
+  // > 24 hours later (86,438,756 ms), toggle cloud_review off and back on
+  s.clock.advance(86_438_756);
+  writeConfig(s.configFile, false, true);
+  await s.review.tick();
+  assert.equal(s.linkCode(), code, "toggling off keeps the open link code");
+  fs.writeFileSync(s.configFile, "cloud_review:\n  enabled: true\nsend:\n  enabled: true\n", { mode: 0o600 });
+  // mobile Zalo payload: uidFrom "0" -> OWN_ID, idTo = Cloud thread != OWN_ID, msgType "webchat", source "listen"
+  const mobileMsg = MessageMapper.fromZaloMessage(
+    userMsg("8600792602649", { uidFrom: "0", idTo: LIVE_CLOUD, dName: "Vinh", msgType: "webchat", content: `Zano ${code}`, ts: String(s.clock.now()) }),
+    "listen",
+    OWN_ID,
+  );
+  assert.equal(mobileMsg.isSelf, true);
+  assert.equal(mobileMsg.senderUid, OWN_ID);
+  assert.equal(mobileMsg.zaloThreadId, LIVE_CLOUD);
+  s.ingest.message(mobileMsg);
+  const d = s.create("Nháp chờ");
+  // single tick drains >200 messages and links immediately
+  await s.review.tick();
+  const linkState = new LinkCloudThreadUseCase(s.db, s.accountId, s.clock.now, LoggerAdapter.silentLogger).read();
+  assert.equal(linkState.kind, "linked");
+  if (linkState.kind === "linked") {
+    assert.equal(linkState.cloud.zaloThreadId, LIVE_CLOUD);
+    assert.equal(linkState.isConfirmed, false);
+  }
+  assert.equal(s.linkCode(), null);
+  assert.equal(s.client.calls.filter((c) => c.method === "sendMessage").length, 0);
+  s.confirm();
+  await s.review.tick();
+  assert.equal(s.get(d.id).cloudNoticeStatus, "none", "dry_run still blocks posting notices after confirm");
+  assert.equal(s.client.calls.filter((c) => c.method === "sendMessage").length, 0);
+  // reply typed while paused on dry_run is skipped and not replayed
+  s.ownerSays("ok", { msgId: "8600792602999", text: `Nháp ${d.shortCode}` }, { thread: LIVE_CLOUD });
+  await s.review.tick();
+  assert.equal(s.get(d.id).status, "pending");
+  assert.equal(s.client.calls.filter((c) => c.method === "sendMessage").length, 0);
+  s.cleanup();
 });
 
 test("rate limits hold drafts sent from Cloud too (2/min): the third waits and the owner is told why; Cloud posts never count", async () => {

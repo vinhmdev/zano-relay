@@ -266,3 +266,45 @@ test("Duyệt nháp trong Cloud: off by default; the page turns it on and off in
     await server.close();
   }
 });
+
+test("Duyệt nháp trong Cloud: omitted send.dry_run defaults to true, linking/confirming work via HTTP, and GET /cloud-review reads send.dry_run live from config.yaml", async () => {
+  const configFile = path.join(home, ".config", "zano-relay", "config.yaml");
+  const prior = fs.readFileSync(configFile, "utf8");
+  writeConfig(configFile, ["send:", "  enabled: true"].join("\n"));
+  const server = await start(async () => new FakeZaloClient());
+  const api = (method: string, p = "", body?: unknown) =>
+    call(server.port, method, `/instances/default/cloud-review${p}`, method === "GET" ? {} : { body: body ?? {} });
+  try {
+    const before = await api("GET");
+    assert.equal(before.status, 200);
+    assert.equal(before.json?.is_dry_run, true);
+    assert.equal(before.json?.is_enabled, false);
+
+    const on = await api("PUT", "", { is_enabled: true });
+    assert.equal(on.status, 200);
+    assert.equal(on.json?.is_dry_run, true);
+    assert.equal(on.json?.is_enabled, true);
+    const link = on.json?.link as unknown as { state: string; line: string | null };
+    assert.equal(link.state, "waiting");
+
+    withDb((db) => {
+      const accountId = one<{ id: number }>(db, "SELECT id FROM accounts").id;
+      new CloudThreadRepository(db).link(accountId, "5148847111420578330", null, Date.now());
+    });
+    const confirming = await api("GET");
+    const confirmingLink = confirming.json?.link as unknown as { state: string; linked_at: number };
+    assert.equal(confirmingLink.state, "confirming");
+
+    const confirmed = await api("POST", "/link/confirm", { linked_at: confirmingLink.linked_at });
+    assert.equal(confirmed.status, 200);
+    assert.equal((confirmed.json?.link as unknown as { state: string }).state, "linked");
+
+    // editing config.yaml to dry_run: false is reflected immediately by GET /cloud-review without restarting web
+    writeConfig(configFile, ["cloud_review:", "  enabled: true", "send:", "  enabled: true", "  dry_run: false"].join("\n"));
+    const liveFalse = await api("GET");
+    assert.equal(liveFalse.json?.is_dry_run, false);
+  } finally {
+    await server.close();
+    fs.writeFileSync(configFile, prior, { mode: 0o600 });
+  }
+});

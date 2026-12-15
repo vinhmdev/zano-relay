@@ -33,10 +33,10 @@ function describeLink(state: CloudLinkState): Record<string, unknown> {
   return { state: "none", line: null, linked_at: null, thread_name: null };
 }
 
-/** `send.dry_run` as config.yaml says now, as the daemon reads it every round; unreadable counts as a dry run (fail closed). */
+/** `send.dry_run` as config.yaml says now; unreadable counts as a dry run (fail closed). */
 function isDryRunNow(ctx: UiInstanceContext): boolean {
   try {
-    return ctx.config.send.dryRun || SetCloudReviewEnabledUseCase.isDryRun(ctx.config.source.path);
+    return SetCloudReviewEnabledUseCase.isDryRun(ctx.config.source.path);
   } catch {
     return true;
   }

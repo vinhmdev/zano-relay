@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DraftApiAdapter } from "../../../../../../src/domains/messaging/drafts/adapters/draft_api_adapter.ts";
 import { CloudReviewSwitchScreen } from "../../../../../../src/domains/messaging/drafts/interface/cloud_review_switch_screen.tsx";
 import type { CloudReviewSettings, DraftApi } from "../../../../../../src/domains/messaging/drafts/models/draft_model.ts";
@@ -233,13 +233,75 @@ describe("CloudReviewSwitchScreen (ADR-0007 §7.2)", () => {
     expect(fixture.requests.some((r) => r.method === "DELETE" && r.url.endsWith("/cloud-review/link"))).toBe(true);
   });
 
-  it("on with the dry run says the Cloud review is paused", async () => {
+  it("on with the dry run says the Cloud review is paused, allows linking, and keeps send.dry_run instructions behind Chi tiết", async () => {
     setUp(MOCK_INSTANCE.work);
     await screen.findByTestId("cloud-review-meaning");
     expect(screen.queryByTestId("cloud-review-dry-run")).toBeNull();
     fireEvent.click(screen.getByRole("switch"));
+    const confirm = screen.getByTestId("cloud-review-confirm");
+    expect(confirm.textContent).toContain("Đang bật chế độ chạy thử");
+    expect(confirm.textContent).toContain('nối và xác nhận sẵn "Cloud của tôi"');
     fireEvent.click(screen.getByRole("button", { name: "Bật duyệt trong Cloud" }));
-    expect((await screen.findByTestId("cloud-review-dry-run")).textContent).toContain("duyệt trong Cloud tạm dừng");
+    const dryRun = await screen.findByTestId("cloud-review-dry-run");
+    expect(dryRun.textContent).toContain("mặc định khi mới cài");
+    expect(dryRun.textContent).toContain('vẫn nối và xác nhận sẵn "Cloud của tôi" ở trên được');
+    expect(dryRun.textContent).toContain("gửi nháp vào Cloud đang tạm dừng");
+    const toggle = within(dryRun).getByRole("button", { name: "Cách tắt chạy thử" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByTestId("cloud-review-card").textContent?.replace(screen.getByTestId("cloud-review-details").textContent ?? "", "").replace(dryRun.querySelector(".disclosure__panel")?.textContent ?? "", "")).not.toMatch(/send\.dry_run|config\.yaml/);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(dryRun.querySelector(".disclosure__panel")?.textContent).toContain("send.dry_run thành false");
+    expect(within(dryRun).getByRole("button", { name: "Sao chép đường dẫn" })).toBeTruthy();
+  });
+
+  it("polls every 5s while waiting and completes waiting -> confirming -> linked under both dry_run true and false", async () => {
+    for (const isDryRun of [true, false]) {
+      vi.useFakeTimers();
+      try {
+        const linkedAt = Date.UTC(2026, 11, 15, 8, 10);
+        const waiting: CloudReviewSettings = {
+          is_enabled: true, is_dry_run: isDryRun, config_file: "/x/config.yaml", config_problem: null,
+          link: { state: "waiting", line: "Zano CY3C", linked_at: null, thread_name: null },
+        };
+        const confirming: CloudReviewSettings = {
+          ...waiting,
+          link: { state: "confirming", line: "Zano CY3C", linked_at: linkedAt, thread_name: null },
+        };
+        const linked: CloudReviewSettings = {
+          ...waiting,
+          link: { state: "linked", line: null, linked_at: linkedAt, thread_name: null },
+        };
+        let calls = 0;
+        const getCloudReview = vi.fn(async () => {
+          calls += 1;
+          return calls === 1 ? waiting : confirming;
+        });
+        const confirmCloudLink = vi.fn(async () => linked);
+        const api = { ...stubApi(waiting), getCloudReview, confirmCloudLink };
+        render(<CloudReviewSwitchScreen instance="default" draftApi={api} />);
+        await vi.waitFor(() => expect(screen.getByTestId("cloud-review-link-line").textContent).toBe("Zano CY3C"));
+        if (isDryRun) expect(screen.getByTestId("cloud-review-dry-run").textContent).toContain("vẫn nối và xác nhận sẵn");
+        else expect(screen.queryByTestId("cloud-review-dry-run")).toBeNull();
+
+        await vi.advanceTimersByTimeAsync(5_000);
+        await vi.waitFor(() => expect(screen.getByTestId("cloud-review-confirm-link")).toBeTruthy());
+        expect(screen.getByTestId("cloud-review-confirm-link-check").textContent).toContain("Zano CY3C");
+        expect(getCloudReview).toHaveBeenCalledTimes(2);
+
+        fireEvent.click(screen.getByTestId("cloud-review-confirm-link-yes"));
+        await vi.waitFor(() => expect(screen.getByTestId("cloud-review-linked")).toBeTruthy());
+        expect(confirmCloudLink).toHaveBeenCalledWith("default", linkedAt);
+        if (isDryRun) {
+          expect(screen.getByTestId("cloud-review-dry-run").textContent).toContain('đã nối "Cloud của tôi", nhưng việc gửi nháp vào Cloud đang tạm dừng');
+        } else {
+          expect(screen.queryByTestId("cloud-review-dry-run")).toBeNull();
+        }
+        cleanup();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
   });
 
   it("an unreadable config.yaml disables the switch and says why", async () => {

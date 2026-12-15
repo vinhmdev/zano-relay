@@ -453,6 +453,40 @@ describe("daemon", () => {
     }
   });
 
+  test("draft review linking with send.dry_run omitted (defaults to true): daemon links Cloud from mobile note without posting notices", async () => {
+    const s = await setup("sync:\n  enabled: false\nsend:\n  enabled: true\ncloud_review:\n  enabled: true\n");
+    const CLOUD = "5148847111420578330";
+    try {
+      const d = await startDaemon(s.db, s.config, { cloudReviewPollMs: 5, cloudReviewCatchUpSettleMs: 0 });
+      try {
+        const accountId = one<{ id: number }>(s.db, "SELECT id FROM accounts").id;
+        const ingest = new IngestPayloadUseCase(s.db, accountId);
+        await until("link code", () => count(s.db, "cloud_review_state", "link_code IS NOT NULL") === 1);
+        const code = one<{ link_code: string }>(s.db, "SELECT link_code FROM cloud_review_state").link_code;
+        ingest.message(MessageMapper.fromZaloMessage(
+          userMsg("8600792602649", { uidFrom: "0", idTo: CLOUD, dName: "Vinh", msgType: "webchat", content: `Zano ${code}`, ts: String(Date.now()) }),
+          "listen",
+          OWN_ID,
+        ));
+        await until("linked", () => count(s.db, "cloud_threads", "zalo_thread_id = ?", CLOUD) === 1);
+        assert.equal(d.zalo.calls.filter((c) => c.method === "sendMessage").length, 0);
+        new CloudThreadRepository(s.db).confirm(accountId, Date.now());
+        const agent = await connectInMemory(testContext(s.db, s.config).ctx);
+        const sent = await callTool(agent, "send_message", { conversation: String(conversationOf(s.db, FRIEND_A).id), text: "Chờ tắt chạy thử" });
+        await agent.close();
+        assert.equal(sent.data.status, "drafted");
+        await new Promise((r) => setTimeout(r, 40));
+        assert.equal(d.zalo.calls.filter((c) => c.method === "sendMessage").length, 0, "dry_run keeps notices paused");
+        assert.equal(count(s.db, "drafts", "cloud_notice_status = 'none'"), 1);
+      } finally {
+        d.stop();
+        await d.outcome;
+      }
+    } finally {
+      s.done();
+    }
+  });
+
   test("a phone sync queued by the config UI is run by the daemon over its own listener (ADR-0007 §5)", async () => {
     const s = await setup("sync:\n  enabled: false\n");
     try {

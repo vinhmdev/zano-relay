@@ -111,8 +111,9 @@ export function CloudReviewSwitchScreen({ instance, draftApi, copyText }: CloudR
   const isOn = settings?.is_enabled === true;
   const problem = settings?.config_problem ?? null;
   const link = settings?.link ?? null;
-  // also while off: a link shown on the card (to confirm, or someone else writing there) must stay current
-  const isWatchingLink = link !== null && link.state !== "none";
+  // also while off: a link shown on the card (to confirm, or someone else writing there) must stay current;
+  // also while on without a code yet: wait for the daemon to open one
+  const isWatchingLink = (link !== null && link.state !== "none") || (isOn && problem === null);
   const fileItems: DetailItem[] = settings === null ? [] : [{ label: "File cấu hình", value: settings.config_file, copyLabel: "Sao chép đường dẫn" }];
   const detailItems: DetailItem[] = [
     ...fileItems,
@@ -179,8 +180,10 @@ export function CloudReviewSwitchScreen({ instance, draftApi, copyText }: CloudR
       {isConfirming && (
         <div class="notice notice--warn stack" role="alertdialog" aria-labelledby="cloud-review-confirm" data-testid="cloud-review-confirm">
           <p id="cloud-review-confirm">
-            <strong>Bật duyệt nháp trong Cloud?</strong> Từ giờ trả lời "ok" vào tin nháp trong "Cloud của tôi" sẽ gửi tin thật tới hội
-            thoại đó, kể cả khi công tắc "Cho phép gửi tin qua Zalo" đang tắt. Tin vẫn tính vào giới hạn số tin.
+            <strong>Bật duyệt nháp trong Cloud?</strong>{" "}
+            {settings?.is_dry_run
+              ? 'Đang bật chế độ chạy thử: anh có thể nối và xác nhận sẵn "Cloud của tôi", nhưng chưa có tin nào gửi vào Cloud hay gửi thật tới hội thoại cho tới khi tắt chạy thử.'
+              : 'Từ giờ trả lời "ok" vào tin nháp trong "Cloud của tôi" sẽ gửi tin thật tới hội thoại đó, kể cả khi công tắc "Cho phép gửi tin qua Zalo" đang tắt. Tin vẫn tính vào giới hạn số tin.'}
           </p>
           <div class="actions">
             <button type="button" ref={confirmButton} class="button button--primary" disabled={isSaving} onClick={() => save(true)}>
@@ -264,9 +267,16 @@ export function CloudReviewSwitchScreen({ instance, draftApi, copyText }: CloudR
         </p>
       )}
       {settings !== null && isOn && settings.is_dry_run && (
-        <p class="notice notice--warn small" data-testid="cloud-review-dry-run">
-          Đang ở chế độ chạy thử nên duyệt trong Cloud tạm dừng: không có tin nào gửi vào Cloud. Duyệt nháp ở trang này.
-        </p>
+        <div class="notice notice--warn small" data-testid="cloud-review-dry-run">
+          <p>
+            {link?.state === "linked"
+              ? 'Đang bật chế độ chạy thử (mặc định khi mới cài): đã nối "Cloud của tôi", nhưng việc gửi nháp vào Cloud đang tạm dừng cho tới khi tắt chạy thử. Tạm thời duyệt nháp ở trang này.'
+              : 'Đang bật chế độ chạy thử (mặc định khi mới cài): anh vẫn nối và xác nhận sẵn "Cloud của tôi" ở trên được, nhưng việc gửi nháp vào Cloud đang tạm dừng cho tới khi tắt chạy thử. Tạm thời duyệt nháp ở trang này.'}
+          </p>
+          <DetailDisclosureScreen summary="Cách tắt chạy thử" items={fileItems} copyText={copyText}>
+            Trong file cấu hình, thêm hoặc đổi send.dry_run thành false (mục send), rồi khởi động lại tiến trình nghe tin nền.
+          </DetailDisclosureScreen>
+        </div>
       )}
       {problem !== null && (
         <div class="notice notice--bad small" data-testid="cloud-review-problem">

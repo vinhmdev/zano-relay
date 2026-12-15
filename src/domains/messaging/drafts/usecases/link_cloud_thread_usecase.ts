@@ -89,7 +89,7 @@ export class LinkCloudThreadUseCase {
       const conv = this.conversations.conversationsByZaloThreadId(cloud.zaloThreadId).find((c) => c.accountId === this.accountId && c.threadType === "user");
       const foreignCount = conv ? this.messages.countFromOthers(conv.id, cloud.linkedMessageId ?? 0) : 0;
       // a thread with no known name is named by its Zalo id: the page says "no name" instead of showing that id
-      const name = conv && conv.name !== conv.zaloThreadId ? conv.name : null;
+      const name = conv && conv.name.trim() !== "" && conv.name !== conv.zaloThreadId ? conv.name : null;
       // the line the owner typed there: the page asks him to find it in "Cloud của tôi" before he confirms
       const note = cloud.linkedMessageId === null ? null : this.messages.getStoredMessage(cloud.linkedMessageId);
       const line = note?.contentText?.trim() || null;
@@ -138,27 +138,32 @@ export class LinkCloudThreadUseCase {
     if (!request) return false;
     const account = ListAccountsUseCase.execute(this.db).find((a) => a.id === this.accountId);
     const expected = CloudReplyService.fold(LinkCloudThreadUseCase.lineFor(request.code));
-    const after = this.state.cursor(this.accountId) ?? 0;
-    const notes = this.messages.listOwnUserThreadMessagesAfterId(this.accountId, after, BATCH);
-    const ownSends = this.attempts.listOwnResultMsgIds(notes.map((m) => m.msgId));
-    for (const m of notes) {
-      if (!LIVE_SOURCES.has(m.source) || CloudReplyService.fold(m.contentText ?? "") !== expected) continue;
-      // typed after the code opened, by the owner himself: never a line Zano-relay sent (an agent's send of that text)
-      if (m.sentAt < request.requestedAt - CLOCK_SLACK_MS || ownSends.has(m.msgId)) continue;
-      const conv = this.conversations.getConversation(m.conversationId);
-      if (!conv || conv.threadType !== "user" || conv.zaloThreadId === account?.zaloUid) continue;
-      const others = this.messages.countFromOthers(conv.id);
-      if (others > 0) {
-        this.log.warn(`Mã nối "Cloud của tôi" được gõ trong một hội thoại có ${others} tin của người khác; không nối. Gõ lại trong "Cloud của tôi".`);
-        continue;
+    let after = this.state.cursor(this.accountId) ?? 0;
+    for (;;) {
+      const notes = this.messages.listOwnUserThreadMessagesAfterId(this.accountId, after, BATCH);
+      if (notes.length === 0) return false;
+      const ownSends = this.attempts.listOwnResultMsgIds(notes.map((m) => m.msgId));
+      for (const m of notes) {
+        if (!LIVE_SOURCES.has(m.source) || CloudReplyService.fold(m.contentText ?? "") !== expected) continue;
+        // typed after the code opened, by the owner himself: never a line Zano-relay sent (an agent's send of that text)
+        if (m.sentAt < request.requestedAt - CLOCK_SLACK_MS || ownSends.has(m.msgId)) continue;
+        const conv = this.conversations.getConversation(m.conversationId);
+        if (!conv || conv.threadType !== "user" || conv.zaloThreadId === account?.zaloUid) continue;
+        const others = this.messages.countFromOthers(conv.id);
+        if (others > 0) {
+          this.log.warn(`Mã nối "Cloud của tôi" được gõ trong một hội thoại có ${others} tin của người khác; không nối. Gõ lại trong "Cloud của tôi".`);
+          continue;
+        }
+        this.clouds.link(this.accountId, conv.zaloThreadId, m.id, this.now());
+        this.state.closeLinkRequest(this.accountId, m.id);
+        this.log.info(`Đã nối "Cloud của tôi" (hội thoại ${conv.zaloThreadId}) từ ghi chú của chủ tài khoản; chờ xác nhận trên trang Nháp`);
+        return true;
       }
-      this.clouds.link(this.accountId, conv.zaloThreadId, m.id, this.now());
-      this.state.closeLinkRequest(this.accountId, m.id);
-      this.log.info(`Đã nối "Cloud của tôi" (hội thoại ${conv.zaloThreadId}) từ ghi chú của chủ tài khoản; chờ xác nhận trên trang Nháp`);
-      return true;
+      const last = notes.at(-1);
+      if (!last) return false;
+      this.state.setCursor(this.accountId, last.id);
+      if (notes.length < BATCH) return false;
+      after = last.id;
     }
-    const last = notes.at(-1);
-    if (last) this.state.setCursor(this.accountId, last.id);
-    return false;
   }
 }

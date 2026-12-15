@@ -860,9 +860,10 @@ sent even with the agents' send switch off.
 
 - **Switch**: `cloud_review.enabled` in `config.yaml` (default `false`), re-read by the daemon every round (3 s) like
   `send.enabled` (ADR-0010). The **Nháp** tab has the switch (`GET` / `PUT /instances/{i}/cloud-review`; turning on asks
-  on the card first). Off, an unreadable config, or `send.dry_run: true` (as the daemon started, or as the file says
-  now): nothing is posted and every Cloud message that arrives meanwhile is skipped, so turning it on never replays
-  old replies.
+  on the card first). Off or an unreadable config: nothing runs and every Cloud message that arrives meanwhile is
+  skipped, so turning it on never replays old replies. With `cloud_review.enabled: true` and `send.dry_run: true` (as
+  the daemon started, or as the file says now): linking "Cloud của tôi" (`LinkCloudThreadUseCase`, which sends nothing)
+  still runs and can be confirmed on the page, while nothing is posted and every Cloud reply arriving meanwhile is skipped.
 - **Linking "Cloud của tôi"** (`LinkCloudThreadUseCase`, tables `cloud_threads` and `cloud_review_state`, migration
   `0013_cloud_review.sql`): its thread id is learnt from the owner, never hardcoded. While the switch is on and nothing
   is linked, a 4-character code is open (short-code alphabet, at least one digit) and the Nháp card shows the line to
