@@ -183,6 +183,39 @@ test("the lease of the instance's own job does not block: that job is the one be
   assert.equal((await InstanceUpgradeModule.execute(config(), launchd.deps, LoggerAdapter.silentLogger)).isListenerReinstalled, true);
 });
 
+test("launchd gives no pid for the own job: its lease counts as ours before the stop, but whoever holds the listener after it is somebody else", async () => {
+  const withLeases = (work: (leases: ListenerLeaseRepository, account: number) => void): void => {
+    const db = DatabaseAdapter.openDatabase(dbFile());
+    work(new ListenerLeaseRepository(db), new SaveAccountUseCase(db).ensureAccount("uid-1"));
+    db.close();
+  };
+  const noPid = async () => {
+    const { launchd } = await oldInstance();
+    launchd.jobs.set(LABEL, { ...launchd.jobs.get(LABEL)!, pid: null });
+    return launchd;
+  };
+  const stopping = (launchd: ReturnType<typeof createLaunchdFake>, onStop: () => void) =>
+    ({ ...launchd.deps, bootout: (label: string) => { onStop(); return launchd.deps.bootout(label); } });
+
+  const taken = await noPid();
+  // our job lets go and a `listen` in the Terminal (this test process stands in for it) takes the listener at once
+  const takeOver = stopping(taken, () => withLeases((leases, account) => {
+    assert.equal(leases.acquire(account, { ...leases.newHolder("listen"), pid: process.pid }).acquired, true);
+  }));
+  await assert.rejects(() => InstanceUpgradeModule.execute(config(), takeOver, LoggerAdapter.silentLogger), new RegExp(`Lệnh listen trong Terminal \\(pid ${process.pid}\\).*chạy lại như cũ`));
+  assert.equal(appliedCount(), OLD.length, "nothing migrated under the other listener");
+  assert.deepEqual(taken.writes(), [`bootout ${LABEL}`, `bootstrap ${PLIST}`]);
+
+  const released = await noPid();
+  withLeases((leases, account) => leases.acquire(account, { ...leases.newHolder("daemon"), pid: process.pid }));
+  const letGo = stopping(released, () => {
+    const db = DatabaseAdapter.openDatabase(dbFile());
+    db.prepare("DELETE FROM listener_leases").run();
+    db.close();
+  });
+  assert.equal((await InstanceUpgradeModule.execute(config(), letGo, LoggerAdapter.silentLogger)).isListenerReinstalled, true);
+});
+
 test("a label another install uses is left alone; this instance's own data is still upgraded", async () => {
   const { launchd } = await oldInstance({ hasListener: false });
   launchd.jobs.set(LABEL, launchdJob({ home: OWNER_HOME }));

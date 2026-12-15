@@ -361,13 +361,14 @@ function withListenerStopped<T>(
     if (own.isJobUnreadable) assertOwnLabel(label, own);
     const isLoaded = own.state?.loaded === true;
     const ownPid = own.state?.pid ?? null;
-    const assertNobodyElse = (): void => {
+    const assertNobodyElse = (isOurs: (pid: number) => boolean): void => {
       const other = holder();
-      if (other === null || (isLoaded && (ownPid === null || other.pid === ownPid))) return;
+      if (other === null || isOurs(other.pid)) return;
       const who = other.holderKind === "phone_sync" ? "Lần đồng bộ từ điện thoại" : other.holderKind === "listen" ? "Lệnh listen trong Terminal" : "Một tiến trình nghe tin khác";
       throw new DaemonLaunchdError("refused", `${who} (pid ${other.pid}) đang dùng dữ liệu này. Chờ nó xong hoặc dừng nó, rồi bấm Nâng cấp lại.`);
     };
-    assertNobodyElse();
+    // while our job is loaded and launchd shows no pid, the holder can only be taken for ours
+    assertNobodyElse((pid) => isLoaded && (ownPid === null || pid === ownPid));
     const hadListener = isLoaded || ownPlist(config, d, label) !== null;
     if (hadListener) assertReadableByLaunchd(config, d);
     if (isLoaded) {
@@ -375,8 +376,8 @@ function withListenerStopped<T>(
       if (stuck) throw new DaemonLaunchdError("refused", `${stillRunningText(label, stuck)} Chưa nâng cấp gì.`);
     }
     try {
-      // someone may have taken the listener the moment ours let go
-      assertNobodyElse();
+      // someone may have taken the listener the moment ours let go: now only the pid we stopped is ours
+      assertNobodyElse((pid) => isLoaded && pid === ownPid);
       return { value: work(), hadListener };
     } catch (err) {
       const why = SecretRedactionService.redactText((err as Error).message);
