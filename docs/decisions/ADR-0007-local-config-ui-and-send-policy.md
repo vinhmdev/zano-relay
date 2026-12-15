@@ -1132,15 +1132,16 @@ page could migrate it under an older installed listener that went on writing.
   plists do not set `ExitTimeOut`. So the page waits **30 s** (it was 10 s), for **Nâng cấp**, **Bật lại** and logout.
   - Still there after 30 s: 409 `refused`, the data is not touched, and the message says the listener still runs and may
     stop at any moment. The page then looks every 5 s and loads the old job from its own plist once it has gone. Another
-    install, upgrade or logout of that label ends this watch; so does a deleted plist.
+    install, upgrade or logout of that label ends this watch; so does a deleted plist. After 10 minutes with the job still
+    loaded the page logs a warning and stops looking, so a `bootout` by hand much later is not undone.
   - **Bật lại** fails after the stop (plist or log not writable, disk full, a lock held too long, `bootstrap` refused): the
     plist is loaded again. If it was already rewritten and names a copy that is not there, the old text goes back first.
   - The page process ends during the wait or the watch: the job may be unloaded with nobody to load it. The plist, its
     runtime copy and the data stay as they were, so launchd starts the old listener at the next macOS login. To get it
     back sooner, the owner opens the page and presses **Nâng cấp**, or **Bật lại** when the data needs no upgrade.
 - **A failed migration** starts the old listener again from its own plist, with the second try after 1 s that an install
-  has (launchd can answer 5 while it clears the old job). If that fails too, the page keeps trying for about a minute. Each migration is one transaction, so earlier
-  ones stay applied; they are additive. A listener that does not come back after a good migration is not an error: the
+  has (launchd can answer 5 while it clears the old job). If that fails too, the page keeps trying for about a
+  minute. Each migration is one transaction, so earlier ones stay applied; they are additive. A listener that does not come back after a good migration is not an error: the
   answer says to press **Bật lại**.
 - `refreshInstalled` at `web` start skips an instance that waits for **Nâng cấp**: the new listener would migrate as it
   starts.

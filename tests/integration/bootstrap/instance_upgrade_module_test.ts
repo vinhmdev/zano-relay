@@ -260,7 +260,7 @@ test("a listener that takes 20 s to exit (launchd's older kill limit) is waited 
 test("a listener that outlives the wait: refused with the data as it was, and the old job is loaded again once it has gone", async () => {
   const { launchd, oldPlist } = await oldInstance();
   launchd.timing.exitMs = 60_000;
-  await assert.rejects(() => upgrade(launchd), /sau 30 giây nó vẫn chạy\. Chưa nâng cấp gì\. .*khi đó trang tự chạy lại nó như cũ/);
+  await assert.rejects(() => upgrade(launchd), /sau 30 giây nó vẫn chạy\. Chưa nâng cấp gì\. .*Nếu nó dừng trong 10 phút tới, trang tự chạy lại nó như cũ/);
   assert.equal(appliedCount(), OLD.length);
   assert.deepEqual(launchd.writes(), [`bootout ${LABEL}`], "nothing is loaded over a job still there");
   launchd.timing.bootstrapErrors = 1;
@@ -282,6 +282,19 @@ test("Nâng cấp again while the old job is still stopping: the new listener st
   await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(launchd.writes(), [`bootout ${LABEL}`, `bootout ${LABEL}`, `bootstrap ${PLIST}`]);
   assert.notEqual(fs.readFileSync(PLIST, "utf8"), oldPlist);
+});
+
+test("the watch ends with a warning after 10 minutes of a job that stays loaded: a bootout by hand later is not undone", async () => {
+  const { launchd } = await oldInstance();
+  launchd.stuck.isBootoutStuck = true;
+  const logs: string[] = [];
+  const log = LoggerAdapter.createLogger("info", (line) => logs.push(line));
+  await assert.rejects(() => InstanceUpgradeModule.execute(config(), { ...launchd.deps, log }, log), /Chưa nâng cấp gì/);
+  await until(() => logs.some((line) => line.includes("vẫn chạy 10 phút sau khi được yêu cầu dừng")));
+  assert.ok(launchd.timing.now >= 600_000 && launchd.timing.now < 700_000, String(launchd.timing.now));
+  launchd.jobs.delete(LABEL);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(launchd.writes(), [`bootout ${LABEL}`]);
 });
 
 test("closing the page ends the watch: nothing is loaded afterwards, and the plist stays for the next macOS login or Nâng cấp", async () => {

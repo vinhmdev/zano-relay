@@ -52,6 +52,11 @@ const BOOTOUT_WAIT_MS = 30_000;
 const BOOTOUT_POLL_MS = 250;
 /** How often a job that outlived that wait is looked at, to load it again once it has gone. */
 const COMEBACK_POLL_MS = 5_000;
+/**
+ * How long that watch lasts while the old job stays loaded. launchd kills a job within seconds, so one still there was
+ * never let go, and a `bootout` by hand much later is the owner's own choice, not ours to undo.
+ */
+const COMEBACK_WAIT_MS = 10 * 60_000;
 /** Loads refused in a row before the page stops trying to bring a listener back (about a minute). */
 const COMEBACK_TRIES = 10;
 const STILL_TRYING = "trang còn thử lại trong khoảng một phút, hãy để trang mở.";
@@ -252,7 +257,7 @@ const stillRunningText = (label: string, stuck: { code: number | null }): string
 /** The same when the job was stopped to be replaced: `nothingDone` ("Chưa nâng cấp gì."), and who starts it again. */
 const stillStoppingText = (label: string, stuck: { code: number | null }, nothingDone: string): string =>
   `Đã yêu cầu nghe tin nền dừng, nhưng sau ${BOOTOUT_WAIT_MS / 1000} giây nó vẫn chạy. ${nothingDone} `
-  + "Nó có thể dừng bất cứ lúc nào; khi đó trang tự chạy lại nó như cũ, nên hãy để trang mở và thử lại sau ít phút. "
+  + `Nó có thể dừng bất cứ lúc nào. Nếu nó dừng trong ${COMEBACK_WAIT_MS / 60_000} phút tới, trang tự chạy lại nó như cũ, nên hãy để trang mở và thử lại sau ít phút. `
   + `(${label}, launchctl bootout: mã ${stuck.code ?? "?"}; xem: ${launchdPrint(label)})`;
 
 /** Node and cli.js of a plist are both there: launchd can run what it names. */
@@ -279,19 +284,26 @@ const comebacks = new Map<string, symbol>();
 /**
  * We asked launchd to stop this job and then did not replace it, so it is ours to load again, from the plist it ran,
  * once it has gone. Runs beside the answer to the owner and holds neither the label nor the process. Ends when the job
- * is back (loaded by us or anybody else), its plist is gone, another install or removal took the label over, or the
- * page closes.
+ * is back (loaded by us or anybody else), its plist is gone, another install or removal took the label over, the job is
+ * still loaded after COMEBACK_WAIT_MS, or the page closes.
  */
 function bringBackOnceGone(label: string, old: LaunchdJobState | null, d: DaemonLaunchdDeps): void {
   const plistFile = old?.job?.plistPath ?? LaunchdJobConfig.plistFile(label, d.home);
   const watch = Symbol(label);
   comebacks.set(label, watch);
   let failures = 0;
+  let waited = 0;
   const look = async (): Promise<boolean> => {
     if (comebacks.get(label) !== watch || d.signal?.aborted || !fs.existsSync(plistFile)) return true;
     const now = await d.jobState(label);
     // another pid: launchd or somebody else started it again
-    if (now?.loaded) return now.pid !== null && now.pid !== (old?.pid ?? now.pid);
+    if (now?.loaded) {
+      if (now.pid !== null && now.pid !== (old?.pid ?? now.pid)) return true;
+      waited += COMEBACK_POLL_MS;
+      if (waited < COMEBACK_WAIT_MS) return false;
+      d.log?.warn(`Nghe tin nền ${label} vẫn chạy ${COMEBACK_WAIT_MS / 60_000} phút sau khi được yêu cầu dừng; trang không theo dõi nữa. Nếu sau này nó dừng, bấm Bật lại.`);
+      return true;
+    }
     const loaded = await bootstrapWithRetry(plistFile, d);
     if (loaded?.code === 0) {
       d.log?.info(`Nghe tin nền ${label} đã dừng hẳn và được chạy lại như cũ.`);

@@ -19,8 +19,8 @@ tiến trình nền mất kết nối, xem [Xử lý sự cố](#xử-lý-sự-c
 Thẻ **Nghe tin mới** ở mục **Tổng quan** đọc trạng thái thật của tiến trình nền và tin cuối đã nhận. Thẻ báo dừng hoặc
 chưa cài thì bấm **Bật lại**: trang cài lại và chạy tiến trình nền.
 
-Tiến trình cũ chưa dừng sau 30 giây thì trang chưa cài lại và báo lý do. Để trang mở: khi nó dừng hẳn, trang tự chạy lại nó
-như cũ. Sau đó bấm **Bật lại** lần nữa.
+Tiến trình cũ chưa dừng sau 30 giây thì trang chưa cài lại và báo lý do. Để trang mở: nó dừng trong 10 phút sau đó thì trang tự
+chạy lại nó như cũ. Sau đó bấm **Bật lại** lần nữa.
 
 Mỗi lần chạy lệnh `web`, trang tự chuyển tiến trình nền sang đúng phiên bản Zano-relay của lệnh đó. Dữ liệu do bản cũ tạo
 còn chờ nâng cấp thì tiến trình nền giữ nguyên bản cũ tới khi bấm **Nâng cấp** (xem
