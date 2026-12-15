@@ -2554,6 +2554,18 @@ export interface components {
             last_message_at: components["schemas"]["EpochMs"] | null;
             /** @description Bật lại may be offered: a saved session Zalo has not refused, and the label is this instance's (or free) */
             can_reinstall: boolean;
+            /**
+             * @description The build of the process that listens now, compared with the page's. older: another build, and neither its version nor its migrations say it is newer; also a listener started before its own folder was rebuilt. unknown: it cannot be told (a listener started by hand, a folder that cannot be read). null: no listener runs. Only `current` and `newer` are known to follow a change of the ping targets at once.
+             * @enum {string|null}
+             */
+            running_build: "current" | "older" | "newer" | "unknown" | null;
+            /**
+             * @description With `older` or `unknown`, how the owner gets the page's build: reinstall: `POST …/daemon/install` (Bật lại). login: a QR login first, which installs it. make: the job was installed from a git checkout, which the page does not replace on its own; run `update_command` in Terminal. stop_other: another process (`listen`, a `daemon` by hand) holds the listener; stop it there. null: nothing to do, or the page cannot say.
+             * @enum {string|null}
+             */
+            update_by: "reinstall" | "login" | "make" | "stop_other" | null;
+            /** @description the Terminal command of `make`; null otherwise */
+            update_command: string | null;
         };
         LogoutResult: components["schemas"]["LoginState"] & {
             had_session: boolean;

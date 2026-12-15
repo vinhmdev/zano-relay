@@ -14,6 +14,12 @@ export interface ListenerStatus {
   lease_heartbeat_age_ms: number | null;
   last_message_at: number | null;
   can_reinstall: boolean;
+  /** the build that listens now, against the page's; null: nothing listens */
+  running_build: "current" | "older" | "newer" | "unknown" | null;
+  /** how the owner moves the listener to the page's build */
+  update_by: "reinstall" | "login" | "make" | "stop_other" | null;
+  /** the Terminal command of `make` */
+  update_command: string | null;
 }
 
 /** What the listener card needs from the server; ListenerApiAdapter implements it. There is no stop. */

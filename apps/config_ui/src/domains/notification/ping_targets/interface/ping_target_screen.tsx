@@ -2,12 +2,17 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { DateTimeFormatService } from "../../../../shared/format/date_time_format_service.ts";
 import { DetailDisclosureScreen } from "../../../../shared/interface/detail_disclosure_screen.tsx";
 import type { DetailItem } from "../../../../shared/interface/detail_disclosure_screen.tsx";
+import { ListenerBuildNoticeScreen, type ListenerApi, type ListenerStatus } from "../../../sync/listener/index.ts";
 import type { PingTarget, PingTargetApi, PingTargetList, UpcomingPingKind } from "../models/ping_target_model.ts";
 import { EVENT_LABELS, KIND_LABELS, PingTargetFormScreen, type PingTargetDraft } from "./ping_target_form_screen.tsx";
 
 export interface PingTargetScreenProps {
   instance: string;
   pingTargetApi: PingTargetApi;
+  /** says whether the running listener follows the changes made here */
+  listenerApi: ListenerApi;
+  /** how often the listener's build is read again (default 5 s, as its card on Tổng quan) */
+  pollIntervalMs?: number;
 }
 
 const UPCOMING_LABELS: Record<UpcomingPingKind, { title: string; line: string }> = {
@@ -21,6 +26,13 @@ function messageOf(error: unknown): string {
 
 /** A label inside a sentence: only its first letter changes, so "Zalo" keeps its capital. */
 const lowerFirst = (label: string): string => label.charAt(0).toLowerCase() + label.slice(1);
+
+/** When a change made here counts; null = not known yet, or the notice below says it. */
+function effectLine(listener: ListenerStatus | null): string | null {
+  if (listener === null) return null;
+  if (listener.running_build === "current" || listener.running_build === "newer") return "Thay đổi có hiệu lực ngay, không cần khởi động lại.";
+  return listener.running_build === null ? "Nghe tin nền đang không chạy: báo tin chỉ được gửi khi nó chạy lại." : null;
+}
 
 /** A question the card asks before it acts. */
 type Question = "test" | "delete";
@@ -133,10 +145,14 @@ function TargetCard({ target, isBusy, error, onToggle, onTest, onEdit, onDelete 
 }
 
 /**
- * Báo tin (ADR-0007 §10): the instance's webhook targets. Add, edit, turn on or off, delete and test; the running
- * listener picks every change up by itself. A URL goes in and never comes back.
+ * Báo tin (ADR-0007 §10): the instance's webhook targets. Add, edit, turn on or off, delete and test. A running listener
+ * of the page's build picks every change up by itself; an older one may not, and then the page says so instead. A URL
+ * goes in and never comes back.
  */
-export function PingTargetScreen({ instance, pingTargetApi }: PingTargetScreenProps) {
+export function PingTargetScreen({ instance, pingTargetApi, listenerApi, pollIntervalMs = 5_000 }: PingTargetScreenProps) {
+  const [listener, setListener] = useState<ListenerStatus | null>(null);
+  const [isRestarting, setIsRestarting] = useState(false);
+  const [restartError, setRestartError] = useState<string | null>(null);
   const [list, setList] = useState<PingTargetList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadCount, setReloadCount] = useState(0);
@@ -161,6 +177,32 @@ export function PingTargetScreen({ instance, pingTargetApi }: PingTargetScreenPr
       isCancelled = true;
     };
   }, [instance, pingTargetApi, reloadCount]);
+
+  useEffect(() => {
+    let isCancelled = false;
+    const load = (): void => {
+      listenerApi.getListenerStatus(instance).then(
+        (loaded) => !isCancelled && setListener(loaded),
+        // unknown again: promise nothing about when a change counts
+        () => !isCancelled && setListener(null),
+      );
+    };
+    load();
+    const timer = setInterval(load, pollIntervalMs);
+    return () => {
+      isCancelled = true;
+      clearInterval(timer);
+    };
+  }, [instance, listenerApi, pollIntervalMs]);
+
+  const restartListener = (): void => {
+    setIsRestarting(true);
+    setRestartError(null);
+    listenerApi
+      .reinstallListener(instance)
+      .then(setListener, (failure: unknown) => setRestartError(messageOf(failure)))
+      .finally(() => setIsRestarting(false));
+  };
 
   const reload = (): void => setReloadCount((count) => count + 1);
   const openForm = (target: PingTarget | null): void => {
@@ -207,8 +249,18 @@ export function PingTargetScreen({ instance, pingTargetApi }: PingTargetScreenPr
       <h2 class="screen__title">Báo tin (webhook)</h2>
       <p class="muted small">
         Khi có tin Zalo mới hoặc mất đăng nhập, Zano-relay gọi các nơi nhận dưới đây, để bot hay quy trình ở đó tự chạy. Báo tin không chứa nội dung tin
-        nhắn. Thay đổi có hiệu lực ngay, không cần khởi động lại.
+        nhắn. {effectLine(listener)}
       </p>
+      {listener !== null && (
+        <ListenerBuildNoticeScreen status={listener} isRestarting={isRestarting} onRestart={restartListener}>
+          Thay đổi ở đây có thể chưa có tác dụng: nơi nhận đã tắt hoặc xoá vẫn có thể được báo tin, nơi nhận mới thêm có thể chưa được báo.
+        </ListenerBuildNoticeScreen>
+      )}
+      {restartError !== null && (
+        <p class="notice notice--bad wrap" role="alert">
+          {restartError}
+        </p>
+      )}
       {form === null && list !== null && (
         <div class="actions">
           <button type="button" class="button button--primary" onClick={() => openForm(null)}>

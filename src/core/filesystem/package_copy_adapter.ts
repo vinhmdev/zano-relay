@@ -118,6 +118,12 @@ function fingerprint(packageDir: string, dependencies: readonly string[]): strin
   return `${version.replace(/[^0-9A-Za-z.-]/g, "_")}-${hash.digest("hex").slice(0, 12)}`;
 }
 
+/** The id a copy of this package would get (`PackageCopy.id`), without copying anything: equal ids run the same code. */
+function identify(packageDir: string): string {
+  const source = fs.realpathSync(packageDir);
+  return fingerprint(source, dependencyClosure(source, baseOf(source)));
+}
+
 /** Copy one folder, following symlinks, leaving out its own node_modules (closure members are copied on their own). */
 function copyTree(from: string, to: string): void {
   fs.cpSync(from, to, {
@@ -274,4 +280,4 @@ async function holdFileLock<T>(targetRoot: string, work: () => T | Promise<T>, o
 }
 
 /** Self-contained package copies: ensure one, prune the rest, under one lock across processes. */
-export const PackageCopyAdapter = { ensureCopy, pruneCopies, withRuntimeLock } as const;
+export const PackageCopyAdapter = { ensureCopy, identify, pruneCopies, withRuntimeLock } as const;

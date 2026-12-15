@@ -26,6 +26,9 @@ Mỗi lần chạy lệnh `web`, trang tự chuyển tiến trình nền sang đ
 còn chờ nâng cấp thì tiến trình nền giữ nguyên bản cũ tới khi bấm **Nâng cấp** (xem
 [Nâng cấp dữ liệu](config-page.md#nâng-cấp-dữ-liệu)).
 
+Nghe tin nền còn chạy bản cũ hơn trang thì thẻ **Nghe tin mới** và phần **Báo tin** báo điều đó, kèm nút **Bật lại** hoặc
+lệnh cần chạy. Xem [Thêm nơi nhận](webhook.md#thêm-nơi-nhận).
+
 Không cài được tiến trình nền khi Node.js, tệp cấu hình, thư mục dữ liệu hoặc thư mục tệp đính kèm nằm trong
 `~/Desktop`, `~/Documents` hoặc `~/Downloads`: macOS chặn tiến trình nền đọc các thư mục đó. Trang báo lỗi kèm lời nhắc
 chuyển đi chỗ khác.

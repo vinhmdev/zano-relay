@@ -260,6 +260,13 @@ test("page: a QR login starts the background listener by itself; the card reads 
     assert.equal(listening.json.pid, pid);
     assert.equal(listening.json.is_autostart, true);
     assert.equal(listening.json.last_message_at, null);
+    assert.deepEqual([listening.json.running_build, listening.json.update_by, listening.json.update_command], ["current", null, null]);
+    // the page is now another build than the one it installed (a refresh that failed, or the page started first)
+    const cli = path.join(PACKAGE, "dist", "cli.js");
+    fs.writeFileSync(cli, "// the page's newer cli\n");
+    const older = await api("GET", "/daemon");
+    assert.deepEqual([older.json.state, older.json.running_build, older.json.update_by], ["listening", "older", "reinstall"]);
+    fs.writeFileSync(cli, "// cli\n");
 
     // killed and not yet restarted by launchd: an error state with Bật lại
     l.jobs.set(LABEL, { ...l.jobs.get(LABEL)!, running: false, pid: null, lastExitCode: 143 });

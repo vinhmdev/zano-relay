@@ -2,12 +2,21 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it } from "vitest";
 import { PingTargetApiAdapter } from "../../../../../../src/domains/notification/ping_targets/adapters/ping_target_api_adapter.ts";
 import { PingTargetScreen } from "../../../../../../src/domains/notification/ping_targets/interface/ping_target_screen.tsx";
+import { ListenerApiAdapter } from "../../../../../../src/domains/sync/listener/adapters/listener_api_adapter.ts";
 import { MOCK_INSTANCE } from "../../../../../fixtures/config_ui_api_fixture.ts";
 import { createApiClientFixture } from "../../../../../support/api_client_fixture.ts";
+import { OLD_LISTENERS } from "../../../../../support/config_ui_api_fake.ts";
 
-function setUp(instance: string = MOCK_INSTANCE.primary) {
+function setUp(instance: string = MOCK_INSTANCE.primary, change: Parameters<ReturnType<typeof createApiClientFixture>["fake"]["changeInstance"]>[1] = {}) {
   const fixture = createApiClientFixture();
-  render(<PingTargetScreen instance={instance} pingTargetApi={new PingTargetApiAdapter(fixture.apiClient)} />);
+  fixture.fake.changeInstance(instance, change);
+  render(
+    <PingTargetScreen
+      instance={instance}
+      pingTargetApi={new PingTargetApiAdapter(fixture.apiClient)}
+      listenerApi={new ListenerApiAdapter(fixture.apiClient)}
+    />,
+  );
   const writes = () => fixture.requests.filter((request) => request.method !== "GET");
   return { ...fixture, writes };
 }
@@ -92,5 +101,37 @@ describe("PingTargetScreen: Báo tin (ADR-0007 §10)", () => {
     fireEvent.click(within(n8n).getByRole("button", { name: "Xoá nơi nhận" }));
     await waitFor(() => expect(screen.queryByTestId("ping-target-t2")).toBeNull());
     expect(screen.getByTestId("ping-target-t1")).toBeTruthy();
+  });
+
+  const EFFECT_AT_ONCE = /Thay đổi có hiệu lực ngay/;
+
+  it("says a change counts at once only while a listener of the page's build runs", async () => {
+    setUp();
+    expect(await screen.findByText(EFFECT_AT_ONCE)).toBeTruthy();
+    expect(screen.queryByTestId("listener-build-notice")).toBeNull();
+    cleanup();
+    setUp(MOCK_INSTANCE.primary, { daemonState: "stopped" });
+    expect(await screen.findByText(/Nghe tin nền đang không chạy/)).toBeTruthy();
+    expect(screen.queryByText(EFFECT_AT_ONCE)).toBeNull();
+  });
+
+  it("an older listener: a target that is off may still be told, so the page says that, and Bật lại ends it", async () => {
+    const { writes } = setUp(MOCK_INSTANCE.primary, { oldListener: OLD_LISTENERS.reinstall });
+    const notice = await screen.findByTestId("listener-build-notice");
+    expect(notice.textContent).toContain("Nghe tin nền còn chạy bản cũ hơn trang này.");
+    expect(notice.textContent).toContain("nơi nhận đã tắt hoặc xoá vẫn có thể được báo tin");
+    expect(screen.queryByText(EFFECT_AT_ONCE)).toBeNull();
+    fireEvent.click(within(notice).getByRole("button", { name: "Bật lại" }));
+    expect(await screen.findByText(EFFECT_AT_ONCE)).toBeTruthy();
+    expect(screen.queryByTestId("listener-build-notice")).toBeNull();
+    expect(writes().map((request) => request.url)).toEqual(["/api/v1/instances/default/daemon/install"]);
+  });
+
+  it("an older listener installed from a git checkout: the command to run instead of Bật lại, kept behind Chi tiết", async () => {
+    setUp(MOCK_INSTANCE.primary, { oldListener: OLD_LISTENERS.make });
+    const notice = await screen.findByTestId("listener-build-notice");
+    expect(within(notice).queryByRole("button", { name: "Bật lại" })).toBeNull();
+    expect(within(notice).getByRole("button", { name: /Sao chép lệnh/ })).toBeTruthy();
+    expect(within(notice).getByText(/make daemon-install$/).closest("[hidden]")).not.toBeNull();
   });
 });

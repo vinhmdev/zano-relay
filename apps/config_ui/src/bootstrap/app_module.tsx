@@ -318,7 +318,7 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
           <div key={instance} class="screen">
             <ConnectionViews
               renderApps={() => <AgentAppScreen instance={instance} agentAppApi={wiring.agentAppApi} />}
-              renderTargets={() => <PingTargetScreen instance={instance} pingTargetApi={wiring.pingTargetApi} />}
+              renderTargets={() => <PingTargetScreen instance={instance} pingTargetApi={wiring.pingTargetApi} listenerApi={wiring.listenerApi} />}
             />
           </div>
         )}

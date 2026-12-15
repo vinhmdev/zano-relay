@@ -51,6 +51,12 @@ export interface ConfigUiApiFakeOptions {
 
 const QR_RENEW_MS = 100_000;
 
+/** A listener of an older build, installed by the page or from a git checkout (dev:mock: /__mock/old-listener and …/make). */
+export const OLD_LISTENERS = {
+  reinstall: { running_build: "older", update_by: "reinstall", update_command: null },
+  make: { running_build: "older", update_by: "make", update_command: "cd /Users/chu-may/zano-relay && git pull && make install && make daemon-install" },
+} as const satisfies Record<string, InstanceState["oldListener"]>;
+
 interface LoginRun {
   startedAt: number;
   attempt: number;
@@ -66,6 +72,8 @@ interface InstanceState {
   loginAttempts: number;
   isLoginFinalApplied: boolean;
   isUpgradeNeeded: boolean;
+  /** what listens now, when it is not the page's build; Bật lại ends it */
+  oldListener: Pick<Schemas["DaemonListenerStatus"], "running_build" | "update_by" | "update_command"> | null;
   syncRuns: Map<number, { run: Schemas["SyncRun"]; startedAt: number }>;
   phoneRequests: Map<number, { request: Schemas["PhoneSyncRequest"]; requestedAt: number }>;
   /** the send switch as the mock config.yaml says (ADR-0010) */
@@ -165,6 +173,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       loginAttempts: 0,
       isLoginFinalApplied: false,
       isUpgradeNeeded: fixture.summary.is_upgrade_needed === true,
+      oldListener: null,
       syncRuns: new Map(),
       phoneRequests: new Map(),
       isSendEnabled: fixture.status?.send.is_send_enabled ?? false,
@@ -297,6 +306,10 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       lease_heartbeat_age_ms: cardState === "listening" ? 4_000 : null,
       last_message_at: cardState === "listening" ? now() - 120_000 : null,
       can_reinstall: hasSession && (cardState === "stopped" || cardState === "not_installed" || cardState === "listening"),
+      running_build: cardState === "listening" || cardState === "waiting" ? "current" : null,
+      update_by: null,
+      update_command: null,
+      ...(state.oldListener ?? {}),
     };
   }
 
@@ -626,6 +639,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
     if (route === "POST daemon/install") {
       if (state.sessionState !== "saved" || state.sessionCheck === "refused") return error(409, "session_refused", "Đăng nhập bằng mã QR trước.");
       setDaemonState(state, "running");
+      state.oldListener = null;
       return json(202, listenerStatus(state));
     }
     if (route === "POST logout") {
@@ -721,7 +735,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
     /** Test hook: what Zalo or launchd changed behind the page's back, e.g. a session refused or a daemon stopped (QA F4). */
     changeInstance(
       name: string,
-      change: { sessionCheck?: Schemas["SessionCheckState"]; daemonState?: NonNullable<Schemas["InstanceSummary"]["daemon_state"]> },
+      change: { sessionCheck?: Schemas["SessionCheckState"]; daemonState?: NonNullable<Schemas["InstanceSummary"]["daemon_state"]>; oldListener?: InstanceState["oldListener"] },
     ): void {
       const state = instances.get(name);
       if (state === undefined) throw new Error(`no instance ${name} in the fake`);
@@ -730,6 +744,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
         state.refusedAt = change.sessionCheck === "refused" ? now() : null;
       }
       if (change.daemonState !== undefined) setDaemonState(state, change.daemonState);
+      if (change.oldListener !== undefined) state.oldListener = change.oldListener;
     },
 
     handle(request: FakeRequest): FakeResponse {
@@ -826,8 +841,9 @@ export function configUiMockPlugin(): Plugin {
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Referrer-Policy", "no-referrer");
     }
-    if (url === "/__mock/start") {
-      fake.turnOn();
+    if (url === "/__mock/start" || url.startsWith("/__mock/old-listener")) {
+      if (url === "/__mock/start") fake.turnOn();
+      else fake.changeInstance(MOCK_INSTANCE.primary, { oldListener: url.endsWith("/make") ? OLD_LISTENERS.make : OLD_LISTENERS.reinstall });
       res.statusCode = 302;
       res.setHeader("Location", "/");
       res.end();

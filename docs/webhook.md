@@ -21,8 +21,15 @@ trường hay khung chat.
 > [!WARNING]
 > Gửi thử tới Orca chạy bot thật một lần. Body của tin thử có `event` là `zalo.test` và `is_test` là `true`.
 
-Mỗi tài khoản có tối đa 20 nơi nhận. Nơi nhận bị lỗi hay chậm không cản nơi khác. Thay đổi có hiệu lực ngay với tiến
-trình nghe tin nền đang chạy.
+Mỗi tài khoản có tối đa 20 nơi nhận. Nơi nhận bị lỗi hay chậm không cản nơi khác. Thay đổi có hiệu lực ngay khi
+tiến trình nghe tin nền chạy cùng bản với trang.
+
+Tiến trình nghe tin nền còn chạy bản cũ thì thay đổi có thể chưa có tác dụng: nơi nhận đã tắt vẫn có thể được báo tin, nơi
+nhận mới có thể chưa được báo. Phần **Báo tin** hiện cảnh báo kèm cách xử lý:
+
+- Có nút **Bật lại**: bấm nút đó, nghe tin nền chạy lại bằng bản của trang.
+- Nghe tin nền cài từ mã nguồn bằng `make daemon-install`: bấm **Sao chép lệnh**, rồi chạy lệnh đó trong Terminal.
+- Một lệnh `listen` hoặc `daemon` đang chạy trong Terminal: dừng lệnh đó, rồi chạy lại bằng bản mới.
 
 Zano-relay chỉ nhận địa chỉ `https://`, hoặc `http://` tới `127.0.0.1`, `[::1]`, `localhost` để thử trên máy. Lưu xong,
 trang, log và mọi lệnh chỉ hiện địa chỉ đã che, dạng `https://HOST/…` kèm bốn ký tự cuối. Địa chỉ nằm trong

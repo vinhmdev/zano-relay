@@ -10,9 +10,11 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 - **Nhật ký gửi** trong mục **Nháp** của trang cấu hình: mọi lần gửi với giờ, hội thoại, việc đã làm, ai gửi, kết quả và
   lý do, mới nhất trước; lọc theo việc, kết quả, người gửi và hội thoại; mở được nháp của lần gửi đó.
 - Phần **Báo tin** trong mục **Kết nối**: thêm, sửa, bật, tắt, xoá và gửi thử nhiều nơi nhận báo tin (Orca, n8n, nơi khác)
-  ngay trên trang, có hiệu lực ngay. Nơi nhận bị lỗi hay chậm không cản nơi khác. Lệnh tương ứng:
+  ngay trên trang, có hiệu lực ngay khi nghe tin nền chạy cùng bản với trang. Nơi nhận bị lỗi hay chậm không cản nơi khác. Lệnh tương ứng:
   `npx github:vinhmdev/zano-relay ping-targets list|add|edit|on|off|delete|test`. Xem
   [Báo tin mới qua webhook](docs/webhook.md).
+- Trang báo khi nghe tin nền còn chạy bản cũ hơn trang, ở phần **Báo tin** và thẻ **Nghe tin mới**, kèm nút **Bật lại** hoặc
+  lệnh cần chạy.
 - Nút **Kết nối**, **Cập nhật** và **Gỡ kết nối** cho Claude Code, Claude Desktop, Cursor, Antigravity và VS Code trong mục
   **Kết nối**: xem trước thay đổi rồi mới ghi, giữ 5 bản cũ của tệp để khôi phục. Các ứng dụng khác vẫn sao chép và dán.
   Xem [Kết nối](docs/config-page.md#kết-nối).

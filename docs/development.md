@@ -607,6 +607,7 @@ src/
   bootstrap/cli_module.ts    commander: đăng ký lệnh của từng feature, db:*, mcp, daemon, init-config, umask 077, mã thoát
   bootstrap/mcp_module.ts    MCP server: ngữ cảnh công cụ, stdio, HTTP (127.0.0.1 + bearer token)
   bootstrap/daemon_module.ts daemon: listener + đồng bộ định kỳ + tự tải media + webhook + MCP HTTP
+  bootstrap/listener_build_module.ts   nghe tin nền đang chạy bản nào so với trang (ADR-0007)
   bootstrap/instance_upgrade_module.ts nút Nâng cấp: dừng nghe tin nền, migrate, cài lại (ADR-0007)
   bootstrap/instance_module.ts instances, instance create, instance status (ADR-0005)
   core/                      hạ tầng không biết gì về Zalo: database, filesystem (0600/0700), logging (che bí mật),

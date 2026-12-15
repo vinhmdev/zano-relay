@@ -38,6 +38,7 @@ import { CheckSessionUseCase, TrackLoginStreakUseCase, type DaemonStopResult } f
 import { MessageRepository } from "../domains/messaging/messages/index.ts";
 import { ListenerLeaseRepository } from "../domains/sync/listener_leases/index.ts";
 import { InstanceModule } from "./instance_module.ts";
+import { ListenerBuildModule } from "./listener_build_module.ts";
 
 const { json } = UiResponseService;
 
@@ -567,6 +568,10 @@ async function statusOf(ctx: UiInstanceContext, d: DaemonLaunchdDeps): Promise<R
     lease_heartbeat_age_ms: lease ? Math.max(0, ctx.now() - lease.heartbeatAt) : null,
     last_message_at: new MessageRepository(ctx.db).lastListenedAt(),
     can_reinstall: canReinstall,
+    ...ListenerBuildModule.describe({
+      instance: ctx.config.instance.name, packageDir: d.packageDir, runtimeRoot: LaunchdJobConfig.runtimeRoot(d.home), lease, canReinstall,
+      job: own.isJobUnreadable ? null : { isRunning: own.state?.running === true, pid: own.state?.pid ?? null, arguments: raw?.job?.arguments ?? null },
+    }),
   };
 }
 

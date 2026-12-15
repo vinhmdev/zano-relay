@@ -94,6 +94,8 @@ info:
     An instance whose database an older build made is never migrated by opening the page: InstanceSummary gains
     `is_upgrade_needed`, every /instances/{instance}/… route answers 409 `upgrade_needed` until the owner presses
     Nâng cấp, `POST /instances/{instance}/upgrade`.
+    DaemonListenerStatus gains `running_build`, `update_by` and `update_command`: whether the listener that runs now is
+    an older build than the page. Such a listener may not follow changes made here (v0.1.1 knows one ping target only).
 servers:
   - url: http://127.0.0.1:{port}/api/v1
     variables:
@@ -1745,7 +1747,7 @@ components:
 
     DaemonListenerStatus:
       type: object
-      required: [launchd_label, state, message, is_autostart, pid, last_exit_code, lease_holder, lease_heartbeat_age_ms, last_message_at, can_reinstall]
+      required: [launchd_label, state, message, is_autostart, pid, last_exit_code, lease_holder, lease_heartbeat_age_ms, last_message_at, can_reinstall, running_build, update_by, update_command]
       description: >-
         The background listener of one instance (ADR-0008). Read from launchd (`launchctl print`, only the instance's
         own job, ADR-0007 §17), the listener lease and the newest message the listener stored; never from a flag kept
@@ -1769,6 +1771,23 @@ components:
         lease_heartbeat_age_ms: { type: [integer, "null"] }
         last_message_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }], description: "when the newest message the listener received was sent" }
         can_reinstall: { type: boolean, description: "Bật lại may be offered: a saved session Zalo has not refused, and the label is this instance's (or free)" }
+        running_build:
+          type: [string, "null"]
+          enum: [current, older, newer, unknown, null]
+          description: >-
+            The build of the process that listens now, compared with the page's. older: another build, and neither its
+            version nor its migrations say it is newer; also a listener started before its own folder was rebuilt. unknown: it cannot be told (a
+            listener started by hand, a folder that cannot be read). null: no listener runs. Only `current` and `newer`
+            are known to follow a change of the ping targets at once.
+        update_by:
+          type: [string, "null"]
+          enum: [reinstall, login, make, stop_other, null]
+          description: >-
+            With `older` or `unknown`, how the owner gets the page's build: reinstall: `POST …/daemon/install` (Bật lại).
+            login: a QR login first, which installs it. make: the job was installed from a git checkout, which the page
+            does not replace on its own; run `update_command` in Terminal. stop_other: another process (`listen`, a
+            `daemon` by hand) holds the listener; stop it there. null: nothing to do, or the page cannot say.
+        update_command: { type: [string, "null"], description: "the Terminal command of `make`; null otherwise" }
 
     LogoutResult:
       allOf:
