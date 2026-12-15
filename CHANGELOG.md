@@ -5,6 +5,10 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 
 ## [Chưa phát hành]
 
+## [0.2.0] - 2026-12-15
+
+Sau khi cập nhật: nếu trang cấu hình báo **Cần nâng cấp dữ liệu**, bấm **Nâng cấp** để nâng cấp cơ sở dữ liệu (migration `0015`) và khởi động lại tiến trình nghe tin nền; nếu không hiện thẻ đó, bấm **Bật lại** ở thẻ **Nghe tin mới** (hoặc chạy `make daemon-install` nếu cài bằng `make`) để tiến trình nghe tin nền dùng bản mới. Lưu ý thay đổi hành vi: `sync --phone-sync` (cả trực tiếp lẫn qua tiến trình nền) nay thoát mã `1` khi dừng giữa chừng hoặc có phần lịch sử điện thoại bị lỗi (`phone_parts_failed > 0`), và công cụ MCP `sync_from_phone` trả lỗi (`isError: true`, `status: "stopped_early"`) thay vì `done`.
+
 ### Thêm
 
 - **Nhật ký gửi** trong mục **Nháp** của trang cấu hình: mọi lần gửi với giờ, hội thoại, việc đã làm, ai gửi, kết quả và
@@ -31,13 +35,14 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
   [Nâng cấp dữ liệu](docs/config-page.md#nâng-cấp-dữ-liệu).
 - Lúc chờ xác nhận đăng nhập, trang hiện tên tài khoản vừa quét mã QR.
 - Mất phiên Zalo được ghi lại và hiện trên trang cả khi chưa đặt nơi nhận báo tin nào.
+- Khi kéo lịch sử từ điện thoại dừng giữa chừng hoặc điện thoại lỗi một phần lịch sử (`phone_parts_failed > 0`), các hội thoại đã nhận được giữ nguyên và cả trang cấu hình (trạng thái **Lỗi**), CLI (`sync --phone-sync`, mã thoát `1`) lẫn MCP `sync_from_phone` (`isError: true`, `status: "stopped_early"`) đều báo rõ số hội thoại đã lưu, số phần lỗi và lý do thay vì báo **Xong**; dữ liệu cũ từ `0.1.1` từng ghi nhầm `done` cũng được hiển thị thành **Lỗi** khi đọc mà không sửa hàng cũ.
 
 ### Sửa
 
 - Mục **Đồng bộ** tiếp tục theo dõi lần đồng bộ đang chạy sau một lần hỏi trạng thái bị lỗi; trước đây trang đứng yên.
-- **Bật lại** và đăng xuất chờ nghe tin nền dừng tới 30 giây, trước đây 10 giây. Nó dừng muộn hơn khi đang bấm **Bật lại**
-  thì trang tự chạy lại nó, không để nghe tin nền tắt luôn.
+- **Bật lại** và đăng xuất chờ nghe tin nền dừng tới 30 giây, trước đây 10 giây. Nó dừng muộn hơn khi đang bấm **Bật lại**, sau **Nâng cấp**, hoặc khi bấm **Bật lại** nhiều lần thì trang vẫn giữ theo dõi cho file cấu hình mới vừa ghi và tự chạy lại nó khi launchd chấp nhận, thay vì để nghe tin nền tắt hẳn hoặc đọc nhầm file cũ; khi khôi phục thất bại do không còn file chạy hợp lệ thì báo rõ, không nhận đã chạy lại.
 - Khoá đăng nhập không còn bị giữ lại khi hai lần đăng nhập bằng mã QR chạm nhau đúng lúc một lần kết thúc.
+- Kéo lịch sử từ điện thoại (`--phone-sync` / `sync_from_phone` / trang cấu hình) xử lý an toàn các số nguyên 64-bit vượt `2^53 - 1` (tránh lỗi cột `STRICT INTEGER`), cô lập lỗi giá trị từng tin đơn lẻ trong giao dịch DB (không bọc post-commit hook) kèm ngưỡng ngắt khi từ chối hàng loạt, kiểm tra tín hiệu huỷ ngay giữa các hội thoại khi đang lưu, và chỉ hiện banner lưu dở dang khi phần kéo điện thoại thực sự dừng/lỗi hoặc thiếu lịch sử.
 
 ## [0.1.1] - 2026-12-14
 
@@ -136,6 +141,7 @@ Bản phát hành đầu tiên.
 - Nhiều tài khoản Zalo trên một máy, mỗi tài khoản một instance.
 - Lệnh `stats`, `search`, `export`, `logout`, `delete-data`.
 
-[Chưa phát hành]: https://github.com/vinhmdev/zano-relay/compare/v0.1.1...HEAD
+[Chưa phát hành]: https://github.com/vinhmdev/zano-relay/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/vinhmdev/zano-relay/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/vinhmdev/zano-relay/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/vinhmdev/zano-relay/releases/tag/v0.1.0

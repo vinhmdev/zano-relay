@@ -225,11 +225,14 @@ mà không sao lưu, sẽ không có). Điện thoại có cắt khoảng rất 
 
 **Chạy lại an toàn, không chạy tiếp được.** Mỗi tin là một dòng theo `msg_id` (tin không có id toàn cục dùng
 `cli:<người gửi>:<cliMsgId>`), nên chạy lại cùng khoảng hay khoảng chồng lên không tạo tin trùng. zca-js chỉ trả kết
-quả một lần ở cuối, không có con trỏ: lần chạy hỏng giữa chừng không lưu gì của lần đó, chạy lại từ đầu.
+quả một lần ở cuối, không có con trỏ: lần chạy hỏng lúc đang nhận thì chưa lưu gì; nếu dừng giữa lúc đang lưu hoặc có
+phần lịch sử điện thoại lỗi (`phone_parts_failed > 0`), các hội thoại đã commit vẫn được giữ, `sync --phone-sync` (cả
+trực tiếp lẫn qua daemon) in `DỪNG GIỮA CHỪNG` và thoát mã `1` để chạy lại bổ sung phần thiếu.
 
 **Dừng không có hiệu lực ngay khi điện thoại đang gửi.** Trên listener của daemon (daemon chạy yêu cầu của trang, MCP
 `sync_from_phone`), daemon tắt (SIGTERM, Ctrl+C) phải chờ lần kéo đang chạy kết thúc: khi điện thoại gửi xong hoặc bị treo (zca-js bỏ sau
-120 s không xác nhận và 30 s không có lô tiếp theo), cộng các lượt hỏi id có giãn nhịp. CLI `sync --phone-sync`, hay trang tự chạy khi không
+120 s không xác nhận và 30 s không có lô tiếp theo), cộng các lượt hỏi id có giãn nhịp (khi đang lưu vào DB, tín hiệu
+dừng được kiểm ở đầu mỗi hội thoại). CLI `sync --phone-sync`, hay trang tự chạy khi không
 có daemon, dùng listener riêng: Ctrl+C / Tắt trang hoặc mất quyền giữ listener đóng listener đó ngay và lần kéo báo lỗi
 (ADR-0009 §5).
 
