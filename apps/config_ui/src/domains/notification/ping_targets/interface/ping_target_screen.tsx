@@ -19,6 +19,9 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Đã có lỗi không rõ.";
 }
 
+/** A label inside a sentence: only its first letter changes, so "Zalo" keeps its capital. */
+const lowerFirst = (label: string): string => label.charAt(0).toLowerCase() + label.slice(1);
+
 /** A question the card asks before it acts. */
 type Question = "test" | "delete";
 
@@ -63,7 +66,7 @@ function TargetCard({ target, isBusy, error, onToggle, onTest, onEdit, onDelete 
         <span class={`pill pill--${target.is_enabled ? "ok" : "neutral"}`}>{target.is_enabled ? "Đang bật" : "Đang tắt"}</span>{" "}
         <span class="pill pill--info">{KIND_LABELS[target.kind]}</span>
       </p>
-      <p class="small">Báo khi: {target.events.map((event) => EVENT_LABELS[event].toLowerCase()).join(", ")}</p>
+      <p class="small">Báo khi: {target.events.map((event) => lowerFirst(EVENT_LABELS[event])).join(", ")}</p>
       <p class="small">
         Đang chờ gửi: {target.pending_delivery_count} ·{" "}
         <span class={target.failed_delivery_count > 0 ? "text-bad" : ""}>Không gửi được (30 ngày qua): {target.failed_delivery_count}</span>

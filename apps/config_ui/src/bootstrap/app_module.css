@@ -158,6 +158,10 @@ code {
   padding-top: var(--space-4);
 }
 
+.app__main > .notice {
+  margin-bottom: var(--space-4);
+}
+
 .app__footer {
   margin-top: var(--space-5);
   text-align: center;

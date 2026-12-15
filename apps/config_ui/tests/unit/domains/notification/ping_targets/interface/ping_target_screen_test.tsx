@@ -22,6 +22,7 @@ describe("PingTargetScreen: Báo tin (ADR-0007 §10)", () => {
     const url = await screen.findByText("https://hooks.orca.example/…7f3c");
     expect(url.closest("[hidden]")).not.toBeNull();
     const orca = await card("t1");
+    expect(orca.textContent).toContain("Báo khi: có tin mới, mất đăng nhập Zalo");
     expect(orca.textContent).toMatch(/Lần thử gần nhất: .* · được/);
     expect(orca.textContent).toContain("Mã trả lời lần thử gần nhất (HTTP)202");
     expect((await card("t2")).textContent).toContain("lỗi · Hết 10 giây chờ");
