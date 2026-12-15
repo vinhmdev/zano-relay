@@ -307,6 +307,18 @@ trình (kể cả khi zca-js còn hẹn giờ kết nối lại), nên SIGTERM t
 thêm đồng bộ định kỳ, tải media, MCP HTTP. `listen` và daemon dùng chung một quyền giữ listener (`listener_leases`), nên
 không bao giờ chạy cùng lúc: lệnh chạy sau thoát mã 4.
 
+## Quy tắc khi thêm migration
+
+Listener nền của bản phát hành trước phải chạy tiếp được trên DB đã migrate. Agent chạy `npx -y github:vinhmdev/zano-relay … mcp`
+theo nhánh `main`, nên tiến trình MCP của agent thường migrate trước, lúc listener còn là bản cũ. Nút **Nâng cấp** trên trang
+không chặn được việc đó.
+
+- Chỉ thêm bảng, chỉ mục, hoặc cột cho phép NULL hay có `DEFAULT`. Muốn bỏ thứ gì thì để bản phát hành sau.
+- Giữ mọi khoá UNIQUE mà `ON CONFLICT` của bản trước dùng, và mọi `CHECK` bản trước thoả được.
+- Dòng bản trước ghi vào phải đúng nghĩa với bản mới.
+- Viết test chạy đúng câu lệnh của bản trước trên schema mới. Mẫu: `webhook_delivery_repository_test.ts` cùng
+  `tests/support/webhook_delivery_v011_fixture.ts`.
+
 ## Daemon (chạy nền, giữ listener)
 
 Zalo chỉ cho **một listener web mỗi tài khoản**. Daemon là tiến trình duy nhất giữ nó; mọi agent kết nối qua MCP stdio
@@ -377,7 +389,8 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.zano-relay.daemon.
 Migration `0004` (3 bảng webhook) và `0005` (bảng đếm lần đăng nhập không tới được Zalo) chỉ **thêm** bảng, nên bản cũ vẫn
 mở được DB đã migrate (bản cũ bỏ qua các bảng đó). `0006` dựng lại `session_incidents` với cùng các cột, chỉ cho phép
 thêm `reason` `listener_kicked`; bản cũ vẫn mở được DB (nó bỏ qua migration nó không biết), chỉ không có lời khuyên riêng
-cho sự cố `listener_kicked` nếu gặp dòng đó.
+cho sự cố `listener_kicked` nếu gặp dòng đó. `0015` chỉ thêm cột `target_id` (mặc định `config`) và một chỉ mục vào
+`webhook_deliveries`.
 
 - Plist dùng đường dẫn tuyệt đối của `node` lúc chạy `make daemon-plist`: đổi phiên bản Node thì chạy lại
   `make daemon-install` (xem khung ở trên). Sau `git pull` + `make build`, khởi động lại bằng `launchctl kickstart -k gui/$(id -u)/local.zano-relay.daemon`.

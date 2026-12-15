@@ -1,8 +1,7 @@
 /**
- * Bringing an instance's database to the running build, only when the owner presses Nâng cấp (ADR-0007, "Upgrade on
- * request"): opening the page never migrates an existing database, because the background listener installed earlier may
- * still be an older build that goes on writing to it. The order is stop the listener, migrate, install it again from
- * this build. Composition root: it composes the migrations, the lease and the launchd autostart.
+ * Bringing an instance's database to the running build from the page, when the owner presses Nâng cấp (ADR-0007,
+ * "Upgrade on request"): looking at the page never migrates an existing database. Other commands still migrate as they
+ * start. The order here is stop the listener, migrate, install it again from this build. Composition root: it composes the migrations, the lease and the launchd autostart.
  */
 import { DatabaseAdapter } from "../core/database/database_adapter.ts";
 import { MigrationAdapter } from "../core/database/migration_adapter.ts";

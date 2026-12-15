@@ -302,10 +302,10 @@ test("0015 gives every queued webhook row the target 'config' and keeps it; one 
   const before = db.prepare("SELECT * FROM webhook_deliveries ORDER BY id").all().map((r) => ({ ...r, target_id: "config" }));
   migrate(db, all);
   assert.deepEqual(db.prepare("SELECT * FROM webhook_deliveries ORDER BY id").all().map((r) => ({ ...r })), before);
-  const insert = db.prepare("INSERT INTO webhook_deliveries (delivery_id, target_id, event, payload_json, status, next_attempt_at, created_at, updated_at) VALUES ('zalo.messages:9:1-2', ?, 'zalo.messages', '{}', 'pending', 0, 0, 0)");
-  insert.run("t-1");
-  assert.throws(() => insert.run("config"), /UNIQUE/);
-  assert.deepEqual(names(db, "table").filter((t) => t.startsWith("webhook_deliveries")), ["webhook_deliveries"]);
-  assert.ok(names(db, "index").includes("ix_webhook_deliveries_due"));
+  const insert = db.prepare("INSERT INTO webhook_deliveries (delivery_id, target_id, event, payload_json, status, next_attempt_at, created_at, updated_at) VALUES (?, ?, 'zalo.messages', '{}', 'pending', 0, 0, 0)");
+  insert.run("zalo.messages:9:1-2@t-1", "t-1");
+  assert.throws(() => insert.run("zalo.messages:9:1-2", "config"), /UNIQUE/);
+  assert.ok(names(db, "index").includes("ix_webhook_deliveries_due"), "the index v0.1.1 polls with stays");
+  assert.ok(names(db, "index").includes("ix_webhook_deliveries_target_due"));
   db.close();
 });

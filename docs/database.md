@@ -274,7 +274,7 @@ erDiagram
     }
     webhook_deliveries {
         INTEGER id PK
-        TEXT delivery_id "duy nhất cùng target_id"
+        TEXT delivery_id UK "khoá của dòng"
         TEXT target_id "nơi nhận trong webhook_targets.json"
         TEXT event "zalo.messages, zalo.session_lost"
         INTEGER account_id FK
@@ -552,7 +552,8 @@ Một dòng cho mỗi thông báo và mỗi nơi nhận (`target_id`, một `tar
 dòng có từ trước là `config`): `pending` → `delivered` (HTTP 2xx), `failed` (4xx khác 408/429, chuyển hướng, quá
 `notify.max_attempts` lần, hoặc quá `notify.max_age_hours` giờ chưa gửi được) hoặc `cancelled` (một `zalo.session_lost`
 mà sự cố đã đóng trước khi gửi được, hoặc nơi nhận đã tắt hay bị xoá; không tính là lỗi). `payload_json` là đúng body sẽ POST (cố
-định từ lúc tạo, lần thử lại gửi đúng byte đó); `delivery_id` nằm trong body để bên nhận bỏ trùng; UNIQUE (`delivery_id`, `target_id`).
+định từ lúc tạo, lần thử lại gửi đúng byte đó); `delivery_id` nằm trong body để bên nhận bỏ trùng. Cột `delivery_id` UNIQUE: với nơi nhận `config` là đúng id đó, với nơi khác thêm đuôi
+`@<target_id>`; bên nhận không thấy đuôi này. Nhờ vậy listener v0.1.1 đang chạy vẫn ghi và gửi được sau migration 0015.
 `next_attempt_at` là lúc được thử tiếp: backoff 5 s, 10 s, 20 s… tối đa 15 phút (có jitter), hoặc theo `Retry-After`.
 Tiến trình sắp gửi một dòng thì đẩy `next_attempt_at` qua khỏi thời gian chờ trước (trong `BEGIN IMMEDIATE`), nên hai
 tiến trình không gửi trùng. Tiến trình dừng giữa lúc đang gửi thì lần thử đó được trả lại (`attempts` không tăng).
@@ -597,7 +598,8 @@ lần, mở sự cố `login_unavailable`. Đăng nhập được, hoặc Zalo t
 | `ix_drafts_cloud_msg`, `ix_drafts_cloud_cli_msg` | Tìm nháp từ tin nháp chủ tài khoản trích dẫn trong "Cloud của tôi" (`cloud_msg_id`; `cloud_cli_msg_id` không dùng) |
 | `ix_media_files_sha256` | Tìm tệp cùng nội dung đã tải (dedupe) |
 | `ix_notification_batches_open (first_seen_at, conversation_id) WHERE pending_count > 0` | Vòng gửi webhook liệt kê lô đang mở mỗi giây, cũ nhất trước (đúng thứ tự của `openBatches`, không cần sắp xếp) |
-| `ix_webhook_deliveries_due (status, target_id, next_attempt_at)` | Vòng gửi webhook lấy dòng `pending` đến hạn; `webhook status` đếm theo trạng thái |
+| `ix_webhook_deliveries_target_due (status, target_id, next_attempt_at)` | Vòng gửi webhook lấy dòng `pending` đến hạn của từng nơi nhận; `webhook status` đếm theo trạng thái |
+| `ix_webhook_deliveries_due (status, next_attempt_at)` | Vòng gửi của listener v0.1.1 còn đang chạy |
 | `ix_users_account_friend`, `ix_group_members_user`, `ix_zalo_events_thread`, `ix_attachments_kind`, `ix_message_mentions_uid` | Lọc bạn bè, nhóm của một người, sự kiện của một nhóm, thống kê theo loại tệp, ai được nhắc |
 | Các UNIQUE trên id Zalo | Là đích `ON CONFLICT` của upsert, đồng thời là chỉ mục tra cứu |
 
@@ -670,6 +672,9 @@ FROM webhook_deliveries ORDER BY id DESC LIMIT 20;
 ```
 
 ## Thêm migration
+
+Migration mới phải để listener của bản phát hành trước chạy tiếp được: xem
+[Quy tắc khi thêm migration](development.md#quy-tắc-khi-thêm-migration).
 
 Tạo file mới `migrations/0005_ten_ngan.sql` (không sửa file đã chạy — `migrate` sẽ từ chối vì checksum khác; ngoại lệ
 duy nhất là các dòng chú thích: hai dòng của `0001` và `0003` đổi theo tên sản phẩm, và dòng 1 của `0008`–`0010` đổi số

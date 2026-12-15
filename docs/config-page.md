@@ -29,7 +29,8 @@ npx github:vinhmdev/zano-relay --instance cong-viec web --port 8790 --no-open
 ## Nâng cấp dữ liệu
 
 Bản mới đôi khi cần sắp xếp lại dữ liệu do bản cũ tạo. Khi đó trang chỉ hiện thẻ **Cần nâng cấp dữ liệu** và chưa thay
-đổi gì: nghe tin nền vẫn chạy bản cũ.
+đổi gì: nghe tin nền vẫn chạy bản cũ. Lệnh khác hoặc ứng dụng agent chạy bản mới trước thì dữ liệu đã được nâng cấp
+lúc đó, và trang mở như thường.
 
 1. Chờ các lệnh đồng bộ hay nghe tin đang chạy trong Terminal xong, nếu có.
 2. Bấm **Nâng cấp**. Trang dừng nghe tin nền, nâng cấp dữ liệu, rồi chạy lại nghe tin nền bằng bản mới.

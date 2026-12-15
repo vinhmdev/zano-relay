@@ -1004,7 +1004,7 @@ export interface paths {
         put?: never;
         /**
          * Bring an instance's database to this build, and its background listener with it
-         * @description Opening the page never migrates an existing database. This stops the instance's own background listener (an older build would go on writing to the newer tables), applies the missing migrations and installs the listener again from the running build. Refused (409 `refused`) while another process holds the listener, and when the listener cannot be stopped; a failed migration starts the old listener again. Nothing to do: 200 with `applied_migration_count` 0.
+         * @description Opening the page never migrates an existing database (other commands do, as they start). This stops the instance's own background listener, applies the missing migrations and installs the listener again from the running build. Refused (409 `refused`) while another process holds the listener, and when the listener cannot be stopped; a failed migration starts the old listener again. Nothing to do: 200 with `applied_migration_count` 0.
          */
         post: {
             parameters: {

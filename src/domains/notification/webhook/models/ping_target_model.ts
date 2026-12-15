@@ -1,5 +1,8 @@
 import type { WebhookEvent } from "./webhook_delivery_model.ts";
 
+/** The id of the target made from `notify.webhook_url`, before and after its import (migration 0015 uses it too). */
+export const CONFIG_TARGET_ID = "config";
+
 /** Which help text and icon a target gets; all three are the ADR-0004 webhook. */
 export type PingTargetKind = "orca" | "n8n" | "custom";
 

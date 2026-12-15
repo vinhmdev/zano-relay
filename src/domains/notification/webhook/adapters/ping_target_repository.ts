@@ -3,10 +3,7 @@ import { z } from "zod";
 import { PrivateFileAdapter } from "../../../../core/filesystem/private_file_adapter.ts";
 import { SecretRedactionService } from "../../../../core/logging/secret_redaction_service.ts";
 import type { NotifySettings } from "../models/notify_settings_model.ts";
-import { PingTargetError, type PingTarget, type PingTargetList } from "../models/ping_target_model.ts";
-
-/** The id of the target made from `notify.webhook_url`, before and after its import (migration 0015 uses it too). */
-const CONFIG_TARGET_ID = "config";
+import { CONFIG_TARGET_ID, PingTargetError, type PingTarget, type PingTargetList } from "../models/ping_target_model.ts";
 
 const FileSchema = z.object({
   targets: z.array(z.object({

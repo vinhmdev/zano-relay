@@ -13,7 +13,7 @@
   draft tools `create_draft`, `edit_draft`, `discard_draft` are removed (see "Send modes, as built", routing rule).
   **Cloud review built 2026-12-14** on top of send modes (a notice per draft in "Cloud của tôi", "ok" sends, "huỷ"
   discards; see "Cloud review, as built"). **The rest of phase B built 2026-12-15** (send log, ping targets edited on
-  the page, agent-app writes, upgrading an older database only when the owner asks; see "Rest of phase B, as built").
+  the page, agent-app writes, the page upgrades an older database only when the owner asks; see "Rest of phase B, as built").
 - **Amended 2026-12-11 by [ADR-0010](ADR-0010-send-switch-on-page-and-cli.md)**: the send switch is `send.enabled` in
   config.yaml, re-read on every write and flipped from the page (Tổng quan) and `config send on|off`; the separate
   database "MCP send switch" (`send_settings.is_mcp_send_enabled`) of §4 is dropped, and no MCP tool reads or changes the
@@ -1065,7 +1065,7 @@ and §9, §10 or §14 differ, this section holds.
   copy of this file is a copy of the secrets in it. Backups exist only for other apps' files.
 - Until the file exists, `notify.webhook_url` acts as one virtual target with the id `config`. The first edit, or the
   daemon's next start, writes it to the file and the key is no longer read. Migration 0015 gives old outbox rows the
-  same id, so nothing queued is lost (§14 said NULL).
+  same id, so nothing queued is lost (§14 said NULL), and is additive (see "Upgrade on request").
 - Every target has its own delivery lane in the listener: a slow or failing one holds back only itself. Rows of a target
   turned off or deleted are closed as `cancelled`. A file that cannot be read leaves rows waiting; it never drops them.
 - Session loss is recorded (`session_incidents`) with no target at all, since the page shows it.
@@ -1131,9 +1131,22 @@ page could migrate it under an older installed listener that went on writing.
   starts.
 - **Rejected**: upgrading by itself at `web` start after stopping the listener (looking would still write, and stop a
   running listener); opening an old database read-only (every screen would need to know every older schema).
-- **Not covered**: other commands (`sync`, `mcp` without `--read-only`, `daemon`) still migrate as they start, as
-  before. An agent app that resolves a newer package can therefore migrate under an older listener; migrations are
-  additive, which keeps that safe so far.
+- **The button is not the only way a database is migrated.** Every other command that opens the database for writing
+  (`mcp` without `--read-only`, `sync`, `daemon`, …) migrates as it starts. Agents start
+  `npx -y github:vinhmdev/zano-relay … mcp`, which follows `main`, so the first agent session after a release usually
+  migrates first, while the installed listener is still the previous release. The page then opens normally, and `web`
+  start moves the listener to the new build (`refreshInstalled`).
+- **Rule for every migration: the previous release's running listener must keep working on the migrated schema.** Its
+  INSERT, UPDATE, SELECT and `ON CONFLICT` targets stay valid, and what it writes means the same to the new build. In
+  practice: add tables, indexes, and columns that are nullable or have a default; keep every UNIQUE key and index the
+  old statements name. Removing anything waits for a later release. Each migration has a test that runs the previous
+  release's statements on the new schema.
+- **Migration 0015 follows it** (audit 2026-12-15; its first draft rebuilt `webhook_deliveries` with
+  UNIQUE (`delivery_id`, `target_id`), which made v0.1.1 lose notifications silently). It only adds `target_id`, default
+  `config`, and an index. `delivery_id` stays the unique row key: the plain id for the target `config`, and
+  `<id>@<target_id>` for every other target. The receiver sees the plain id in the body and the header.
+- **Going back to v0.1.1** with several targets: it sends every waiting row to `notify.webhook_url`, because it knows no
+  other target. Only a listener of the new build queues rows for other targets, so this needs a downgrade.
 
 ### Phase A notes closed
 

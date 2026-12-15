@@ -13,7 +13,7 @@ test("an incident queues one row per enabled target that wants it, and closing i
   const sessions = new ReportSessionLostUseCase(db, () => [target("a"), target("off", { isEnabled: false }), target("messages", { events: ["zalo.messages"] }), target("b")]);
   sessions.open("login_failed");
   assert.deepEqual(db.prepare("SELECT target_id FROM webhook_deliveries ORDER BY id").all().map((r) => r.target_id), ["a", "b"]);
-  assert.equal(count(db, "(SELECT DISTINCT delivery_id FROM webhook_deliveries)"), 1, "the receiver-visible id is the same");
+  assert.equal(count(db, "(SELECT DISTINCT json_extract(payload_json, '$.delivery_id') FROM webhook_deliveries)"), 1, "the receiver-visible id is the same");
   sessions.resolve("connected");
   assert.equal(count(db, "webhook_deliveries", "status = 'cancelled'"), 2);
 
