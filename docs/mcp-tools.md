@@ -23,7 +23,7 @@ Quy tắc chung của các công cụ đọc:
 
 - `sync_now` nhận scope `all`, `contacts`, `groups` hoặc `conversation` (một nhóm). Công cụ gọi API HTTP của Zalo ngay
   trong tiến trình MCP đang chạy, nên dùng được cả qua stdio, và không mở listener. Đang có lượt sync khác thì bị từ chối.
-- `sync_from_phone` chỉ chạy trong daemon, cần điện thoại online và bấm xác nhận. Nếu lượt kéo dừng trước khi lưu hết hội thoại đã nhận, công cụ trả lỗi (`status: "stopped_early"`, kèm `phone_stopped_because` và số liệu đã lưu) thay vì báo xong; nếu hoàn tất nhưng có tin bị bỏ qua hoặc phần lịch sử lỗi thì trả `status: "done"` kèm `note` nêu rõ số lượng.
+- `sync_from_phone` chỉ chạy trong daemon, cần điện thoại online và bấm xác nhận. Nếu lượt kéo dừng giữa chừng hoặc có phần lịch sử điện thoại bị lỗi (`phone_parts_failed > 0`), các hội thoại nhận được vẫn được lưu nhưng công cụ trả lỗi (`isError: true`, `status: "stopped_early"`, kèm `phone_stopped_because` và số liệu đã lưu) thay vì báo xong; chỉ khi hoàn tất trọn vẹn (kể cả khi có vài tin đơn lẻ không lưu được bị bỏ qua) mới trả `status: "done"` kèm `note` nêu rõ số tin bỏ qua.
 - Các công cụ chạy lâu (`sync_now`, `catch_up_messages`, `sync_from_phone`) chờ tối đa `wait_seconds` (mặc định 25, tối
   đa 55). Quá thời gian thì trả `status: "running"` và vẫn chạy tiếp; xem kết quả bằng `get_sync_status`.
 - `get_sync_status` trả `listener_lease` (tiến trình đang giữ listener), `sync_states` (mốc đồng bộ từng phạm vi),

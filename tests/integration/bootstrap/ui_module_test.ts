@@ -1283,8 +1283,8 @@ test("HTTP phone-sync-requests normalizes legacy v0.1.1 early-stopped rows to er
 
     const partRes = await s.api("GET", `/instances/default/phone-sync-requests/${partitionOnlyId}`, undefined);
     assert.equal(partRes.status, 200);
-    assert.equal(partRes.json?.status, "done");
-    assert.equal(partRes.json?.reason, null);
+    assert.equal(partRes.json?.status, "error");
+    assert.match(str(partRes.json?.reason), /1 phần lịch sử.*đã lưu 50 hội thoại/);
 
     const listRes = await s.api("GET", "/instances/default/phone-sync-requests", undefined);
     assert.equal(listRes.status, 200);
@@ -1292,7 +1292,9 @@ test("HTTP phone-sync-requests normalizes legacy v0.1.1 early-stopped rows to er
     const foundLegacy = recent.find((r) => r.id === legacyId);
     assert.ok(foundLegacy, "legacy stopped row appears in recent_requests");
     assert.equal(foundLegacy?.status, "error");
-    assert.equal(recent.some((r) => r.id === partitionOnlyId), false, "partition-error-only done row stays out of recent_requests");
+    const foundPartition = recent.find((r) => r.id === partitionOnlyId);
+    assert.ok(foundPartition, "legacy partition-failed row normalizes to error and appears in recent_requests");
+    assert.equal(foundPartition?.status, "error");
   } finally {
     await s.server.close();
   }

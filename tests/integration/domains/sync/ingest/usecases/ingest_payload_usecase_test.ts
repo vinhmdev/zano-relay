@@ -274,5 +274,40 @@ describe("new-message hook (webhook notifications)", () => {
     assert.throws(() => ingestor.messagesBatchSkippingRefused([m4]), /database or disk is full/);
     assert.equal(ingestor.counters.messagesInserted, 2);
     assert.equal(seenNew.length, 2);
+
+    // structural constraints (TRIGGER 1811, FK 787) are NOT swallowed by messagesBatchSkippingRefused
+    db.exec("CREATE TRIGGER tr_abort BEFORE INSERT ON messages WHEN NEW.msg_id = '8000000000399' BEGIN SELECT RAISE(ABORT, 'trigger refused'); END;");
+    const m5 = mapZaloMessage(userMsg("8000000000399", { content: "fail-trig", ts: String(T0 + 700_000) }), "phone_sync", OWN_ID);
+    assert.throws(() => ingestor.messagesBatchSkippingRefused([m5]), /trigger refused/);
+    assert.equal(ingestor.counters.messagesInserted, 2);
+  });
+
+  test("messagesBatchSkippingRefused never catches errors thrown by onNewMessages or onAttachmentsStored hooks (F6)", () => {
+    const { db, accountId } = setup();
+    let newHookCalls = 0;
+    const onNew = new IngestPayloadUseCase(db, accountId, Date.now, {
+      onNewMessages: () => {
+        newHookCalls++;
+        // use ERR_INVALID_ARG_TYPE (a code isRowFault returns true for!) to prove flushHooks sits outside try/catch
+        throw Object.assign(new TypeError("hook failed"), { code: "ERR_INVALID_ARG_TYPE" });
+      },
+    });
+    const mBatch = mapZaloMessage(userMsg("8000000000401", { content: "ok", ts: String(T0 + 800_000) }), "phone_sync", OWN_ID);
+    assert.throws(() => onNew.messagesBatchSkippingRefused([mBatch]), /hook failed/);
+    assert.equal(newHookCalls, 1, "batch hook is never retried as a single-row write");
+    assert.equal(count(db, "messages"), 1, "committed row stays stored");
+
+    let attachHookCalls = 0;
+    const onAttach = new IngestPayloadUseCase(db, accountId, Date.now, {
+      onAttachmentsStored: () => {
+        attachHookCalls++;
+        throw Object.assign(new Error("attach hook constraint-like"), { errcode: 3091 });
+      },
+    });
+    const mBad = { ...mapZaloMessage(MSG.text(), "phone_sync", OWN_ID), msgId: "8000000000402", ttl: 18446744073709552000 };
+    const mPhoto = { ...mapZaloMessage(MSG.photo(), "phone_sync", OWN_ID), msgId: "8000000000403", sentAt: T0 + 900_000 };
+    assert.throws(() => onAttach.messagesBatchSkippingRefused([mBad, mPhoto]), /attach hook constraint-like/);
+    assert.equal(attachHookCalls, 1, "single-row fallback hook is not swallowed as a row fault");
+    assert.equal(count(db, "messages"), 2);
   });
 });

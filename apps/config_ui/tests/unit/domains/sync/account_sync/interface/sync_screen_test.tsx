@@ -446,18 +446,18 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     expect(card?.textContent).toContain("Đã lưu 12/623 hội thoại; chạy lại để bổ sung phần còn thiếu");
   });
 
-  it("shows skipped messages and failed history parts notices when a pull completes, with Vietnamese detail labels", async () => {
+  it("shows failed history parts as Lỗi (never Xong) while completed pulls with skipped messages stay Xong, with Vietnamese detail labels (F2)", async () => {
     const fixture = setUp();
     fixture.fake.setPhoneSyncOutcome(MOCK_INSTANCE.primary, {
-      status: "done",
-      reason: null,
+      status: "error",
+      reason: "điện thoại không gửi được 2 phần lịch sử (mã 500) (đã lưu 45/45 hội thoại điện thoại đã gửi)",
       result: {
         phone_conversations: 45,
         phone_conversations_received: 45,
         phone_unresolved: 0,
         phone_messages_skipped: 3,
         phone_parts_failed: 2,
-        phone_stopped_because: null,
+        phone_stopped_because: "điện thoại không gửi được 2 phần lịch sử (mã 500) (đã lưu 45/45 hội thoại điện thoại đã gửi)",
         messages_new: 900,
         messages_updated: 5,
         api_calls: 7,
@@ -469,7 +469,10 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     await advanceFakeClock(2 * PHONE_STEP_MS + POLL_MS);
 
     const card = screen.getByRole("heading", { name: "Kéo lịch sử từ điện thoại" }).closest(".card");
-    expect(card?.querySelector(".pill")?.textContent).toBe("Xong");
+    expect(card?.querySelector(".pill")?.textContent).toBe("Lỗi");
+    expect(card?.querySelector(".pill")?.className).toContain("pill--bad");
+    expect(card?.textContent).not.toContain("Xong");
+    expect(card?.textContent).toContain("Đã lưu 45/45 hội thoại; chạy lại để bổ sung phần còn thiếu");
     expect(card?.textContent).toContain("Bỏ qua 3 tin không lưu được");
     expect(card?.textContent).toContain("Điện thoại không gửi được 2 phần lịch sử; phần còn lại đã lưu.");
 
@@ -481,7 +484,35 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     expect(items).toContain("phần lịch sử điện thoại lỗi: 2");
   });
 
-  it("shows legacy v0.1.1 stopped rows (normalized error and raw done with phone_sync error) as Lỗi with stored count, never Xong", async () => {
+  it("shows completed pull with skipped messages only as Xong with skipped notice", async () => {
+    const fixture = setUp();
+    fixture.fake.setPhoneSyncOutcome(MOCK_INSTANCE.primary, {
+      status: "done",
+      reason: null,
+      result: {
+        phone_conversations: 45,
+        phone_conversations_received: 45,
+        phone_unresolved: 0,
+        phone_messages_skipped: 3,
+        phone_parts_failed: 0,
+        phone_stopped_because: null,
+        messages_new: 900,
+        messages_updated: 5,
+        api_calls: 7,
+        errors: [],
+      },
+    });
+    await advanceFakeClock(0);
+    fireEvent.click(screen.getByRole("button", { name: "Kéo lịch sử từ điện thoại" }));
+    await advanceFakeClock(2 * PHONE_STEP_MS + POLL_MS);
+
+    const card = screen.getByRole("heading", { name: "Kéo lịch sử từ điện thoại" }).closest(".card");
+    expect(card?.querySelector(".pill")?.textContent).toBe("Xong");
+    expect(card?.textContent).toContain("Bỏ qua 3 tin không lưu được");
+    expect(card?.textContent).not.toContain("chạy lại để bổ sung phần còn thiếu");
+  });
+
+  it("shows legacy v0.1.1 stopped/partition-failed rows as Lỗi, hides partial phone banner when cloud-only error happened, and shows it on stopped phone runs", async () => {
     const now = Date.now();
     const { fake, apiClient } = createApiClientFixture({ syncRunMs: RUN_MS, phoneSyncStepMs: PHONE_STEP_MS });
     fake.setSyncData(MOCK_INSTANCE.primary, {
@@ -505,6 +536,44 @@ describe("SyncScreen (ADR-0007 §5)", () => {
           finished_at: now - 90_000,
           summary: { accountId: 1, phoneConversations: 50, phonePartsFailed: 1, apiCalls: 2, errors: ["phone sync partition p1: code 500"] },
           reason: "phone sync partition p1: code 500",
+          phone_sync: true,
+          phone_since_ms: 0,
+        },
+        {
+          id: 898,
+          kind: "sync",
+          status: "error",
+          started_at: now - 240_000,
+          finished_at: now - 210_000,
+          summary: {
+            accountId: 1,
+            phoneConversations: 45,
+            phoneConversationsReceived: 45,
+            phonePartsFailed: 0,
+            phoneStoppedBecause: null,
+            apiCalls: 4,
+            errors: ["group_history:g1: timeout"],
+          },
+          reason: "group_history:g1: timeout",
+          phone_sync: true,
+          phone_since_ms: 0,
+        },
+        {
+          id: 897,
+          kind: "sync",
+          status: "stopped",
+          started_at: now - 300_000,
+          finished_at: now - 270_000,
+          summary: {
+            accountId: 1,
+            phoneConversations: 2,
+            phoneConversationsReceived: 5,
+            phonePartsFailed: 0,
+            phoneStoppedBecause: "Đồng bộ từ điện thoại đã dừng giữa chừng (đã lưu 2/5 hội thoại điện thoại đã gửi)",
+            apiCalls: 2,
+            errors: [],
+          },
+          reason: "Đồng bộ từ điện thoại đã dừng giữa chừng (đã lưu 2/5 hội thoại điện thoại đã gửi)",
           phone_sync: true,
           phone_since_ms: 0,
         },
@@ -542,7 +611,7 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     await advanceFakeClock(0);
 
     const rows = [...document.querySelectorAll(".runs > .runs__item")];
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(5);
     const byText = (needle: string) => rows.find((r) => r.textContent?.includes(needle));
 
     const run901 = byText("#901");
@@ -558,7 +627,18 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     expect(req94?.textContent).toContain("Đã lưu 9 hội thoại; chạy lại để bổ sung phần còn thiếu");
 
     const run900 = byText("#900");
-    expect(run900?.querySelector(".pill")?.textContent).toBe("Xong");
+    expect(run900?.querySelector(".pill")?.textContent).toBe("Lỗi");
+    expect(run900?.querySelector(".pill")?.className).toContain("pill--bad");
+    expect(run900?.textContent).not.toContain("Xong");
     expect(run900?.textContent).toContain("Điện thoại không gửi được 1 phần lịch sử; phần còn lại đã lưu.");
+
+    const run898 = byText("#898");
+    expect(run898?.querySelector(".pill")?.textContent).toBe("Lỗi");
+    expect(run898?.textContent).toContain("group_history:g1: timeout");
+    expect(run898?.textContent).not.toContain("Đã lưu 45/45 hội thoại; chạy lại để bổ sung phần còn thiếu");
+
+    const run897 = byText("#897");
+    expect(run897?.querySelector(".pill")?.textContent).toBe("Đã dừng");
+    expect(run897?.textContent).toContain("Đã lưu 2/5 hội thoại; chạy lại để bổ sung phần còn thiếu");
   });
 });

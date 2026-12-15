@@ -127,7 +127,7 @@ export class IngestPayloadUseCase {
     Object.assign(this.counters, counters);
   }
 
-  message(m: Message): void {
+  private commitMessage(m: Message): void {
     const counters = { ...this.counters };
     try {
       transaction(this.db, () => this.writeMessage(m));
@@ -135,11 +135,9 @@ export class IngestPayloadUseCase {
       this.rollBackTally(counters);
       throw err;
     }
-    this.flushHooks();
   }
 
-  /** Many messages in one transaction (a history page). Returns how many were new. */
-  messagesBatch(list: Message[], afterWrite?: () => void): number {
+  private commitMessagesBatch(list: Message[], afterWrite?: () => void): number {
     const counters = { ...this.counters };
     try {
       transaction(this.db, () => {
@@ -150,36 +148,55 @@ export class IngestPayloadUseCase {
       this.rollBackTally(counters);
       throw err;
     }
-    this.flushHooks();
     return this.counters.messagesInserted - counters.messagesInserted;
+  }
+
+  message(m: Message): void {
+    this.commitMessage(m);
+    this.flushHooks();
+  }
+
+  /** Many messages in one transaction (a history page). Returns how many were new. */
+  messagesBatch(list: Message[], afterWrite?: () => void): number {
+    const inserted = this.commitMessagesBatch(list, afterWrite);
+    this.flushHooks();
+    return inserted;
   }
 
   /**
    * Phone sync's way to store a conversation: all its messages in one transaction, as messagesBatch does. When the
    * database refuses one message (a value SQLite cannot keep in its column: see DatabaseAdapter.isRowFault), nothing of
    * the batch is kept and the messages are written one by one instead, so exactly the refused ones are skipped; the
-   * rest are stored and counted as usual. A failure of the database itself (disk full, locked, corrupt) is not about a
-   * message: it is thrown at once, and ends the work. The skipped are reported by reason (SQLite's own text, which names
-   * a column and never a value), never by content.
+   * rest are stored and counted as usual. A failure of the database itself (disk full, locked, corrupt) or of a
+   * post-commit hook is not about a message: it is thrown at once without retrying, and ends the work. The skipped are
+   * reported by reason (SQLite's own text, which names a column and never a value), never by content.
    */
   messagesBatchSkippingRefused(list: Message[]): SkippedMessages {
     if (list.length === 0) return { count: 0, reasons: new Map() };
+    let batchCommitted = false;
     try {
-      this.messagesBatch(list);
-      return { count: 0, reasons: new Map() };
+      this.commitMessagesBatch(list);
+      batchCommitted = true;
     } catch (err) {
       if (!isRowFault(err)) throw err;
     }
+    if (batchCommitted) {
+      this.flushHooks();
+      return { count: 0, reasons: new Map() };
+    }
     const skipped: SkippedMessages = { count: 0, reasons: new Map() };
     for (const m of list) {
+      let committed = false;
       try {
-        this.message(m);
+        this.commitMessage(m);
+        committed = true;
       } catch (err) {
         if (!isRowFault(err)) throw err;
         const reason = describeRowFault(err);
         skipped.count++;
         skipped.reasons.set(reason, (skipped.reasons.get(reason) ?? 0) + 1);
       }
+      if (committed) this.flushHooks();
     }
     return skipped;
   }

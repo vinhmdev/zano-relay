@@ -42,14 +42,6 @@ describe("DatabaseAdapter.isRowFault and describeRowFault", () => {
     assert.equal(isRowFault(checkFail), true);
     assert.match(describeRowFault(checkFail), /CHECK constraint failed/);
 
-    const fkFail = catchError(() => db.prepare("INSERT INTO items (parent_id, code, n) VALUES (?, 'd', 1)").run(999));
-    assert.equal(isRowFault(fkFail), true);
-    assert.match(describeRowFault(fkFail), /FOREIGN KEY constraint failed/);
-
-    const uniqueFail = catchError(() => db.prepare("INSERT INTO items (parent_id, code, n) VALUES (1, 'a', 2)").run());
-    assert.equal(isRowFault(uniqueFail), true);
-    assert.match(describeRowFault(uniqueFail), /UNIQUE constraint failed/);
-
     const bindBool = catchError(() => db.prepare("INSERT INTO items (parent_id, code, n) VALUES (1, 'e', ?)").run(true as unknown as number));
     assert.equal(isRowFault(bindBool), true);
     assert.equal(describeRowFault(bindBool), "ERR_INVALID_ARG_TYPE");
@@ -64,6 +56,20 @@ describe("DatabaseAdapter.isRowFault and describeRowFault", () => {
     });
     assert.equal(isRowFault(readOutOfRange), true);
     assert.equal(describeRowFault(readOutOfRange), "ERR_OUT_OF_RANGE", "never leaks the value from err.message");
+
+    // structural/integrity errors (FK 787, UNIQUE 2067, PRIMARY KEY 1555, TRIGGER 1811) are NOT single-row value faults
+    const fkFail = catchError(() => db.prepare("INSERT INTO items (parent_id, code, n) VALUES (?, 'd', 1)").run(999));
+    assert.equal(isRowFault(fkFail), false);
+
+    const uniqueFail = catchError(() => db.prepare("INSERT INTO items (parent_id, code, n) VALUES (1, 'a', 2)").run());
+    assert.equal(isRowFault(uniqueFail), false);
+
+    const pkFail = catchError(() => db.prepare("INSERT INTO items (id, parent_id, code, n) VALUES (1, 1, 'pk', 2)").run());
+    assert.equal(isRowFault(pkFail), false);
+
+    db.exec("CREATE TRIGGER tr_abort BEFORE INSERT ON items WHEN NEW.code = 'trig' BEGIN SELECT RAISE(ABORT, 'trigger abort'); END;");
+    const triggerFail = catchError(() => db.prepare("INSERT INTO items (parent_id, code, n) VALUES (1, 'trig', 2)").run());
+    assert.equal(isRowFault(triggerFail), false);
     db.close();
   });
 

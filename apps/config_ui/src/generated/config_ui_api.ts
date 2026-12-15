@@ -2154,9 +2154,11 @@ export interface components {
         PhoneSyncRequest: {
             id: number;
             /**
-             * @description A pull that stopped before storing everything it received ends in `error` (with `reason` and partial counts
-             *     in `result`). Legacy v0.1.1 rows stored as `done` with `"phone_sync: ..."` in `result.errors` are normalized
-             *     on read to `error` with their reason without rewriting the stored row; partition errors alone keep `done`.
+             * @description A pull that stopped before storing everything it received — or whose phone failed to send any history
+             *     partition (`phone_parts_failed > 0`) — saves received conversations and ends in `error` (never `done`),
+             *     with `reason` and partial counts in `result`. Legacy v0.1.1 rows stored as `done` with `"phone_sync: ..."`
+             *     or `"phone sync partition ..."` in `result.errors` are normalized on read to `error` with their reason
+             *     without rewriting the stored row.
              * @enum {string}
              */
             status: "queued" | "running" | "done" | "error" | "cancelled";
@@ -2190,8 +2192,8 @@ export interface components {
             /**
              * @description The account's last requests that ended in `error` or `cancelled`, newest first, with their reason: one that
              *     never started a run (`run_id` null: the daemon did not pick it up, the listener was taken) shows only here.
-             *     Legacy v0.1.1 early-stopped rows normalized on read to `error` are included here, whereas pulls with only
-             *     partition errors keep `done` and are excluded. A request refused at POST (409) is not stored and is not listed.
+             *     Legacy v0.1.1 early-stopped or partition-failed rows normalized on read to `error` are included here.
+             *     A request refused at POST (409) is not stored and is not listed.
              */
             recent_requests: components["schemas"]["PhoneSyncRequest"][];
         };

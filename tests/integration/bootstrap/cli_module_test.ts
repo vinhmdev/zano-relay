@@ -19,7 +19,7 @@ import { ListenerLeaseRepository } from "../../../src/domains/sync/listener_leas
 import { ServePhoneSyncRequestsUseCase } from "../../../src/domains/sync/phone_sync_requests/index.ts";
 import { SyncRunRepository } from "../../../src/domains/sync/sync_runs/index.ts";
 import { SyncStateRepository } from "../../../src/domains/sync/sync_state/index.ts";
-import { FRIEND_A, MSG, reaction, undo } from "../../fixtures/zalo_payload_fixture.ts";
+import { FRIEND_A, MSG, reaction, T0, undo } from "../../fixtures/zalo_payload_fixture.ts";
 import { tempDir } from "../../support/database_fixture.ts";
 import { seedArchive } from "../../support/mcp_fixture.ts";
 import { isolatedHome, writeConfig as writeConfigAt } from "../../support/home_fixture.ts";
@@ -1043,6 +1043,24 @@ test("sync --phone-sync (direct, daemon-error, and legacy v0.1.1 daemon row) nev
     assert.doesNotMatch(out1, /Đồng bộ từ điện thoại xong/);
     assert.match(out1, /Đồng bộ CHƯA xong/);
     assert.match(out1, /Đồng bộ từ điện thoại DỪNG GIỮA CHỪNG/);
+
+    // 1b. Direct CLI sync --phone-sync where some conversations arrive but a partition fails (F2): stores conversations, exits 1
+    h1.out.length = 0;
+    h1.client.phone = {
+      errors: [{ partition: "p9", code: 500 }],
+      conversations: [{
+        threadId: FRIEND_A, type: 0, lastTs: T0, lastMsgId: "m-part", lastCliMsgId: "cli-m-part", respondedByMe: false, partition: "p1",
+        messages: [{ msgId: "m-part", cliMsgId: "cli-m-part", uidFrom: FRIEND_A, ts: T0, msgType: 1, status: 4, content: "ok" }],
+      }],
+    };
+    await assert.rejects(
+      () => h1.run(d1, "sync", "--phone-sync", "--since", "all"),
+      (err: unknown) => err instanceof Error && /Kéo từ điện thoại dừng giữa chừng/.test(err.message) && CliModule.exitCodeFor(err) === 1,
+    );
+    const out1b = h1.out.join("\n");
+    assert.doesNotMatch(out1b, /Đồng bộ xong:/);
+    assert.match(out1b, /Đồng bộ từ điện thoại DỪNG GIỮA CHỪNG/);
+    assert.match(out1b, /điện thoại không gửi được 1 phần lịch sử/);
 
     // 2. CLI sync --phone-sync queued for daemon when daemon stops early with partial counts
     const h2 = harness();

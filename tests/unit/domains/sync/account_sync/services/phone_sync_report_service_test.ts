@@ -63,6 +63,13 @@ describe("PhoneSyncReportService", () => {
     assert.match(withIssues, /bỏ qua 3 tin không lưu được/);
     assert.match(withIssues, /điện thoại không gửi được 2 phần lịch sử/);
 
+    const stoppedWithParts = PhoneSyncReportService.describeEnd(
+      PhoneSyncReportService.toResult(summary({ phonePartsFailed: 2, phoneStoppedBecause: "điện thoại không gửi được 2 phần lịch sử (mã 500) (đã lưu 12/623 hội thoại điện thoại đã gửi)" })),
+      "điện thoại không gửi được 2 phần lịch sử (mã 500) (đã lưu 12/623 hội thoại điện thoại đã gửi)",
+    );
+    assert.match(stoppedWithParts, /^Đồng bộ từ điện thoại DỪNG GIỮA CHỪNG: điện thoại không gửi được 2 phần lịch sử/);
+    assert.match(stoppedWithParts, /điện thoại không gửi được 2 phần lịch sử/);
+
     const stopped = PhoneSyncReportService.describeEnd(
       PhoneSyncReportService.toResult(summary({ phoneStoppedBecause: "mất kết nối" })),
       "mất kết nối",

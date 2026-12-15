@@ -78,19 +78,27 @@ function isBusyError(err: unknown): boolean {
   return code === 5 || code === 6;
 }
 
-/** SQLITE_CONSTRAINT (incl. extended codes such as the STRICT datatype 3091, NOT NULL, CHECK, FOREIGN KEY). */
-const SQLITE_CONSTRAINT = 19;
+/**
+ * Extended SQLite constraint errcodes caused solely by a single row's column value:
+ *   - 275  (SQLITE_CONSTRAINT_CHECK)
+ *   - 1299 (SQLITE_CONSTRAINT_NOTNULL)
+ *   - 3091 (SQLITE_CONSTRAINT_DATATYPE, STRICT table type mismatch)
+ * Structural/schema/integrity errors such as FOREIGN KEY (787), PRIMARY KEY (1555), TRIGGER (1811), and UNIQUE (2067)
+ * are intentionally excluded so they fail the run rather than being swallowed.
+ */
+const ROW_FAULT_SQLITE_CODES: ReadonlySet<number> = new Set([275, 1299, 3091]);
 /** What node:sqlite throws for a value it cannot bind (a Long object) or read back (an integer beyond 2^53 − 1). */
 const NODE_VALUE_CODES: ReadonlySet<string> = new Set(["ERR_INVALID_ARG_TYPE", "ERR_INVALID_ARG_VALUE", "ERR_OUT_OF_RANGE"]);
 
 /**
- * The error is about the one row being written, not about the database: a constraint refused it (STRICT datatype, NOT NULL,
- * CHECK, FOREIGN KEY), or node:sqlite could not bind or read one of its values. Writing the next row can succeed.
- * Everything else (disk full, locked, read-only, corrupt, I/O, a bug in our own code) is not, and must end the work.
+ * The error is about the one row being written, not about the database or schema: a single-row value constraint
+ * refused it (STRICT datatype, NOT NULL, CHECK), or node:sqlite could not bind or read one of its values. Writing the
+ * next row can succeed. Everything else (FOREIGN KEY, UNIQUE, PRIMARY KEY, TRIGGER, disk full, locked, read-only,
+ * corrupt, I/O, a bug in our own code) is not, and must end the work.
  */
 function isRowFault(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
-  if ("errcode" in err && typeof err.errcode === "number") return (err.errcode & 0xff) === SQLITE_CONSTRAINT;
+  if ("errcode" in err && typeof err.errcode === "number") return ROW_FAULT_SQLITE_CODES.has(err.errcode);
   return "code" in err && typeof err.code === "string" && NODE_VALUE_CODES.has(err.code);
 }
 

@@ -73,7 +73,6 @@ async function runWithin(ctx: McpToolContext, target: SyncTarget, maxPagesPerGro
   }
   const notes: string[] = [];
   if (outcome.s.phoneMessagesSkipped > 0) notes.push(SyncNowUseCase.describePhoneSkipped(outcome.s));
-  if (outcome.s.phonePartsFailed > 0) notes.push(`điện thoại không gửi được ${outcome.s.phonePartsFailed.toLocaleString("vi-VN")} phần lịch sử`);
   return ok({
     status: "done", ...summary,
     ...(notes.length > 0 ? { note: `${notes.join("; ")}; phần còn lại đã lưu.` } : {}),

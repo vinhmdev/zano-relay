@@ -295,7 +295,7 @@ test("early-stopped pulls (daemon and page) are stored as error with partial cou
   assert.deepEqual(stored2?.result, partial);
 });
 
-test("legacy v0.1.1 done rows with 'phone_sync: ' in result.errors normalize to error on read without rewriting DB; partition-error-only rows stay done", () => {
+test("legacy v0.1.1 done rows with 'phone_sync: ' or 'phone sync partition ' in result.errors normalize to error on read without rewriting DB; malformed JSON is safe (F7)", () => {
   const s = setup("daemon");
   const accountId = (s.db.prepare("SELECT id FROM accounts").get() as { id: number }).id;
   const ins = s.db.prepare(`INSERT INTO phone_sync_requests (account_id, since_ms, status, run_by, requested_at, started_at, finished_at, result_json, reason)
@@ -318,6 +318,8 @@ test("legacy v0.1.1 done rows with 'phone_sync: ' in result.errors normalize to 
   })) as { id: number }).id);
 
   const badJsonId = Number((ins.get(accountId, s.now() + 3, s.now() + 3, s.now() + 3, "{broken-json") as { id: number }).id);
+  const arrayJsonId = Number((ins.get(accountId, s.now() + 4, s.now() + 4, s.now() + 4, "[1,2,3]") as { id: number }).id);
+  const nonArrayErrorsId = Number((ins.get(accountId, s.now() + 5, s.now() + 5, s.now() + 5, JSON.stringify({ errors: "phone_sync: not array" })) as { id: number }).id);
 
   const legacy = GetPhoneSyncRequestUseCase.execute(s.db, legacyId);
   assert.equal(legacy?.status, "error");
@@ -328,11 +330,14 @@ test("legacy v0.1.1 done rows with 'phone_sync: ' in result.errors normalize to 
   assert.equal(raw.status, "done");
   assert.equal(raw.reason, null);
 
-  assert.equal(GetPhoneSyncRequestUseCase.execute(s.db, partitionOnlyId)?.status, "done");
-  assert.equal(GetPhoneSyncRequestUseCase.execute(s.db, partitionOnlyId)?.reason, null);
+  const partitionRow = GetPhoneSyncRequestUseCase.execute(s.db, partitionOnlyId);
+  assert.equal(partitionRow?.status, "error");
+  assert.match(partitionRow?.reason ?? "", /1 phần lịch sử.*đã lưu 50 hội thoại/);
   assert.equal(GetPhoneSyncRequestUseCase.execute(s.db, falsePositiveNoteId)?.status, "done");
   assert.equal(GetPhoneSyncRequestUseCase.execute(s.db, badJsonId)?.status, "done");
+  assert.equal(GetPhoneSyncRequestUseCase.execute(s.db, arrayJsonId)?.status, "done");
+  assert.equal(GetPhoneSyncRequestUseCase.execute(s.db, nonArrayErrorsId)?.status, "done");
 
   const failedIds = GetPhoneSyncRequestUseCase.list(s.db, { now: s.now }).recentFailed.map((r) => r.id);
-  assert.deepEqual(failedIds, [legacyId]);
+  assert.deepEqual(failedIds, [partitionOnlyId, legacyId]);
 });

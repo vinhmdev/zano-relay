@@ -319,6 +319,21 @@ describe("daemon", () => {
       assert.match(stopped.data.phone_stopped_because as string, /điện thoại không gửi được lịch sử/);
       assert.match(stopped.data.error as string, /dừng giữa chừng/);
 
+      // 1b. Partial history failure (conversations.length > 0 && errors.length > 0): stores conversations AND returns stopped_early (F2)
+      d.zalo.phone = {
+        errors: [{ partition: "p9", code: 500 }],
+        conversations: [{
+          threadId: FRIEND_A, type: 0, lastTs: T0, lastMsgId: "9000", lastCliMsgId: "9000", respondedByMe: false, partition: "p1",
+          messages: [{ msgId: "9000", cliMsgId: "9000", uidFrom: FRIEND_A, ts: T0, msgType: 1, status: 4, content: "kept" }],
+        }],
+      };
+      const partial = await callTool(c, "sync_from_phone", { since: "all" });
+      assert.equal(partial.isError, true);
+      assert.equal(partial.data.status, "stopped_early");
+      assert.equal(partial.data.phone_conversations, 1);
+      assert.equal(partial.data.phone_parts_failed, 1);
+      assert.match(partial.data.phone_stopped_because as string, /điện thoại không gửi được 1 phần lịch sử/);
+
       // 2. Completed pull with an unusable timestamp message: status="done" with skipped note
       d.zalo.phone = {
         errors: [],
