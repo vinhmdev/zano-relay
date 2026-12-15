@@ -79,8 +79,10 @@ const SUMMARY_LABELS: Record<string, string> = {
   groups: "nhóm",
   members: "thành viên nhóm",
   groupHistoryPages: "trang lịch sử nhóm",
-  phoneConversations: "hội thoại từ điện thoại",
-  phone_conversations: "hội thoại từ điện thoại",
+  phoneConversations: "hội thoại có tin đã lưu từ điện thoại",
+  phone_conversations: "hội thoại có tin đã lưu từ điện thoại",
+  phoneConversationsWithoutMessages: "hội thoại không có tin nào lưu được",
+  phone_conversations_without_messages: "hội thoại không có tin nào lưu được",
   phoneConversationsReceived: "hội thoại điện thoại gửi",
   phone_conversations_received: "hội thoại điện thoại gửi",
   phoneUnresolved: "hội thoại không xác định id",
@@ -216,6 +218,8 @@ type RecentEntry = { type: "run"; run: SyncRun; request: PhoneSyncRequest | null
 
 interface PhonePullNotes {
   stored: number;
+  /** conversations that arrived with nothing storable in them (0.9.2) */
+  withoutMessages: number;
   received: number;
   skipped: number;
   partsFailed: number;
@@ -243,6 +247,7 @@ function phonePullNotes(record: Record<string, unknown> | null | undefined): Pho
   const explicitStop = typeof rawStop === "string" && rawStop.trim() !== "" ? rawStop : null;
   return {
     stored: numField(record, "phone_conversations", "phoneConversations"),
+    withoutMessages: numField(record, "phone_conversations_without_messages", "phoneConversationsWithoutMessages"),
     received: numField(record, "phone_conversations_received", "phoneConversationsReceived"),
     skipped: numField(record, "phone_messages_skipped", "phoneMessagesSkipped"),
     partsFailed: numField(record, "phone_parts_failed", "phonePartsFailed"),
@@ -250,18 +255,34 @@ function phonePullNotes(record: Record<string, unknown> | null | undefined): Pho
   };
 }
 
-/** Explicit notices for an incomplete pull, skipped messages, or failed history partitions. */
-function PhonePullNotices({ status, notes }: { status: string; notes: PhonePullNotes }) {
-  const showPartial = status === "error" && (notes.received > 0 || notes.stored > 0);
-  if (!showPartial && notes.skipped === 0 && notes.partsFailed === 0) return null;
+/**
+ * What a stopped pull says in plain words: how far the storing got, and that a re-run fills in the rest. Counts are of
+ * conversations that have messages stored; those that arrived with nothing storable are said apart.
+ */
+function stoppedSentence(notes: PhonePullNotes): string {
+  const n = (value: number): string => value.toLocaleString("vi-VN");
+  const stored = notes.received > 0 ? `${n(notes.stored)}/${n(notes.received)}` : n(notes.stored);
+  const parts = [
+    "Lượt kéo từ điện thoại dừng giữa chừng.",
+    notes.received > 0 || notes.stored > 0 ? `Đã lưu tin của ${stored} hội thoại` : "",
+    notes.withoutMessages > 0 ? `${notes.received > 0 || notes.stored > 0 ? "; " : ""}${n(notes.withoutMessages)} hội thoại không có tin nào lưu được` : "",
+  ].filter((part) => part !== "");
+  const head = parts.length > 1 ? `${parts[0]} ${parts.slice(1).join("")}.` : parts[0];
+  return `${head} Chạy lại để bổ sung phần còn thiếu (tin đã lưu không bị lưu trùng).`;
+}
+
+/**
+ * Notices for an incomplete pull, skipped messages, or failed history partitions. A stopped pull says the plain sentence
+ * first and keeps its technical reason (SQLite's or Node's own words) one click away under "Chi tiết lý do dừng".
+ */
+function PhonePullNotices({ status, notes, reason = null }: { status: string; notes: PhonePullNotes; reason?: string | null }) {
+  const isStopped = status === "error";
+  if (!isStopped && notes.skipped === 0 && notes.partsFailed === 0) return null;
   return (
     <>
-      {showPartial && (
-        <p class="notice notice--warn small">
-          {notes.received > 0
-            ? `Đã lưu ${notes.stored.toLocaleString("vi-VN")}/${notes.received.toLocaleString("vi-VN")} hội thoại; chạy lại để bổ sung phần còn thiếu (tin đã lưu không bị lưu trùng).`
-            : `Đã lưu ${notes.stored.toLocaleString("vi-VN")} hội thoại; chạy lại để bổ sung phần còn thiếu (tin đã lưu không bị lưu trùng).`}
-        </p>
+      {isStopped && <p class="notice notice--warn small">{stoppedSentence(notes)}</p>}
+      {isStopped && reason !== null && reason !== "" && (
+        <DetailDisclosureScreen summary="Chi tiết lý do dừng" items={[{ label: "Lý do kỹ thuật", value: reason, isCode: false, copyLabel: "Sao chép lý do" }]} />
       )}
       {notes.skipped > 0 && (
         <p class="notice notice--warn small">
@@ -328,8 +349,8 @@ function RecentRunItem({ run, request }: { run: SyncRun; request: PhoneSyncReque
         </span>
       </div>
       {range !== null && <p class="muted small">{range}</p>}
-      {reason !== null && <p class={`${status === "done" ? "muted" : "text-bad"} small`}>{reason}</p>}
-      {hasPhoneDetail && <PhonePullNotices status={status} notes={notes} />}
+      {reason !== null && !(hasPhoneDetail && status === "error") && <p class={`${status === "done" ? "muted" : "text-bad"} small`}>{reason}</p>}
+      {hasPhoneDetail && <PhonePullNotices status={status} notes={notes} reason={reason} />}
       <SummaryList summary={run.summary} runLabel={`Mã lần chạy: #${run.id}`} />
     </li>
   );
@@ -349,8 +370,8 @@ function FailedPhoneRequestItem({ request }: { request: PhoneSyncRequest }) {
         <span class="muted small">{DateTimeFormatService.formatAt(request.requested_at)}</span>
       </div>
       {range !== null && <p class="muted small">{range}</p>}
-      {reason !== null && reason !== undefined && <p class="text-bad small">{reason}</p>}
-      <PhonePullNotices status={status} notes={notes} />
+      {reason !== null && reason !== undefined && status !== "error" && <p class="text-bad small">{reason}</p>}
+      <PhonePullNotices status={status} notes={notes} reason={reason ?? null} />
       <SummaryList summary={request.result ?? null} runLabel={`Mã yêu cầu: #${request.id}`} />
     </li>
   );
@@ -644,8 +665,8 @@ export function SyncScreen({ instance, syncApi, pollIntervalMs = 2000 }: SyncScr
                   )}
                 </div>
               )}
-              {effectivePhoneReason !== null && <p class="text-bad">{effectivePhoneReason}</p>}
-              {!isPhoneActiveNow && <PhonePullNotices status={effectivePhoneStatus} notes={phoneNotes} />}
+              {effectivePhoneReason !== null && (isPhoneActiveNow || effectivePhoneStatus !== "error") && <p class="text-bad">{effectivePhoneReason}</p>}
+              {!isPhoneActiveNow && <PhonePullNotices status={effectivePhoneStatus} notes={phoneNotes} reason={effectivePhoneReason} />}
             </div>
           )}
           {/* outside the live region above: opening Chi tiết is not read out as news (review b9d0863 #10) */}

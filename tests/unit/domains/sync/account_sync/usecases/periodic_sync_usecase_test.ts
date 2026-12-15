@@ -6,7 +6,7 @@ import { PeriodicSyncUseCase } from "../../../../../../src/domains/sync/account_
 import type { SyncTarget } from "../../../../../../src/domains/sync/account_sync/usecases/sync_now_usecase.ts";
 import { emptyIngestCounters } from "../../../../../../src/domains/sync/ingest/models/ingest_counters_model.ts";
 
-const summary = (): AccountSyncSummary => ({ accountId: 1, friends: 2, groups: 1, members: 3, groupHistoryPages: 1, phoneConversations: 0, phoneUnresolved: 0, phoneConversationsReceived: 0, phoneMessagesSkipped: 0, phonePartsFailed: 0, phoneStoppedBecause: null, apiCalls: 4, ingest: emptyIngestCounters(), errors: [] });
+const summary = (): AccountSyncSummary => ({ accountId: 1, friends: 2, groups: 1, members: 3, groupHistoryPages: 1, phoneConversations: 0, phoneConversationsWithoutMessages: 0, phoneUnresolved: 0, phoneConversationsReceived: 0, phoneMessagesSkipped: 0, phonePartsFailed: 0, phoneStoppedBecause: null, apiCalls: 4, ingest: emptyIngestCounters(), errors: [] });
 
 function harness(outcomes: Array<"ok" | "busy" | "fail">) {
   const planned: number[] = [];

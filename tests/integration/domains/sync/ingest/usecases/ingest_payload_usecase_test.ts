@@ -264,7 +264,7 @@ describe("new-message hook (webhook notifications)", () => {
     assert.equal(skipped.reasons.get("cannot store REAL value in INTEGER column messages.ttl"), 1);
     assert.equal(count(db, "messages"), 2);
     assert.equal(ingestor.counters.messagesInserted, 2, "counters restored after batch rollback");
-    assert.deepEqual(seenNew, [[`${FRIEND_A}:${m1.sentAt}`], [`${FRIEND_A}:${m3.sentAt}`]], "hooks fire once per committed row, never for the rolled-back batch");
+    assert.deepEqual(seenNew, [[`${FRIEND_A}:${m1.sentAt}`, `${FRIEND_A}:${m3.sentAt}`]], "one report after the one commit, the committed rows only, never the refused one or the rolled-back first try");
     assert.equal(seenAttach.length, 2, "attachment hooks match committed rows only");
 
     // non-row fault (SQLite trigger calling UDF / disk full) is rethrown at once and leaves no drifted counters/hooks
@@ -273,6 +273,42 @@ describe("new-message hook (webhook notifications)", () => {
     const m4 = mapZaloMessage(userMsg("8000000000299", { content: "fail-db", ts: String(T0 + 600_000) }), "phone_sync", OWN_ID);
     assert.throws(() => ingestor.messagesBatchSkippingRefused([m4]), /database or disk is full/);
     assert.equal(ingestor.counters.messagesInserted, 2);
-    assert.equal(seenNew.length, 2);
+    assert.equal(seenNew.length, 1);
+  });
+
+  test("an error thrown by a hook after the commit is never taken for a refused message: nothing is written again (F6)", () => {
+    const { db, accountId } = setup();
+    let calls = 0;
+    const ingestor = new IngestPayloadUseCase(db, accountId, Date.now, {
+      onNewMessages: () => {
+        calls++;
+        throw Object.assign(new Error("CHECK constraint failed: raised by a hook"), { errcode: 275 });
+      },
+    });
+    const m = mapZaloMessage(MSG.text(), "phone_sync", OWN_ID);
+    assert.throws(() => ingestor.messagesBatchSkippingRefused([m]), /raised by a hook/);
+    assert.equal(calls, 1, "the hook ran once: the batch was not tried again as if a row had been refused");
+    assert.equal(count(db, "messages"), 1, "what committed stays");
+    assert.equal(ingestor.counters.messagesInserted, 1);
+  });
+
+  test("a refused message rolls back alone: its counters, its new conversation and its pending hooks go with it, the others stay (F5)", () => {
+    const { db, accountId } = setup();
+    const seen: string[] = [];
+    const ingestor = new IngestPayloadUseCase(db, accountId, Date.now, { onNewMessages: (list) => seen.push(...list.map((x) => x.zaloThreadId)) });
+    db.function("fail_check", () => { throw Object.assign(new Error("CHECK constraint failed: simulated"), { errcode: 275 }); });
+    db.exec("CREATE TRIGGER tr_check BEFORE INSERT ON messages WHEN NEW.msg_id = '8000000000777' BEGIN SELECT fail_check(); END;");
+    const ok1 = mapZaloMessage(MSG.text(), "phone_sync", OWN_ID);
+    const bad = { ...mapZaloMessage(userMsg("8000000000777", { content: "bad", ts: String(T0 + 1_000) }), "phone_sync", OWN_ID), zaloThreadId: FRIEND_B };
+    const ok2 = mapZaloMessage(userMsg("8000000000778", { content: "ok", ts: String(T0 + 2_000) }), "phone_sync", OWN_ID);
+    const before = count(db, "conversations");
+    const skipped = ingestor.messagesBatchSkippingRefused([ok1, bad, ok2]);
+    assert.equal(skipped.count, 1);
+    assert.equal(ingestor.counters.messagesInserted, 2, "the refused message is not counted");
+    assert.equal(count(db, "messages"), 2);
+    assert.equal(count(db, "conversations", "zalo_thread_id = ?", FRIEND_B), 0, "the conversation made for the refused message is rolled back with it");
+    assert.ok(count(db, "conversations") >= before);
+    assert.ok(!seen.includes(FRIEND_B), "no hook for the refused message");
   });
 });
+

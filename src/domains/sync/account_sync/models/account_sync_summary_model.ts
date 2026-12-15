@@ -38,8 +38,10 @@ export interface AccountSyncSummary {
   groups: number;
   members: number;
   groupHistoryPages: number;
-  /** conversations of the phone pull that were stored (messages and all) */
+  /** conversations of the phone pull with their messages stored (at least one message stored, and no history part the phone failed to send) */
   phoneConversations: number;
+  /** conversations with an id that have no message in the archive after the pull: the phone sent none in the range, or every one was unusable or refused */
+  phoneConversationsWithoutMessages: number;
   /** conversations the phone sent that Zalo gave no id for: not stored */
   phoneUnresolved: number;
   /** conversations the phone sent, stored or not: the total `phoneConversations` is read against */

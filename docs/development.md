@@ -241,9 +241,25 @@ các tin còn lại và các hội thoại sau vẫn được lưu. Lỗi của 
 trong mã của ta thì **không** bị bỏ qua: lần kéo dừng với lỗi. Log chỉ ghi lý do (SQLite nêu bảng và cột, không nêu
 giá trị) và số lượng, không bao giờ ghi nội dung tin.
 
+Ba loại lỗi khi lưu, ba cách xử lý: (1) **lỗi của một giá trị** (kiểu STRICT, NOT NULL, CHECK, hay giá trị
+node:sqlite không ghi/đọc được) thì tin đó bị bỏ qua và đếm, lưu từng tin bằng một SAVEPOINT trong cùng một giao dịch
+của hội thoại; (2) **từ chối hàng loạt**: nếu mọi tin bị từ chối (từ 3 tin trở lên), hoặc từ 5 tin bị từ chối và chiếm
+từ 10 % số tin đã xét, thì đó là lỗi của lược đồ hay của mã ta, không phải dữ liệu lạ: lần kéo dừng với số đếm và lý do
+(`quá nhiều tin không lưu được (N/M tin): …`), một tin lạ trong lần kéo 3 tin vẫn là xong; (3) **mọi lỗi khác** (khóa
+ngoại, trùng khoá, trigger, đĩa đầy, bị khoá, hỏng) dừng ngay. Lý do dừng được che bí mật như nhau ở trang, CLI và MCP.
+Sau mỗi hội thoại, việc lưu nhường vòng lặp sự kiện một lượt rồi mới kiểm tra tín hiệu dừng và mất quyền giữ listener,
+nên SIGTERM, hủy từ trang hay mất lease có tác dụng giữa lúc đang lưu; mỗi hội thoại là một giao dịch đã xong, nên một
+tiến trình ghi khác chen vào giữa không làm hỏng việc lưu.
+
 **Kết quả báo đúng.** Lần kéo dừng giữa chừng (lỗi khi điện thoại gửi, lỗi cơ sở dữ liệu khi lưu, điện thoại không gửi
 được gì) không bao giờ báo xong: trang ghi yêu cầu `error` kèm `reason` và số đã lưu (`đã lưu 12/623 hội thoại`);
-CLI in `DỪNG GIỮA CHỪNG` và thoát mã 1; MCP `sync_from_phone` trả lỗi `status: "stopped_early"`. Lần kéo đi hết nhưng
+CLI in `DỪNG GIỮA CHỪNG` và thoát mã 1 (cả khi daemon báo `error` hay `cancelled`); MCP `sync_from_phone` trả lỗi
+`status: "stopped_early"`. Điện thoại không gửi được một số phần lịch sử cũng là dừng giữa chừng
+(`điện thoại không gửi được N phần lịch sử`), sau khi mọi thứ đã nhận được đều đã lưu. Số `đã lưu X/Y hội thoại` chỉ
+đếm hội thoại thật sự có tin trong kho; hội thoại đến nhưng không có tin nào lưu được (điện thoại không gửi tin, hay
+mọi tin đều không dùng được) đếm riêng (`phone_conversations_without_messages`). **Sau khi cập nhật bản này, khởi động
+lại tiến trình nền (nút ở trang cấu hình, hoặc `launchctl kickstart -k gui/$(id -u)/local.zano-relay.daemon`) trước khi
+kéo lại**: lượt kéo chạy trong tiến trình giữ listener, và tiến trình cũ vẫn chạy mã cũ. Lần kéo đi hết nhưng
 bỏ qua vài tin vẫn là xong, kèm số tin bỏ qua (`phone_messages_skipped`) ở trang (mục Chi tiết lần chạy), CLI và MCP
 (`note`). Không cần migration: `phone_sync_requests.result_json` và `reason` đã có. Yêu cầu cũ do v0.1.1 ghi `done`
 trong khi `result.errors` có `phone_sync: …` được hiện là `error` khi đọc (hàng không bị sửa).

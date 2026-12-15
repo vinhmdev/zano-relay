@@ -316,8 +316,9 @@ describe("daemon", () => {
       assert.equal(stopped.data.status, "stopped_early");
       assert.equal(stopped.data.phone_conversations, 0);
       assert.equal(stopped.data.phone_conversations_received, 0);
-      assert.match(stopped.data.phone_stopped_because as string, /điện thoại không gửi được lịch sử/);
+      assert.match(stopped.data.phone_stopped_because as string, /điện thoại không gửi được 1 phần lịch sử/);
       assert.match(stopped.data.error as string, /dừng giữa chừng/);
+      assert.equal(stopped.data.phone_conversations_without_messages, 0);
 
       // 2. Completed pull with an unusable timestamp message: status="done" with skipped note
       d.zalo.phone = {

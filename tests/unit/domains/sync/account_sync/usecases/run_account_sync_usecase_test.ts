@@ -28,6 +28,26 @@ class ZaloApiErrorLike extends Error {
   }
 }
 
+/** A trigger that refuses the inserted message the way the database does: by raising `error()` (with its errcode or code) when `when` holds. */
+function failOn(db: ReturnType<typeof memoryDb>, name: string, when: string, error: () => Error): void {
+  db.function(`fail_${name}`, () => { throw error(); });
+  db.exec(`CREATE TRIGGER tr_${name} BEFORE INSERT ON messages WHEN ${when} BEGIN SELECT fail_${name}(); END;`);
+}
+
+const checkFault = (): Error => Object.assign(new Error("CHECK constraint failed: simulated row fault"), { errcode: 275 });
+
+const phoneMsg = (n: number, id: string, ts: number = T0) => ({
+  msgId: id, cliMsgId: `cli-${id}`, uidFrom: `70010000000000${String(n).padStart(5, "0")}`, ts, msgType: 1, status: 4, content: `text-${id}`,
+});
+
+const phoneConv = (n: number, messages: ReturnType<typeof phoneMsg>[], partition = `p${n}`) => ({
+  threadId: `70010000000000${String(n).padStart(5, "0")}`, type: 0, lastTs: T0, lastMsgId: `last-${n}`, lastCliMsgId: `cli-last-${n}`, respondedByMe: false, partition, messages,
+});
+
+function runPhone(db: ReturnType<typeof memoryDb>, client: FakeZaloClient) {
+  return new RunAccountSyncUseCase(db, client, silentLogger, { delayMs: 1, contacts: false, groups: false, groupHistory: false, phoneSince: 0 }, { sleep: async () => {}, now: tickingClock() }).run();
+}
+
 describe("RunAccountSyncUseCase", () => {
   test("first run: account, friends, groups, members, conversations, full group history", async () => {
     const { db, client, svc } = make();
@@ -419,53 +439,199 @@ describe("RunAccountSyncUseCase", () => {
 
   test("phone sync isolates row faults and unusable timestamps, continuing all conversations and finishing as done with skipped count", async () => {
     const { db, client } = make();
-    // trigger a genuine SQLite constraint fault (errcode 1811, SQLITE_CONSTRAINT_TRIGGER) for one message in conv 2
-    db.exec(`
-      CREATE TRIGGER IF NOT EXISTS tr_test_row_fault
-      BEFORE INSERT ON messages WHEN NEW.msg_id = 'bad-row'
-      BEGIN
-        SELECT RAISE(ABORT, 'CHECK constraint failed: simulated row fault');
-      END;
-    `);
-    const mkMsg = (id: string, ts: number = T0) => ({
-      msgId: id, cliMsgId: `cli-${id}`, uidFrom: "7001000000000000011", ts, msgType: 1, status: 4, content: `text-${id}`,
-    });
+    // one value the table refuses (CHECK, errcode 275), as SQLite reports it, for one message of conv 2
+    failOn(db, "row_fault", "NEW.msg_id = 'bad-row'", checkFault);
     client.phone = {
-      errors: [{ partition: "p9", code: 500 }],
+      errors: [],
       conversations: [
-        { threadId: "7001000000000000011", type: 0, lastTs: T0, lastMsgId: "m1", lastCliMsgId: "cli-m1", respondedByMe: false, partition: "p1", messages: [mkMsg("m1")] },
-        { threadId: "7001000000000000012", type: 0, lastTs: T0, lastMsgId: "m2", lastCliMsgId: "cli-m2", respondedByMe: false, partition: "p2", messages: [mkMsg("bad-ts", 18446744073709552000), mkMsg("bad-row"), mkMsg("m2-ok")] },
-        { threadId: "7001000000000000013", type: 0, lastTs: T0, lastMsgId: "m3", lastCliMsgId: "cli-m3", respondedByMe: false, partition: "p3", messages: [mkMsg("m3")] },
+        phoneConv(1, [phoneMsg(1, "m1")]),
+        phoneConv(2, [phoneMsg(2, "bad-ts", 18446744073709552000), phoneMsg(2, "bad-row"), phoneMsg(2, "m2-ok")]),
+        phoneConv(3, [phoneMsg(3, "m3")]),
       ],
     };
-
-    const s = await new RunAccountSyncUseCase(db, client, silentLogger, {
-      delayMs: 1, contacts: false, groups: false, groupHistory: false, phoneSince: 0,
-    }, { sleep: async () => {}, now: tickingClock() }).run();
-
+    const s = await runPhone(db, client);
     assert.equal(s.phoneConversations, 3);
     assert.equal(s.phoneConversationsReceived, 3);
     assert.equal(s.phoneMessagesSkipped, 2);
-    assert.equal(s.phonePartsFailed, 1);
-    assert.equal(s.phoneStoppedBecause, null);
+    assert.equal(s.phonePartsFailed, 0);
+    assert.equal(s.phoneStoppedBecause, null, "2 odd messages in 5 are few: the pull is done");
     assert.equal(count(db, "messages", "source = 'phone_sync'"), 3);
     assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_state WHERE scope = 'phone_sync'").status, "done");
   });
 
-  test("phone sync finishes as done with skipped note in sync_runs when no partition error occurred", async () => {
+  test("one odd message in a 3-message pull is not a systematic refusal: the pull is done (F1)", async () => {
     const { db, client } = make();
-    const mkMsg = (id: string, ts: number = T0) => ({
-      msgId: id, cliMsgId: `cli-${id}`, uidFrom: "7001000000000000021", ts, msgType: 1, status: 4, content: `text-${id}`,
-    });
+    failOn(db, "row_fault", "NEW.msg_id = 'bad-row'", checkFault);
+    client.phone = { errors: [], conversations: [phoneConv(1, [phoneMsg(1, "bad-row"), phoneMsg(1, "ok-1"), phoneMsg(1, "ok-2")])] };
+    const s = await runPhone(db, client);
+    assert.equal(s.phoneMessagesSkipped, 1);
+    assert.equal(s.phoneStoppedBecause, null);
+    assert.equal(count(db, "messages", "source = 'phone_sync'"), 2);
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "done");
+  });
+
+  test("a pull in which every message is refused ends as an error with counts, never as done (F1)", async () => {
+    const { db, client } = make();
+    failOn(db, "row_fault", "1", checkFault);
+    client.phone = { errors: [], conversations: [phoneConv(1, [phoneMsg(1, "a")]), phoneConv(2, [phoneMsg(2, "b")]), phoneConv(3, [phoneMsg(3, "c")]), phoneConv(4, [phoneMsg(4, "d")])] };
+    const s = await runPhone(db, client);
+    assert.match(s.phoneStoppedBecause ?? "", /^quá nhiều tin không lưu được \(3\/3 tin\): CHECK constraint failed: simulated row fault ×3 /);
+    assert.equal(s.phoneConversations, 0);
+    assert.equal(s.phoneConversationsWithoutMessages, 3, "the three that were looked at had nothing storable; the fourth was not reached");
+    assert.equal(count(db, "messages", "source = 'phone_sync'"), 0);
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_state WHERE scope = 'phone_sync'").status, "error");
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "error");
+  });
+
+  test("our own bug that hits every message (ERR_INVALID_ARG_TYPE) stops the pull with its code (F1)", async () => {
+    const { db, client } = make();
+    failOn(db, "arg_type", "1", () => Object.assign(new TypeError("Provided value cannot be bound to SQLite parameter 3."), { code: "ERR_INVALID_ARG_TYPE" }));
+    client.phone = { errors: [], conversations: [phoneConv(1, [phoneMsg(1, "a"), phoneMsg(1, "b")]), phoneConv(2, [phoneMsg(2, "c")])] };
+    const s = await runPhone(db, client);
+    assert.match(s.phoneStoppedBecause ?? "", /quá nhiều tin không lưu được \(3\/3 tin\): ERR_INVALID_ARG_TYPE ×3/);
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "error");
+  });
+
+  test("a refusal that is not about one value (FOREIGN KEY) stops the pull with its reason and keeps what is stored (F1)", async () => {
+    const { db, client } = make();
+    failOn(db, "fk", "NEW.msg_id = 'fk-bad'", () => Object.assign(new Error("FOREIGN KEY constraint failed"), { errcode: 787 }));
+    client.phone = { errors: [], conversations: [phoneConv(1, [phoneMsg(1, "m1")]), phoneConv(2, [phoneMsg(2, "fk-bad")]), phoneConv(3, [phoneMsg(3, "m3")])] };
+    const s = await runPhone(db, client);
+    assert.equal(s.phoneMessagesSkipped, 0, "it is not skipped as an odd message");
+    assert.equal(s.phoneStoppedBecause, "FOREIGN KEY constraint failed (đã lưu tin của 1/3 hội thoại điện thoại đã gửi)");
+    assert.equal(count(db, "messages", "source = 'phone_sync'"), 1);
+  });
+
+  test("failed history parts make the pull an error after everything that arrived is stored, and the stored count is not inflated (F2)", async () => {
+    const { db, client } = make();
     client.phone = {
-      errors: [],
+      errors: [{ partition: "p9", code: 500 }],
       conversations: [
-        { threadId: "7001000000000000021", type: 0, lastTs: T0, lastMsgId: "m1", lastCliMsgId: "cli-m1", respondedByMe: false, partition: "p1", messages: [mkMsg("bad-ts", Number.NaN), mkMsg("m1")] },
+        phoneConv(1, [phoneMsg(1, "m1")]),
+        phoneConv(2, [phoneMsg(2, "m2")], "p9"),
+        phoneConv(3, [phoneMsg(3, "m3")]),
       ],
     };
-    const s = await new RunAccountSyncUseCase(db, client, silentLogger, {
-      delayMs: 1, contacts: false, groups: false, groupHistory: false, phoneSince: 0,
-    }, { sleep: async () => {}, now: tickingClock() }).run();
+    const s = await runPhone(db, client);
+    assert.equal(s.phonePartsFailed, 1);
+    assert.equal(s.phoneStoppedBecause, "điện thoại không gửi được 1 phần lịch sử (đã lưu tin của 2/3 hội thoại điện thoại đã gửi)");
+    assert.equal(count(db, "messages", "source = 'phone_sync'"), 3, "everything that arrived is stored before the pull ends");
+    assert.equal(s.phoneConversations, 2, "the conversation whose part failed is not counted as whole");
+    assert.equal(s.phoneConversationsWithoutMessages, 0);
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_state WHERE scope = 'phone_sync'").status, "error");
+    const run = one<{ status: string; error: string }>(db, "SELECT status, error FROM sync_runs WHERE command = 'sync'");
+    assert.equal(run.status, "error");
+    assert.match(run.error, /phone sync partition p9: code 500/);
+  });
+
+  test("conversations whose messages were all unusable are counted apart, never as stored (QA-F1)", async () => {
+    const { db, client } = make();
+    const good = Array.from({ length: 10 }, (_, i) => phoneConv(i + 1, [phoneMsg(i + 1, `g${i}`)]));
+    client.phone = {
+      errors: [],
+      conversations: [...good, phoneConv(11, [phoneMsg(11, "x1", Number.NaN), phoneMsg(11, "x2", Number.NaN)]), phoneConv(12, [])],
+    };
+    const s = await runPhone(db, client);
+    assert.equal(s.phoneStoppedBecause, null);
+    assert.equal(s.phoneConversationsReceived, 12);
+    assert.equal(s.phoneConversations, 10, "only conversations with a message in the archive");
+    assert.equal(s.phoneConversationsWithoutMessages, 2, "the one with only unusable messages, and the one with none");
+    assert.equal(s.phoneMessagesSkipped, 2);
+    assert.equal(count(db, "messages", "source = 'phone_sync'"), 10);
+  });
+
+  test("a stop raised from a timer while a large feed is being saved ends the pull stopped, keeps what is stored and never reports done (F3, QA-N2)", async () => {
+    const { db, client } = make();
+    client.phone = { errors: [], conversations: Array.from({ length: 4000 }, (_, i) => phoneConv(i + 1, [phoneMsg(i + 1, `m${i}`)])) };
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 25);
+    await assert.rejects(
+      () => new RunAccountSyncUseCase(db, client, silentLogger, { delayMs: 1, contacts: false, groups: false, groupHistory: false, phoneSince: 0 }, { sleep: async () => {}, signal: stop.signal }).run(),
+      /dừng giữa chừng/,
+    );
+    clearTimeout(timer);
+    const stored = count(db, "messages", "source = 'phone_sync'");
+    assert.ok(stored > 0 && stored < 4000, `partly stored, not all and not none: ${stored}`);
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "stopped");
+    assert.notEqual(one<{ status: string }>(db, "SELECT status FROM sync_state WHERE scope = 'phone_sync'").status, "done");
+  });
+
+  test("the loss of the listener lease while saving ends the pull as an error with that reason and keeps what is stored (F3)", async () => {
+    const { db, client } = make();
+    client.phone = { errors: [], conversations: Array.from({ length: 4000 }, (_, i) => phoneConv(i + 1, [phoneMsg(i + 1, `m${i}`)])) };
+    const running = new RunAccountSyncUseCase(db, client, silentLogger, {
+      delayMs: 1, contacts: false, groups: false, groupHistory: false, phoneSince: 0, leaseHeartbeatMs: 5,
+    }, { sleep: async () => {} }).run();
+    // another process takes the lease once the pull is storing
+    for (let i = 0; i < 2000 && count(db, "messages", "source = 'phone_sync'") === 0; i++) await new Promise((r) => setTimeout(r, 1));
+    db.prepare("UPDATE listener_leases SET holder_id = 'other-process', holder_kind = 'daemon'").run();
+    const s = await running;
+    const stored = count(db, "messages", "source = 'phone_sync'");
+    assert.ok(stored > 0 && stored < 4000, `partly stored: ${stored}`);
+    assert.match(s.phoneStoppedBecause ?? "", /^mất quyền giữ listener/);
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "error");
+  });
+
+  test("a writer that gets in between two conversations does not break the save (QA-N2)", async () => {
+    const { db, client } = make();
+    client.phone = { errors: [], conversations: Array.from({ length: 300 }, (_, i) => phoneConv(i + 1, [phoneMsg(i + 1, `m${i}`)])) };
+    let writes = 0;
+    const writer = setInterval(() => {
+      db.prepare("INSERT INTO sync_state (account_id, scope, status, updated_at) VALUES (1, ?, 'done', 1)").run(`other-writer-${writes++}`);
+    }, 1);
+    let s;
+    try {
+      s = await runPhone(db, client);
+    } finally {
+      clearInterval(writer);
+    }
+    assert.ok(writes > 0, "the writer really ran during the save");
+    assert.equal(s.phoneStoppedBecause, null);
+    assert.equal(s.phoneConversations, 300);
+    assert.equal(count(db, "messages", "source = 'phone_sync'"), 300);
+  });
+
+  test("a run row that stays locked is retried and closed with its counts, or left for the next start without hiding the pull's own result (QA-N1)", async () => {
+    const { db, client } = make();
+    let refusals = 2;
+    db.function("fail_busy", () => {
+      if (refusals-- > 0) throw Object.assign(new Error("database is locked"), { errcode: 5 });
+      return 0;
+    });
+    db.exec("CREATE TRIGGER tr_busy_end BEFORE UPDATE ON sync_runs WHEN NEW.status != 'running' AND fail_busy() = 1 BEGIN SELECT 1; END;");
+    client.phone = { errors: [], conversations: [phoneConv(1, [phoneMsg(1, "m1")])] };
+    const delays: number[] = [];
+    const s = await new RunAccountSyncUseCase(db, client, silentLogger, { delayMs: 1, contacts: false, groups: false, groupHistory: false, phoneSince: 0 }, {
+      sleep: async (ms) => { delays.push(ms); },
+    }).run();
+    assert.equal(s.phoneConversations, 1);
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "done", "closed after the retries");
+    assert.ok(delays.filter((d) => d >= 500).length >= 2, `it waited between the attempts: ${delays.join(",")}`);
+
+    // a database that stays locked: the pull's own result still comes back, and the row is left for the next start to settle
+    const stuck = make();
+    stuck.db.function("fail_busy2", () => { throw Object.assign(new Error("database is locked"), { errcode: 5 }); });
+    stuck.db.exec("CREATE TRIGGER tr_stuck_end BEFORE UPDATE ON sync_runs WHEN NEW.status != 'running' AND fail_busy2() = 1 BEGIN SELECT 1; END;");
+    stuck.db.exec("CREATE TRIGGER tr_stuck_state BEFORE UPDATE ON sync_state WHEN NEW.status = 'error' AND fail_busy2() = 1 BEGIN SELECT 1; END;");
+    stuck.client.phone = { errors: [{ partition: "p9", code: 500 }], conversations: [phoneConv(1, [phoneMsg(1, "m1")])] };
+    const s2 = await new RunAccountSyncUseCase(stuck.db, stuck.client, silentLogger, { delayMs: 1, contacts: false, groups: false, groupHistory: false, phoneSince: 0 }, { sleep: async () => {} }).run();
+    assert.match(s2.phoneStoppedBecause ?? "", /điện thoại không gửi được 1 phần lịch sử/);
+    assert.equal(s2.phoneConversations, 1, "the counts are the pull's, whatever the database let us write");
+    assert.equal(one<{ status: string }>(stuck.db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "running", "left for the next start to close");
+  });
+
+  test("a pull with no conversation and a failed part is an error too (F2)", async () => {
+    const { db, client } = make();
+    client.phone = { errors: [{ partition: "p0", code: 500 }], conversations: [] };
+    const s = await runPhone(db, client);
+    assert.match(s.phoneStoppedBecause ?? "", /điện thoại không gửi được 1 phần lịch sử/);
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "error");
+  });
+
+  test("phone sync finishes as done with skipped note in sync_runs when no partition error occurred", async () => {
+    const { db, client } = make();
+    client.phone = { errors: [], conversations: [phoneConv(1, [phoneMsg(1, "bad-ts", Number.NaN), phoneMsg(1, "m1"), phoneMsg(1, "m2"), phoneMsg(1, "m3")])] };
+    const s = await runPhone(db, client);
     assert.equal(s.phoneMessagesSkipped, 1);
     assert.equal(s.phoneStoppedBecause, null);
     const run = one<{ status: string; error: string }>(db, "SELECT status, error FROM sync_runs WHERE command = 'sync'");
@@ -473,48 +639,20 @@ describe("RunAccountSyncUseCase", () => {
     assert.match(run.error, /bỏ qua 1 tin không lưu được/);
   });
 
-  test("phone sync stops safely on non-row fault or all-failed partitions, recording phoneStoppedBecause and error state", async () => {
+  test("phone sync stops safely on a fault that is not one value's, recording phoneStoppedBecause and error state", async () => {
     const { db, client } = make();
-    db.function("fail_disk_full", () => { throw Object.assign(new Error("database or disk is full"), { errcode: 13 }); });
-    db.exec(`
-      CREATE TRIGGER tr_test_non_row_fault
-      BEFORE INSERT ON messages WHEN NEW.msg_id = 'stop-here'
-      BEGIN
-        SELECT fail_disk_full();
-      END;
-    `);
-    const mkMsg = (id: string) => ({
-      msgId: id, cliMsgId: `cli-${id}`, uidFrom: "7001000000000000031", ts: T0, msgType: 1, status: 4, content: `text-${id}`,
-    });
+    failOn(db, "disk_full", "NEW.msg_id = 'stop-here'", () => Object.assign(new Error("database or disk is full"), { errcode: 13 }));
     client.phone = {
       errors: [],
-      conversations: [
-        { threadId: "7001000000000000031", type: 0, lastTs: T0, lastMsgId: "m1", lastCliMsgId: "cli-m1", respondedByMe: false, partition: "p1", messages: [mkMsg("m1")] },
-        { threadId: "7001000000000000032", type: 0, lastTs: T0, lastMsgId: "m2", lastCliMsgId: "cli-m2", respondedByMe: false, partition: "p2", messages: [mkMsg("m2")] },
-        { threadId: "7001000000000000033", type: 0, lastTs: T0, lastMsgId: "stop-here", lastCliMsgId: "cli-m3", respondedByMe: false, partition: "p3", messages: [mkMsg("stop-here")] },
-        { threadId: "7001000000000000034", type: 0, lastTs: T0, lastMsgId: "m4", lastCliMsgId: "cli-m4", respondedByMe: false, partition: "p4", messages: [mkMsg("m4")] },
-      ],
+      conversations: [phoneConv(1, [phoneMsg(1, "m1")]), phoneConv(2, [phoneMsg(2, "m2")]), phoneConv(3, [phoneMsg(3, "stop-here")]), phoneConv(4, [phoneMsg(4, "m4")])],
     };
-
-    const s = await new RunAccountSyncUseCase(db, client, silentLogger, {
-      delayMs: 1, contacts: false, groups: false, groupHistory: false, phoneSince: 0,
-    }, { sleep: async () => {}, now: tickingClock() }).run();
-
+    const s = await runPhone(db, client);
     assert.equal(s.phoneConversations, 2);
     assert.equal(s.phoneConversationsReceived, 4);
-    assert.equal(s.phoneStoppedBecause, "database or disk is full (đã lưu 2/4 hội thoại điện thoại đã gửi)");
+    assert.equal(s.phoneStoppedBecause, "database or disk is full (đã lưu tin của 2/4 hội thoại điện thoại đã gửi)");
     assert.equal(count(db, "messages", "source = 'phone_sync'"), 2, "conversations before the DB failure are kept");
     assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_state WHERE scope = 'phone_sync'").status, "error");
     assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "error");
-
-    // 0 conversations with partition errors also stops as an error (never "done")
-    const empty = make();
-    empty.client.phone = { errors: [{ partition: "p0", code: 500 }], conversations: [] };
-    const s2 = await new RunAccountSyncUseCase(empty.db, empty.client, silentLogger, {
-      delayMs: 1, contacts: false, groups: false, groupHistory: false, phoneSince: 0,
-    }, { sleep: async () => {}, now: tickingClock() }).run();
-    assert.match(s2.phoneStoppedBecause ?? "", /điện thoại không gửi được lịch sử/);
-    assert.equal(one<{ status: string }>(empty.db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "error");
   });
 
   test("running the pull again fills in the conversations a failed pull left out, with no duplicates (half-filled database)", async () => {
@@ -552,7 +690,7 @@ describe("RunAccountSyncUseCase", () => {
 
   test("the log names how many messages were skipped and why, never a message's text or id", async () => {
     const { db, client } = make();
-    db.exec("CREATE TRIGGER tr_log_fault BEFORE INSERT ON messages WHEN NEW.msg_id = 'secret-id-777' BEGIN SELECT RAISE(ABORT, 'CHECK constraint failed: simulated'); END;");
+    failOn(db, "log_fault", "NEW.msg_id = 'secret-id-777'", () => Object.assign(new Error("CHECK constraint failed: simulated"), { errcode: 275 }));
     client.phone = {
       errors: [],
       conversations: [{
@@ -561,6 +699,8 @@ describe("RunAccountSyncUseCase", () => {
           { msgId: "secret-id-777", cliMsgId: "cli-777", uidFrom: "7001000000000000041", ts: T0, msgType: 1, status: 4, content: "mật khẩu ví là hoa-hồng-bí-mật" },
           { msgId: "fine-1", cliMsgId: "cli-1", uidFrom: "7001000000000000041", ts: Number.NaN, msgType: 1, status: 4, content: "tin có giờ hỏng hoa-hồng-bí-mật" },
           { msgId: "fine-2", cliMsgId: "cli-2", uidFrom: "7001000000000000041", ts: T0, msgType: 1, status: 4, content: "tin lành" },
+          { msgId: "fine-3", cliMsgId: "cli-3", uidFrom: "7001000000000000041", ts: T0, msgType: 1, status: 4, content: "tin lành nữa" },
+          { msgId: "fine-4", cliMsgId: "cli-4", uidFrom: "7001000000000000041", ts: T0, msgType: 1, status: 4, content: "tin lành nữa nữa" },
         ],
       }],
     };

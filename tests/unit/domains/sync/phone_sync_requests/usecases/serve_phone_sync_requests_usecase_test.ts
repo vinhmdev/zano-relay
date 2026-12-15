@@ -336,3 +336,24 @@ test("legacy v0.1.1 done rows with 'phone_sync: ' in result.errors normalize to 
   const failedIds = GetPhoneSyncRequestUseCase.list(s.db, { now: s.now }).recentFailed.map((r) => r.id);
   assert.deepEqual(failedIds, [legacyId]);
 });
+
+test("recentFailed never throws on a done row whose result is not the JSON we wrote, and lists exactly the rows that read as legacy stops (F7)", () => {
+  const s = setup("daemon");
+  const accountId = (s.db.prepare("SELECT id FROM accounts").get() as { id: number }).id;
+  const ins = s.db.prepare(`INSERT INTO phone_sync_requests (account_id, since_ms, status, run_by, requested_at, started_at, finished_at, result_json, reason)
+    VALUES (?, 0, 'done', 'daemon', ?, ?, ?, ?, NULL) RETURNING id`);
+  const rows: Array<[string | null, boolean]> = [
+    ["{bad", false], ["", false], ["5", false], ["[]", false], ['"phone_sync: x"', false], ['{"errors":"phone_sync: x"}', false],
+    ['{"errors":[1,null,{"a":1}]}', false], ["{errors:['phone_sync: x']}", false], [null, false], ['{"errors":[]}', false],
+    ['{"errors":["Phone_sync: x"]}', false], ['{"phone_conversations":"x"}', false], ['{"errors":null}', false],
+    ['{"errors":["phone sync partition p1: code 500","phone_sync: one","phone_sync: two"]}', true],
+    ['{"errors":["phone_sync: disk full"]}', true],
+  ];
+  const ids = rows.map(([json], i) => ({ id: Number((ins.get(accountId, s.now() + i, s.now() + i, s.now() + i, json) as { id: number }).id), isLegacy: rows[i]![1] }));
+  const listed = GetPhoneSyncRequestUseCase.list(s.db, { now: s.now }).recentFailed.map((r) => r.id).sort((a, b) => a - b);
+  assert.deepEqual(listed, ids.filter((r) => r.isLegacy).map((r) => r.id));
+  for (const r of ids) {
+    const got = GetPhoneSyncRequestUseCase.execute(s.db, r.id);
+    assert.equal(got?.status, r.isLegacy ? "error" : "done", `row ${r.id} reads the same as it is listed`);
+  }
+});

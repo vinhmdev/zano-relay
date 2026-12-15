@@ -107,11 +107,12 @@ export class PhoneSyncRequestRepository {
     return (this.db.prepare(`SELECT * FROM phone_sync_requests
       WHERE account_id = ? AND (
         status IN ('error', 'cancelled')
-        OR (
-          status = 'done' AND result_json IS NOT NULL AND json_valid(result_json)
-          AND json_type(result_json, '$.errors') = 'array'
-          AND EXISTS (SELECT 1 FROM json_each(result_json, '$.errors') WHERE typeof(value) = 'text' AND value GLOB ?)
-        )
+        OR (status = 'done' AND CASE
+          -- CASE evaluates in order (AND does not): json_type and json_each throw on malformed JSON
+          WHEN result_json IS NULL OR NOT json_valid(result_json) THEN 0
+          WHEN json_type(result_json, '$.errors') IS NOT 'array' THEN 0
+          ELSE EXISTS (SELECT 1 FROM json_each(result_json, '$.errors') WHERE typeof(value) = 'text' AND value GLOB ?)
+        END)
       )
       ORDER BY requested_at DESC, id DESC LIMIT ?`).all(accountId, `${LEGACY_STOP_PREFIX}*`, limit) as Row[]).map(toRequest);
   }

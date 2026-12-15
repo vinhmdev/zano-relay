@@ -155,33 +155,71 @@ export class IngestPayloadUseCase {
   }
 
   /**
-   * Phone sync's way to store a conversation: all its messages in one transaction, as messagesBatch does. When the
-   * database refuses one message (a value SQLite cannot keep in its column: see DatabaseAdapter.isRowFault), nothing of
-   * the batch is kept and the messages are written one by one instead, so exactly the refused ones are skipped; the
-   * rest are stored and counted as usual. A failure of the database itself (disk full, locked, corrupt) is not about a
-   * message: it is thrown at once, and ends the work. The skipped are reported by reason (SQLite's own text, which names
-   * a column and never a value), never by content.
+   * Phone sync's way to store a conversation: all its messages in one transaction, as messagesBatch does. When SQLite
+   * refuses one message's value (see DatabaseAdapter.isRowFault), nothing of the batch is kept and the conversation is
+   * written again in one transaction with a SAVEPOINT per message: a refused message is rolled back alone, with its
+   * counters and pending hooks, and skipped; the rest are stored. Any other error (a foreign key or unique key, disk full,
+   * locked, corrupt, a bug) is not about a message: it is thrown at once, and ends the work. The skipped are reported by
+   * reason (SQLite's own text, which names a column and never a value), never by content. Hooks run after the commit and
+   * their errors are never mistaken for a refusal.
    */
   messagesBatchSkippingRefused(list: Message[]): SkippedMessages {
-    if (list.length === 0) return { count: 0, reasons: new Map() };
+    const skipped: SkippedMessages = { count: 0, reasons: new Map() };
+    if (list.length === 0) return skipped;
+    const firstTry = this.writeCommitted(() => {
+      for (const m of list) this.writeMessage(m);
+    });
+    if (firstTry.ok) {
+      this.flushHooks();
+      return skipped;
+    }
+    if (!isRowFault(firstTry.error)) throw firstTry.error;
+    const second = this.writeCommitted(() => {
+      for (const m of list) this.writeMessageOrSkip(m, skipped);
+    });
+    if (!second.ok) {
+      // a skipped message was already rolled back alone; an error that gets here is not about a message
+      skipped.count = 0;
+      skipped.reasons.clear();
+      throw second.error;
+    }
+    this.flushHooks();
+    return skipped;
+  }
+
+  /** One transaction around `write`; its error is returned (counters and pending hooks rolled back), not thrown. */
+  private writeCommitted(write: () => void): { ok: true } | { ok: false; error: unknown } {
+    const counters = { ...this.counters };
     try {
-      this.messagesBatch(list);
-      return { count: 0, reasons: new Map() };
+      transaction(this.db, write);
+      return { ok: true };
+    } catch (error) {
+      this.rollBackTally(counters);
+      return { ok: false, error };
+    }
+  }
+
+  /** One message under its own SAVEPOINT inside the open transaction: a row fault undoes only that message. */
+  private writeMessageOrSkip(m: Message, skipped: SkippedMessages): void {
+    const counters = { ...this.counters };
+    const pendingAttachments = this.withNewAttachments.length;
+    const pendingMessages = this.newMessages.length;
+    this.db.exec("SAVEPOINT phone_message");
+    try {
+      this.writeMessage(m);
     } catch (err) {
       if (!isRowFault(err)) throw err;
+      this.db.exec("ROLLBACK TO phone_message");
+      this.db.exec("RELEASE phone_message");
+      Object.assign(this.counters, counters);
+      this.withNewAttachments.length = pendingAttachments;
+      this.newMessages.length = pendingMessages;
+      const reason = describeRowFault(err);
+      skipped.count++;
+      skipped.reasons.set(reason, (skipped.reasons.get(reason) ?? 0) + 1);
+      return;
     }
-    const skipped: SkippedMessages = { count: 0, reasons: new Map() };
-    for (const m of list) {
-      try {
-        this.message(m);
-      } catch (err) {
-        if (!isRowFault(err)) throw err;
-        const reason = describeRowFault(err);
-        skipped.count++;
-        skipped.reasons.set(reason, (skipped.reasons.get(reason) ?? 0) + 1);
-      }
-    }
-    return skipped;
+    this.db.exec("RELEASE phone_message");
   }
 
   reactions(list: Reaction[]): void {

@@ -127,13 +127,43 @@ failed with `cannot store REAL value in INTEGER column messages.ttl`, yet the re
   (`MessageMapper`: `sent_at`, `ttl`, mention `pos`/`len`/`type`, attachment size and dimensions). A message whose time
   is unusable is skipped; a mention whose position is unusable is dropped.
 - **Blast radius.** `IngestPayloadUseCase.messagesBatchSkippingRefused` writes a conversation in one transaction; if the
-  database refuses a row (`DatabaseAdapter.isRowFault`: a constraint, or a value node:sqlite cannot bind or read) it
-  writes that conversation's messages one by one and skips exactly the refused ones, counted in `phoneMessagesSkipped`
-  and logged by reason only. Any other error (disk full, locked, corrupt, a bug) still ends the pull as an error.
-  Counters of a rolled-back transaction are restored, so a retry never counts a message twice.
+  database refuses a row for its value (`DatabaseAdapter.isRowFault`: STRICT datatype, NOT NULL or CHECK, or a value
+  node:sqlite cannot bind or read) it writes the conversation again in one transaction with a SAVEPOINT per message and
+  skips exactly the refused ones, counted in `phoneMessagesSkipped` and logged by reason only; counters and pending
+  hooks of a refused message roll back with it. Any other error (foreign key, unique key, trigger, disk full, locked,
+  corrupt, a bug) is not about one message and ends the pull as an error. Hooks run after the commit and a hook error is
+  never taken for a refused row.
 - **Report.** `AccountSyncSummary.phoneStoppedBecause` is set when the pull ends before it was whole (including a phone
   that sent nothing but errors). The request is then `error` with `reason` and the partial `result` (contract
   config_ui_api 0.9.1); the CLI exits 1; MCP `sync_from_phone` answers an error result. A run that only skipped
   messages is `done` with the count. No migration: `result_json` and `reason` already exist, and a v0.1.1 listener
   keeps working. Rows a v0.1.1 listener wrote as `done` with a `phone_sync: …` entry in `result.errors` are shown as
   `error` on read (the stored row is not rewritten).
+
+### Round 1 of the review (same day, config_ui_api 0.9.2)
+
+An independent review and QA of the amendment above led to these changes; none needs a migration.
+
+- **A refusal that is everywhere is not odd data.** If every message is refused (3 or more), or 5 or more are refused and
+  they are at least 10 % of the messages looked at so far, the pull ends as `error` with the counts and the most frequent
+  reasons (`quá nhiều tin không lưu được (N/M tin): …`); one odd message in a 3-message pull, or a handful in thousands,
+  stays `done`. This also catches our own bug that hits every message (node's `ERR_INVALID_ARG_TYPE` for an undefined
+  value). The thresholds are in `PhoneSyncReportService`.
+- **A pull with failed history parts is incomplete.** After everything that arrived is stored, a pull whose phone failed to
+  send N parts ends `error` ("điện thoại không gửi được N phần lịch sử"), exits 1 and is `stopped_early` in MCP; the
+  `sync_runs` row agrees. Rows a v0.1.1 listener stored as `done` with only partition errors stay `done` on read.
+- **Counts say what is stored.** `phone_conversations` counts conversations with at least one message stored and no
+  failed part; `phone_conversations_without_messages` counts those that arrived with nothing storable.
+- **A stop is heard while saving.** The save loop yields to the event loop after each conversation, then checks the stop
+  signal and the lease-loss signal: a cancelled pull ends cancelled/stopped, a lost lease ends `error`, and what is stored
+  stays. Each conversation is an independent committed transaction, so a writer or a second process in between breaks
+  nothing; the lease still excludes a second pull.
+- **A locked database at the end.** `sync_runs` closing is retried on busy errors (4 retries with backoff); if the
+  database stays locked, the pull's own outcome is still returned and the row stays `running` until the next start closes
+  it as `error` (dead process, or no heartbeat for 5 minutes), as for a killed process. The `sync_state` write in the
+  failure path is guarded the same way.
+- **The reason is redacted at its source** (`SecretRedactionService.redactText`), so the page, CLI and MCP print the same
+  text. The page says the plain sentence first and keeps the technical reason under "Chi tiết lý do dừng".
+- **After updating, restart the background listener before pulling again**: the pull runs in the process that holds the
+  listener, and an old process runs the old code (see CHANGELOG and development.md).
+

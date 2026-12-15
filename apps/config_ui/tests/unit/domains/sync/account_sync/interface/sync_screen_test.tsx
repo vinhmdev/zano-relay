@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/preact";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SyncApiAdapter } from "../../../../../../src/domains/sync/account_sync/adapters/sync_api_adapter.ts";
 import { SyncScreen } from "../../../../../../src/domains/sync/account_sync/interface/sync_screen.tsx";
@@ -307,7 +307,7 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     await advanceFakeClock(2 * PHONE_STEP_MS + POLL_MS);
     const card = screen.getByRole("heading", { name: "Kéo lịch sử từ điện thoại" }).closest(".card");
     const counts = [...(card?.querySelectorAll("li") ?? [])].map((item) => item.textContent ?? "");
-    expect(counts).toContain("hội thoại từ điện thoại: 46");
+    expect(counts).toContain("hội thoại có tin đã lưu từ điện thoại: 46");
     expect(counts).toContain("hội thoại không xác định id: 2");
   });
 
@@ -339,7 +339,7 @@ describe("SyncScreen (ADR-0007 §5)", () => {
 
     // the main counts are shown; every count (API calls, reconnects…) is in Chi tiết, hidden until opened
     const items = screen.getAllByRole("listitem", { hidden: true }).map((item) => item.textContent ?? "");
-    for (const expected of ["bạn bè: 214", "thành viên nhóm: 1.342", "lời gọi API: 57", "tin mới: 642", "lần kết nối lại: 2", "hội thoại từ điện thoại: 46"]) {
+    for (const expected of ["bạn bè: 214", "thành viên nhóm: 1.342", "lời gọi API: 57", "tin mới: 642", "lần kết nối lại: 2", "hội thoại có tin đã lưu từ điện thoại: 46"]) {
       expect(items).toContain(expected);
     }
     const labels = items.filter((text) => /^[^:]+: [\d.]+$/.test(text)).map((text) => text.split(":")[0] ?? "");
@@ -399,8 +399,43 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     expect(pill?.textContent).toBe("Lỗi");
     expect(pill?.className).toContain("pill--bad");
     expect(card?.textContent).not.toContain("Xong");
-    expect(card?.textContent).toContain("lỗi kết nối (đã lưu 12/623 hội thoại điện thoại đã gửi)");
-    expect(card?.textContent).toContain("Đã lưu 12/623 hội thoại; chạy lại để bổ sung phần còn thiếu");
+    // plain Vietnamese first (QA-F2): the sentence, then the technical reason one click away under Chi tiết lý do dừng, never as the red line above it
+    const notice = card?.querySelector(".notice--warn");
+    expect(notice?.textContent).toBe("Lượt kéo từ điện thoại dừng giữa chừng. Đã lưu tin của 12/623 hội thoại. Chạy lại để bổ sung phần còn thiếu (tin đã lưu không bị lưu trùng).");
+    expect(card?.querySelector("p.text-bad")).toBeNull();
+    const panel = card?.querySelector(".disclosure__panel");
+    expect(panel?.hasAttribute("hidden")).toBe(true);
+    expect(panel?.textContent).toContain("lỗi kết nối (đã lưu 12/623 hội thoại điện thoại đã gửi)");
+    expect(notice && panel && (notice.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true);
+    fireEvent.click(within(card as HTMLElement).getByRole("button", { name: "Chi tiết lý do dừng" }));
+    expect(card?.querySelector(".disclosure__panel")?.hasAttribute("hidden")).toBe(false);
+  });
+
+  it("a stopped pull says how many conversations have messages stored and how many had nothing storable (QA-F1)", async () => {
+    const fixture = setUp();
+    fixture.fake.setPhoneSyncOutcome(MOCK_INSTANCE.primary, {
+      status: "error",
+      reason: "quá nhiều tin không lưu được (9/9 tin): CHECK constraint failed ×9",
+      result: {
+        phone_conversations: 480,
+        phone_conversations_without_messages: 160,
+        phone_conversations_received: 640,
+        phone_unresolved: 0,
+        phone_messages_skipped: 9,
+        phone_parts_failed: 0,
+        phone_stopped_because: "quá nhiều tin không lưu được (9/9 tin): CHECK constraint failed ×9",
+        messages_new: 1200,
+        messages_updated: 0,
+        api_calls: 19,
+        errors: ["phone_sync: quá nhiều tin không lưu được (9/9 tin): CHECK constraint failed ×9"],
+      },
+    });
+    await advanceFakeClock(0);
+    fireEvent.click(screen.getByRole("button", { name: "Kéo lịch sử từ điện thoại" }));
+    await advanceFakeClock(2 * PHONE_STEP_MS + POLL_MS);
+    const card = screen.getByRole("heading", { name: "Kéo lịch sử từ điện thoại" }).closest(".card");
+    expect(card?.querySelector(".notice--warn")?.textContent).toContain("Đã lưu tin của 480/640 hội thoại; 160 hội thoại không có tin nào lưu được.");
+    expect(card?.textContent).not.toContain("640/640");
   });
 
   it("shows skipped messages and failed history parts notices when a pull completes, with Vietnamese detail labels", async () => {
@@ -506,13 +541,13 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     expect(run901?.querySelector(".pill")?.textContent).toBe("Lỗi");
     expect(run901?.textContent).not.toContain("Xong");
     expect(run901?.textContent).toContain("đã lưu 12 hội thoại, bản cũ ghi nhầm là xong");
-    expect(run901?.textContent).toContain("Đã lưu 12 hội thoại; chạy lại để bổ sung phần còn thiếu");
+    expect(run901?.textContent).toContain("Đã lưu tin của 12 hội thoại. Chạy lại để bổ sung phần còn thiếu");
 
     const req94 = byText("#94");
     expect(req94?.querySelector(".pill")?.textContent).toBe("Lỗi");
     expect(req94?.textContent).not.toContain("Xong");
     expect(req94?.textContent).toContain("cannot store REAL value in INTEGER column messages.ttl");
-    expect(req94?.textContent).toContain("Đã lưu 9 hội thoại; chạy lại để bổ sung phần còn thiếu");
+    expect(req94?.textContent).toContain("Đã lưu tin của 9 hội thoại. Chạy lại để bổ sung phần còn thiếu");
 
     const run900 = byText("#900");
     expect(run900?.querySelector(".pill")?.textContent).toBe("Xong");

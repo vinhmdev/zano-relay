@@ -15,7 +15,7 @@ function catchError(fn: () => void): unknown {
 }
 
 describe("DatabaseAdapter.isRowFault and describeRowFault", () => {
-  test("classifies real node:sqlite constraint and parameter-bind/read errors as row faults", () => {
+  test("classifies a value-caused refusal (STRICT, NOT NULL, CHECK) and a bind/read error as a row fault, and a foreign key, unique, primary key or trigger error as not", () => {
     const db = new DatabaseSync(":memory:");
     db.exec(`
       PRAGMA foreign_keys = ON;
@@ -42,13 +42,21 @@ describe("DatabaseAdapter.isRowFault and describeRowFault", () => {
     assert.equal(isRowFault(checkFail), true);
     assert.match(describeRowFault(checkFail), /CHECK constraint failed/);
 
+    // a foreign key, a unique key, a primary key and a trigger cannot be caused by one message's value: they stop the work (F1)
     const fkFail = catchError(() => db.prepare("INSERT INTO items (parent_id, code, n) VALUES (?, 'd', 1)").run(999));
-    assert.equal(isRowFault(fkFail), true);
+    assert.equal(isRowFault(fkFail), false);
     assert.match(describeRowFault(fkFail), /FOREIGN KEY constraint failed/);
 
     const uniqueFail = catchError(() => db.prepare("INSERT INTO items (parent_id, code, n) VALUES (1, 'a', 2)").run());
-    assert.equal(isRowFault(uniqueFail), true);
+    assert.equal(isRowFault(uniqueFail), false);
     assert.match(describeRowFault(uniqueFail), /UNIQUE constraint failed/);
+
+    const pkFail = catchError(() => db.prepare("INSERT INTO items (id, parent_id, code, n) VALUES (1, 1, 'pk', 1)").run());
+    assert.equal(isRowFault(pkFail), false);
+
+    db.exec("CREATE TRIGGER refuse_t BEFORE INSERT ON items WHEN NEW.code = 'trig' BEGIN SELECT RAISE(ABORT, 'refused by trigger'); END;");
+    const triggerFail = catchError(() => db.prepare("INSERT INTO items (parent_id, code, n) VALUES (1, 'trig', 1)").run());
+    assert.equal(isRowFault(triggerFail), false);
 
     const bindBool = catchError(() => db.prepare("INSERT INTO items (parent_id, code, n) VALUES (1, 'e', ?)").run(true as unknown as number));
     assert.equal(isRowFault(bindBool), true);
