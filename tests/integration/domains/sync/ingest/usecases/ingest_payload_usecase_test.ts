@@ -243,4 +243,36 @@ describe("new-message hook (webhook notifications)", () => {
     assert.equal(seen.length, 1);
     assert.equal(seen[0]?.length, 1, "the rolled-back row was not carried over");
   });
+
+  test("messagesBatchSkippingRefused isolates a row fault without duplicate hooks or counter drift, and rethrows non-row faults", () => {
+    const { db, accountId } = setup();
+    const seenNew: string[][] = [];
+    const seenAttach: number[] = [];
+    const ingestor = new IngestPayloadUseCase(db, accountId, Date.now, {
+      onNewMessages: (list) => seenNew.push(list.map((x) => `${x.zaloThreadId}:${x.sentAt}`)),
+      onAttachmentsStored: (id) => seenAttach.push(id),
+    });
+
+    const m1 = mapZaloMessage(MSG.photo(), "phone_sync", OWN_ID);
+    const m2Bad = { ...mapZaloMessage(MSG.text(), "phone_sync", OWN_ID), msgId: "8000000000099", ttl: 18446744073709552000 };
+    const m3 = mapZaloMessage(userMsg("8000000000199", { content: "ok", ts: String(T0 + 500_000) }), "phone_sync", OWN_ID);
+    m3.attachments = [...m1.attachments];
+
+    assert.deepEqual(ingestor.messagesBatchSkippingRefused([]), { count: 0, reasons: new Map() });
+    const skipped = ingestor.messagesBatchSkippingRefused([m1, m2Bad, m3]);
+    assert.equal(skipped.count, 1);
+    assert.equal(skipped.reasons.get("cannot store REAL value in INTEGER column messages.ttl"), 1);
+    assert.equal(count(db, "messages"), 2);
+    assert.equal(ingestor.counters.messagesInserted, 2, "counters restored after batch rollback");
+    assert.deepEqual(seenNew, [[`${FRIEND_A}:${m1.sentAt}`], [`${FRIEND_A}:${m3.sentAt}`]], "hooks fire once per committed row, never for the rolled-back batch");
+    assert.equal(seenAttach.length, 2, "attachment hooks match committed rows only");
+
+    // non-row fault (SQLite trigger calling UDF / disk full) is rethrown at once and leaves no drifted counters/hooks
+    db.function("fail_non_row", () => { throw Object.assign(new Error("database or disk is full"), { errcode: 13 }); });
+    db.exec("CREATE TRIGGER tr_non_row BEFORE INSERT ON messages WHEN NEW.msg_id = '8000000000299' BEGIN SELECT fail_non_row(); END;");
+    const m4 = mapZaloMessage(userMsg("8000000000299", { content: "fail-db", ts: String(T0 + 600_000) }), "phone_sync", OWN_ID);
+    assert.throws(() => ingestor.messagesBatchSkippingRefused([m4]), /database or disk is full/);
+    assert.equal(ingestor.counters.messagesInserted, 2);
+    assert.equal(seenNew.length, 2);
+  });
 });

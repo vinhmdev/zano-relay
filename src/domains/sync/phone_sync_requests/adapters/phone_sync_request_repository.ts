@@ -20,12 +20,29 @@ function jsonObject(v: unknown): Record<string, unknown> | null {
   }
 }
 
+/**
+ * A listener of v0.1.1 closed a pull that stopped early as `done` (reason empty) and kept the cause in `result.errors` as
+ * "phone_sync: <message>". The row is not rewritten (a v0.1.1 listener may still be running and writes more of them);
+ * every read shows it as the error it was, with that message as its reason.
+ */
+const LEGACY_STOP_PREFIX = "phone_sync: ";
+
+function legacyStop(status: string, result: Record<string, unknown> | null): string | null {
+  if (status !== "done" || !Array.isArray(result?.errors)) return null;
+  const hit = (result.errors as unknown[]).find((e): e is string => typeof e === "string" && e.startsWith(LEGACY_STOP_PREFIX));
+  if (hit === undefined) return null;
+  const rawStored = Number(result.phone_conversations ?? 0);
+  const stored = Number.isFinite(rawStored) ? rawStored : 0;
+  return `${hit.slice(LEGACY_STOP_PREFIX.length)} (dừng giữa chừng; đã lưu ${stored.toLocaleString("vi-VN")} hội thoại, bản cũ ghi nhầm là xong; chạy lại để bổ sung)`;
+}
+
 function toRequest(r: Row): PhoneSyncRequest {
   const result = jsonObject(r.result_json);
+  const stopped = legacyStop(String(r.status), result);
   return {
-    id: Number(r.id), accountId: Number(r.account_id), sinceMs: Number(r.since_ms), status: String(r.status) as PhoneSyncRequestStatus,
+    id: Number(r.id), accountId: Number(r.account_id), sinceMs: Number(r.since_ms), status: (stopped === null ? String(r.status) : "error") as PhoneSyncRequestStatus,
     runBy: String(r.run_by) as PhoneSyncRunner, requestedAt: Number(r.requested_at), startedAt: num(r.started_at), finishedAt: num(r.finished_at),
-    pid: num(r.pid), result, reason: typeof r.reason === "string" ? r.reason : null,
+    pid: num(r.pid), result, reason: stopped ?? (typeof r.reason === "string" ? r.reason : null),
     progress: jsonObject(r.progress_json) as PhoneSyncProgress | null, runId: num(r.run_id),
   };
 }
@@ -82,12 +99,21 @@ export class PhoneSyncRequestRepository {
 
   /**
    * The account's last requests that ended in 'error' or 'cancelled', newest first, so the page lists them with their
-   * reason (QA df55bfe #4); a request refused at POST is never stored.
+   * reason (QA df55bfe #4); a request refused at POST is never stored. A `done` one that a v0.1.1 listener closed after
+   * the pull stopped early (see legacyStop) is listed too, as the error it was.
    */
   recentFailed(accountId: number, limit = 10): PhoneSyncRequest[] {
     this.expireStale();
-    return (this.db.prepare(`SELECT * FROM phone_sync_requests WHERE account_id = ? AND status IN ('error', 'cancelled')
-      ORDER BY requested_at DESC, id DESC LIMIT ?`).all(accountId, limit) as Row[]).map(toRequest);
+    return (this.db.prepare(`SELECT * FROM phone_sync_requests
+      WHERE account_id = ? AND (
+        status IN ('error', 'cancelled')
+        OR (
+          status = 'done' AND result_json IS NOT NULL AND json_valid(result_json)
+          AND json_type(result_json, '$.errors') = 'array'
+          AND EXISTS (SELECT 1 FROM json_each(result_json, '$.errors') WHERE typeof(value) = 'text' AND value GLOB ?)
+        )
+      )
+      ORDER BY requested_at DESC, id DESC LIMIT ?`).all(accountId, `${LEGACY_STOP_PREFIX}*`, limit) as Row[]).map(toRequest);
   }
 
   /** The sync run a request started (the page then shows the two as one). */

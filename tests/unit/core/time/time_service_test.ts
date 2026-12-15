@@ -62,3 +62,34 @@ test("describeRange: all history, a whole number of days back with its local sta
   assert.equal(describeRange(asked - 7 * 86_400_000 - 20_000, asked + 10_000), "7 ngày (từ 03/12/2026 17:22)", "a few seconds off is still 7 days");
   assert.equal(describeRange(new Date(2025, 0, 1).getTime(), asked), "từ 01/01/2025 00:00");
 });
+
+test("toInt: accepts safe integers, bigints and numeric strings, and turns unsafe/unusable values (incl. 2^64-1) into null", () => {
+  const { toInt } = TimeService;
+  assert.equal(toInt(0), 0);
+  assert.equal(Object.is(toInt(-0), 0), true, "-0 is normalized to +0");
+  assert.equal(toInt(42), 42);
+  assert.equal(toInt(-42.9), -42, "fraction truncated toward zero");
+  assert.equal(toInt(42.9), 42);
+  assert.equal(toInt(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER);
+  assert.equal(toInt(Number.MIN_SAFE_INTEGER), Number.MIN_SAFE_INTEGER);
+  assert.equal(toInt(Number.MAX_SAFE_INTEGER + 1), null, "2^53 is unsafe");
+  assert.equal(toInt(Number.MIN_SAFE_INTEGER - 1), null, "-2^53 is unsafe");
+  assert.equal(toInt(Number((1n << 64n) - 1n)), null, "2^64 - 1 decoded by zca-js as 18446744073709552000 is null");
+
+  assert.equal(toInt(0n), 0);
+  assert.equal(toInt(BigInt(Number.MAX_SAFE_INTEGER)), Number.MAX_SAFE_INTEGER);
+  assert.equal(toInt(BigInt(Number.MIN_SAFE_INTEGER)), Number.MIN_SAFE_INTEGER);
+  assert.equal(toInt(BigInt(Number.MAX_SAFE_INTEGER) + 1n), null);
+  assert.equal(toInt((1n << 64n) - 1n), null);
+
+  assert.equal(toInt(" 123 "), 123);
+  assert.equal(toInt("-99.7"), -99);
+  assert.equal(toInt("-0"), 0);
+  assert.equal(Object.is(toInt("-0"), 0), true);
+  assert.equal(toInt("9007199254740991"), Number.MAX_SAFE_INTEGER);
+  assert.equal(toInt("9007199254740992"), null);
+
+  for (const bad of ["", "   ", "NaN", "Infinity", "abc", NaN, Infinity, -Infinity, true, false, null, undefined, { low: 1, high: 0 }, [], [1]]) {
+    assert.equal(toInt(bad), null, `expected null for ${typeof bad === "object" ? JSON.stringify(bad) : String(bad)}`);
+  }
+});

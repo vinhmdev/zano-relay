@@ -14,7 +14,7 @@ export type PhoneSyncRunOverListener = (sinceMs: number, onProgress: (progress: 
 
 /**
  * The daemon's side of ADR-0007 §5: while it holds the listener lease it polls `phone_sync_requests`, takes the oldest
- * queued request and runs it with its own listener, writing running → done / error. When another sync of the account
+ * queued request and runs it with its own listener, writing running → done / error (error also when the pull stopped before it was whole). When another sync of the account
  * is running (the periodic sync), the request goes back to the queue and is tried again on the next poll, until the
  * 60 s pick-up limit closes it.
  */
@@ -43,6 +43,8 @@ export class ServePhoneSyncRequestsUseCase {
     try {
       const outcome = await this.run(request.sinceMs, (progress) => this.requests.setProgress(request.id, progress), (runId) => this.requests.setRunId(request.id, runId));
       if (outcome.status === "busy") this.requests.requeue(request.id);
+      // a pull that stopped early is closed as an error, with its reason and the counts of what was stored before it stopped
+      else if (outcome.status === "error") this.requests.finish(request.id, "error", outcome.result, SecretRedactionService.redactText(outcome.stoppedBecause ?? "dừng giữa chừng"));
       else this.requests.finish(request.id, "done", outcome.result, null);
     } catch (err) {
       const reason = SecretRedactionService.redactText((err as Error).message);

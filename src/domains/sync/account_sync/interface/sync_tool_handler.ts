@@ -27,6 +27,8 @@ function isAboutHiddenGroup(text: string, hidden: ReadonlySet<string>): boolean 
 
 const describeSummary = (s: AccountSyncSummary, hidden: ReadonlySet<string>): Record<string, unknown> => ({
   friends: s.friends, groups: s.groups, members: s.members, group_history_pages: s.groupHistoryPages, phone_conversations: s.phoneConversations,
+  // a phone pull says how much of what the phone sent is stored, how many messages were skipped, and why it stopped when it did
+  phone_conversations_received: s.phoneConversationsReceived, phone_messages_skipped: s.phoneMessagesSkipped, phone_parts_failed: s.phonePartsFailed,
   messages_new: s.ingest.messagesInserted, messages_updated: s.ingest.messagesUpdated, api_calls: s.apiCalls,
   errors: s.errors.filter((e) => !isAboutHiddenGroup(e, hidden)),
 });
@@ -63,7 +65,19 @@ async function runWithin(ctx: McpToolContext, target: SyncTarget, maxPagesPerGro
     const err = outcome.err as Error;
     return fail(err.message, err instanceof AccountSyncBusyError ? { busy: true } : {});
   }
-  return ok({ status: "done", ...describeSummary(outcome.s, ctx.hiddenZaloThreadIds?.() ?? new Set<string>()) });
+  const summary = describeSummary(outcome.s, ctx.hiddenZaloThreadIds?.() ?? new Set<string>());
+  // a phone pull that stopped before it was whole is an error result, never "done": what is stored stays, a new pull fills in the rest
+  if (outcome.s.phoneStoppedBecause !== null) {
+    return fail(`Kéo từ điện thoại dừng giữa chừng: ${outcome.s.phoneStoppedBecause}. Chạy sync_from_phone lại để bổ sung phần còn thiếu (tin đã lưu không bị lưu trùng).`,
+      { status: "stopped_early", phone_stopped_because: outcome.s.phoneStoppedBecause, ...summary });
+  }
+  const notes: string[] = [];
+  if (outcome.s.phoneMessagesSkipped > 0) notes.push(SyncNowUseCase.describePhoneSkipped(outcome.s));
+  if (outcome.s.phonePartsFailed > 0) notes.push(`điện thoại không gửi được ${outcome.s.phonePartsFailed.toLocaleString("vi-VN")} phần lịch sử`);
+  return ok({
+    status: "done", ...summary,
+    ...(notes.length > 0 ? { note: `${notes.join("; ")}; phần còn lại đã lưu.` } : {}),
+  });
 }
 
 /** A CLI command for this process's instance (`--instance <name>` for a named one). */

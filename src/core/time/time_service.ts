@@ -79,10 +79,27 @@ function describeRange(sinceMs: number, askedAt: number): string {
   return whole >= 1 && Math.abs(days - whole) * 86_400_000 < 60_000 ? `${whole} ngày (từ ${at})` : `từ ${at}`;
 }
 
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
+
+/**
+ * A value from a Zalo payload as an integer that is safe to keep in a STRICT INTEGER column, or null when it is not one.
+ * A number, a bigint or a numeric string is accepted; a fraction is cut toward zero; NaN, an infinity, an empty string,
+ * a boolean, an object (a Long) and anything beyond ±(2^53 − 1) give null. node:sqlite stores such a number as a REAL
+ * (refused by a STRICT INTEGER column) or as an integer it cannot read back, so it must never reach a statement.
+ * zca-js decodes a protobuf varint of kind "number" as `Number(unsigned 64-bit)`: a −1 the phone wrote as 2^64 − 1
+ * arrives here as 1.8446744073709552e19.
+ */
 function toInt(value: unknown): number | null {
-  if (value === null || value === undefined || value === "") return null;
-  const n = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(n) ? Math.trunc(n) : null;
+  let n: number;
+  if (typeof value === "number") n = value;
+  else if (typeof value === "bigint") return value >= MIN_SAFE_BIGINT && value <= MAX_SAFE_BIGINT ? Number(value) : null;
+  else if (typeof value === "string" && value.trim() !== "") n = Number(value);
+  else return null;
+  if (!Number.isFinite(n)) return null;
+  const whole = Math.trunc(n);
+  if (!Number.isSafeInteger(whole)) return null;
+  return whole === 0 ? 0 : whole;
 }
 
 function iso(ms: number | null | undefined): string {

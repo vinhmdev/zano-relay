@@ -393,7 +393,7 @@ gồm thời điểm nhận: nhận lại sẽ thành dòng mới (`zalo_event_m
 Khoá `(account_id, scope)`. Checkpoint (giá trị chạy tiếp) nằm ở cột `cursor_json` (tên cũ, KV-04). Scope dùng:
 `profile`, `friends`, `groups` (checkpoint `{lastGroupId}` — id nhóm cuối cùng đã lưu; nhóm được xử lý theo thứ tự id nên
 lần sau chạy tiếp từ nhóm sau nó, nhóm mới vào/rời giữa chừng không làm lệch vị trí), `group_history:<groupId>`,
-`phone_sync` (`{from, completedAt}`), `listen` (`{connectedAt}`).
+`phone_sync` (`{from, completedAt, messagesSkipped}`), `listen` (`{connectedAt}`).
 
 Checkpoint `group_history:<groupId>`:
 
@@ -512,7 +512,7 @@ heartbeat được tiến trình khác chiếm lại.
 Kéo từ điện thoại cần listener web duy nhất của tài khoản, nên tiến trình đang giữ listener phải chạy nó
 ([ADR-0007](decisions/ADR-0007-local-config-ui-and-send-policy.md) §5). Khi daemon giữ `listener_leases`, giao diện chỉ
 chèn một dòng `queued` (`run_by = 'daemon'`); daemon xem bảng mỗi 3 giây, nhận dòng cũ nhất (`running`, `pid`,
-`started_at`) rồi ghi `done` + `result_json` hoặc `error` + `reason`. Khi không ai giữ listener, giao diện tự chạy
+`started_at`) rồi ghi `done` + `result_json` hoặc `error` + `reason`. Nếu lần kéo dừng giữa chừng sau khi đã lưu được một phần (dù gặp lỗi nghiêm trọng ở giữa hay điện thoại không gửi được gì), dòng luôn ghi `error` (không bao giờ `done`) kèm `reason` và số liệu đã lưu trong `result_json`; dữ liệu cũ từ v0.1.1 từng ghi nhầm `done` với lỗi tiền tố `"phone_sync: "` trong `result_json.errors` được chuẩn hoá khi đọc thành `error` kèm lý do mà không sửa trực tiếp hàng cũ (chỉ lỗi từng phần không làm dừng lượt thì giữ `done`). Khi không ai giữ listener, giao diện tự chạy
 (`run_by = 'ui'`, giữ lease trong lúc chạy như `sync --phone-sync`). Đang có `listen` hay phone sync khác thì bị từ chối.
 Mỗi tài khoản tối đa một dòng `queued`/`running` (partial unique index). Dòng `queued` quá 60 giây chưa được nhận, hoặc
 `running` mà PID đã chết, thành `error` ở lần đọc/ghi kế tiếp. Daemon đang bận periodic sync thì trả dòng về `queued`.

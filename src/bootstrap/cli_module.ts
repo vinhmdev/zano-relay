@@ -21,7 +21,7 @@ import { SendPolicyHandler } from "../domains/messaging/send_policies/index.ts";
 import { DiscardBlockedDraftsUseCase } from "../domains/messaging/drafts/index.ts";
 import { PingTargetHandler, RunWebhookUseCase, WebhookHandler } from "../domains/notification/webhook/index.ts";
 import { StatsHandler } from "../domains/reporting/stats/index.ts";
-import { AccountSyncHandler, type PhoneSyncByDaemon } from "../domains/sync/account_sync/index.ts";
+import { AccountSyncHandler, PhoneSyncReportService, type PhoneSyncByDaemon } from "../domains/sync/account_sync/index.ts";
 import { RunPhoneSyncByDaemonUseCase } from "../domains/sync/phone_sync_requests/index.ts";
 import { EXIT_LISTEN_BLOCKED, ListenerHandler, type ListenerCompanionFactory } from "../domains/sync/listener/index.ts";
 import { AppConfig, ConfigError, type ResolvedConfig } from "../shared/config/app_config.ts";
@@ -104,14 +104,10 @@ function phoneSyncByDaemon(deps: CliDeps): PhoneSyncByDaemon {
       const off = deps.onSignal(() => stop.abort());
       try {
         const r = await new RunPhoneSyncByDaemonUseCase(db, deps.sleep ? { sleep: deps.sleep } : {}).execute(sinceMs, stop.signal);
-        if (r.status === "done") {
-          const count = (key: string): number => Number(r.result?.[key] ?? 0);
-          // conversations Zalo gave no id are counted apart, as `sync --phone-sync` prints them here (QA df55bfe #6)
-          const unresolved = count("phone_unresolved");
-          return [`Đồng bộ từ điện thoại xong (tiến trình nền): hội thoại ${count("phone_conversations")}${unresolved ? ` (không xác định id: ${unresolved})` : ""}, `
-            + `tin mới ${count("messages_new")}, tin cập nhật ${count("messages_updated")}.`];
-        }
-        if (r.status === "error" || r.status === "cancelled") return [`Đồng bộ từ điện thoại không xong: ${r.reason ?? r.status}.`];
+        if (r.status === "done") return [PhoneSyncReportService.describeEnd(r.result, null, " (tiến trình nền)")];
+        // a pull the daemon stopped early ends this command as a failure (exit 1), with what was stored before it stopped
+        if (r.status === "error" && r.result !== null && r.reason !== null) throw new Error(PhoneSyncReportService.describeEnd(r.result, r.reason, " (tiến trình nền)"));
+        if (r.status === "error" || r.status === "cancelled") throw new Error(`Đồng bộ từ điện thoại không xong: ${r.reason ?? r.status}.`);
         return [`Đã thôi chờ; tiến trình nền vẫn chạy yêu cầu #${r.id}. Xem kết quả trên trang cấu hình (${NPX_COMMAND} web).`];
       } finally {
         off();

@@ -138,4 +138,33 @@ describe("phone sync mapper (api.syncMessages)", () => {
     assert.ok(conv);
     assert.equal(mapSyncedMessage(conv, { msgId: "1", cliMsgId: "1", uidFrom: null, ts: 1, msgType: 1, status: 4, content: "x" }, OWN_ID), null);
   });
+
+  test("phone sync normalizes unsafe integer fields (ttl = 2^64-1, mentions, attachments) and drops unusable ts", () => {
+    const conv = phoneSync().conversations[0];
+    assert.ok(conv);
+    const baseMsg = { msgId: "9001", cliMsgId: "9001", uidFrom: FRIEND_B, ts: T0, msgType: 1, status: 4, content: "hi" };
+
+    const withUnsafeTtl = mapSyncedMessage(conv, {
+      ...baseMsg,
+      meta: {
+        ttl: 18446744073709552000,
+        attachs: [{ type: "file", title: "a.bin", params: JSON.stringify({ fileSize: 18446744073709552000, width: 100, height: 1e20, duration: "abc" }) }],
+        mentions: [
+          { uid: FRIEND_B, pos: 0, len: 5, type: 18446744073709552000 },
+          { uid: FRIEND_B, pos: 18446744073709552000, len: 5, type: 0 },
+        ],
+      },
+    }, OWN_ID);
+    assert.ok(withUnsafeTtl);
+    assert.equal(withUnsafeTtl.ttl, null);
+    assert.deepEqual(withUnsafeTtl.mentions, [{ uid: FRIEND_B, pos: 0, len: 5, type: null }]);
+    assert.equal(withUnsafeTtl.attachments[0]?.fileSize, null);
+    assert.equal(withUnsafeTtl.attachments[0]?.width, 100);
+    assert.equal(withUnsafeTtl.attachments[0]?.height, null);
+    assert.equal(withUnsafeTtl.attachments[0]?.durationMs, null);
+
+    assert.equal(mapSyncedMessage(conv, { ...baseMsg, ts: 18446744073709552000 }, OWN_ID), null);
+    assert.equal(mapSyncedMessage(conv, { ...baseMsg, ts: Number.NaN }, OWN_ID), null);
+    assert.equal(mapSyncedMessage(conv, { ...baseMsg, ts: Number.POSITIVE_INFINITY }, OWN_ID), null);
+  });
 });

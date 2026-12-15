@@ -25,8 +25,17 @@ export interface PhoneSyncRequest {
   runId: number | null;
 }
 
-/** What running one request produced: its summary, or "another sync runs now, try again shortly". */
-export type PhoneSyncOutcome = { status: "done"; result: Record<string, unknown> } | { status: "busy" };
+/**
+ * How a phone pull ended: its counts, and why it stopped before storing everything the phone sent (null = it went
+ * through to the end; a pull that skipped some messages is still whole, and says how many in `result`).
+ */
+export interface PhoneSyncEnd {
+  result: Record<string, unknown>;
+  stoppedBecause: string | null;
+}
+
+/** What running one request produced: how it ended, or "another sync runs now, try again shortly". */
+export type PhoneSyncOutcome = ({ status: "done" | "error" } & PhoneSyncEnd) | { status: "busy" };
 
 /** A phone sync cannot start now (another request is open, or another process holds the listener). */
 export class PhoneSyncRequestBusyError extends Error {

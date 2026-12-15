@@ -108,8 +108,18 @@ function quoteFrom(q: TQuote | undefined): Quote | null {
   };
 }
 
-function mentionsFrom(list: TMention[] | undefined | null): Mention[] {
-  return (list ?? []).map((m) => ({ uid: String(m.uid), pos: m.pos, len: m.len, type: m.type ?? null }));
+/**
+ * An @mention as stored; null when its position or length is not a safe integer (message_mentions.pos / len are
+ * STRICT INTEGER NOT NULL): the message is kept, that one mention is not.
+ */
+function mentionFrom(uid: unknown, pos: unknown, len: unknown, type: unknown): Mention | null {
+  const at = toInt(pos);
+  const length = toInt(len);
+  return at === null || length === null ? null : { uid: String(uid), pos: at, len: length, type: toInt(type) };
+}
+
+function mentionsFrom(list: ReadonlyArray<TMention | { uid: unknown; pos: unknown; len: unknown; type?: unknown }> | undefined | null): Mention[] {
+  return (list ?? []).map((m) => mentionFrom(m.uid, m.pos, m.len, m.type)).filter((m): m is Mention => m !== null);
 }
 
 /** Text that is worth indexing for search, derived from the content. */
@@ -191,9 +201,16 @@ function fromZaloMessage(msg: ZaloMessage, source: MessageSource, ownId?: string
   };
 }
 
-/** Map one message from `api.syncMessages()` (phone sync). Returns null when the thread id is unresolved. */
+/**
+ * Map one message from `api.syncMessages()` (phone sync). Returns null when the message cannot be stored: the thread id
+ * is unresolved, or the timestamp is not a safe integer (messages.sent_at is NOT NULL; zca-js decodes a varint beyond
+ * 2^53 as an imprecise double). Every number written to an INTEGER column goes through TimeService.toInt, so no value
+ * the phone sends can reach SQLite as a REAL or an unsafe integer.
+ */
 function fromSyncedMessage(conv: SyncedConversation, m: SyncedMessage, ownId: string): Message | null {
   if (!conv.threadId) return null;
+  const sentAt = toInt(m.ts);
+  if (sentAt === null) return null;
   const known = SYNC_KINDS[m.msgType];
   const parsed = parseJsonObject(m.content);
   const kind: MessageKind = known ?? (parsed ? "other" : "text");
@@ -215,12 +232,12 @@ function fromSyncedMessage(conv: SyncedConversation, m: SyncedMessage, ownId: st
     contentText,
     contentJson: parsed ? JSON.stringify(parsed) : null,
     quote: q ? { msgId: zid(q.globalMsgId), cliMsgId: zid(q.cliMsgId), senderUid: zid(q.ownerId), text: str(q.msg) } : null,
-    sentAt: m.ts,
+    sentAt,
     isSelf: m.uidFrom === ownId,
-    ttl: meta?.ttl ?? null,
+    ttl: toInt(meta?.ttl),
     source: "phone_sync",
     attachments,
-    mentions: (meta?.mentions ?? []).map((x) => ({ uid: x.uid, pos: x.pos, len: x.len, type: x.type })),
+    mentions: mentionsFrom(meta?.mentions),
     raw: { conversation: { threadId: conv.threadId, type: conv.type, partition: conv.partition }, message: m },
   };
 }

@@ -416,4 +416,104 @@ describe("RunAccountSyncUseCase", () => {
     assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "error");
     assert.equal(count(db, "listener_leases", "holder_id = 'other-process'"), 1, "the new owner's lease is left alone");
   });
+
+  test("phone sync isolates row faults and unusable timestamps, continuing all conversations and finishing as done with skipped count", async () => {
+    const { db, client } = make();
+    // trigger a genuine SQLite constraint fault (errcode 1811, SQLITE_CONSTRAINT_TRIGGER) for one message in conv 2
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS tr_test_row_fault
+      BEFORE INSERT ON messages WHEN NEW.msg_id = 'bad-row'
+      BEGIN
+        SELECT RAISE(ABORT, 'CHECK constraint failed: simulated row fault');
+      END;
+    `);
+    const mkMsg = (id: string, ts: number = T0) => ({
+      msgId: id, cliMsgId: `cli-${id}`, uidFrom: "7001000000000000011", ts, msgType: 1, status: 4, content: `text-${id}`,
+    });
+    client.phone = {
+      errors: [{ partition: "p9", code: 500 }],
+      conversations: [
+        { threadId: "7001000000000000011", type: 0, lastTs: T0, lastMsgId: "m1", lastCliMsgId: "cli-m1", respondedByMe: false, partition: "p1", messages: [mkMsg("m1")] },
+        { threadId: "7001000000000000012", type: 0, lastTs: T0, lastMsgId: "m2", lastCliMsgId: "cli-m2", respondedByMe: false, partition: "p2", messages: [mkMsg("bad-ts", 18446744073709552000), mkMsg("bad-row"), mkMsg("m2-ok")] },
+        { threadId: "7001000000000000013", type: 0, lastTs: T0, lastMsgId: "m3", lastCliMsgId: "cli-m3", respondedByMe: false, partition: "p3", messages: [mkMsg("m3")] },
+      ],
+    };
+
+    const s = await new RunAccountSyncUseCase(db, client, silentLogger, {
+      delayMs: 1, contacts: false, groups: false, groupHistory: false, phoneSince: 0,
+    }, { sleep: async () => {}, now: tickingClock() }).run();
+
+    assert.equal(s.phoneConversations, 3);
+    assert.equal(s.phoneConversationsReceived, 3);
+    assert.equal(s.phoneMessagesSkipped, 2);
+    assert.equal(s.phonePartsFailed, 1);
+    assert.equal(s.phoneStoppedBecause, null);
+    assert.equal(count(db, "messages", "source = 'phone_sync'"), 3);
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_state WHERE scope = 'phone_sync'").status, "done");
+  });
+
+  test("phone sync finishes as done with skipped note in sync_runs when no partition error occurred", async () => {
+    const { db, client } = make();
+    const mkMsg = (id: string, ts: number = T0) => ({
+      msgId: id, cliMsgId: `cli-${id}`, uidFrom: "7001000000000000021", ts, msgType: 1, status: 4, content: `text-${id}`,
+    });
+    client.phone = {
+      errors: [],
+      conversations: [
+        { threadId: "7001000000000000021", type: 0, lastTs: T0, lastMsgId: "m1", lastCliMsgId: "cli-m1", respondedByMe: false, partition: "p1", messages: [mkMsg("bad-ts", Number.NaN), mkMsg("m1")] },
+      ],
+    };
+    const s = await new RunAccountSyncUseCase(db, client, silentLogger, {
+      delayMs: 1, contacts: false, groups: false, groupHistory: false, phoneSince: 0,
+    }, { sleep: async () => {}, now: tickingClock() }).run();
+    assert.equal(s.phoneMessagesSkipped, 1);
+    assert.equal(s.phoneStoppedBecause, null);
+    const run = one<{ status: string; error: string }>(db, "SELECT status, error FROM sync_runs WHERE command = 'sync'");
+    assert.equal(run.status, "done");
+    assert.match(run.error, /bỏ qua 1 tin không lưu được/);
+  });
+
+  test("phone sync stops safely on non-row fault or all-failed partitions, recording phoneStoppedBecause and error state", async () => {
+    const { db, client } = make();
+    db.function("fail_disk_full", () => { throw Object.assign(new Error("database or disk is full"), { errcode: 13 }); });
+    db.exec(`
+      CREATE TRIGGER tr_test_non_row_fault
+      BEFORE INSERT ON messages WHEN NEW.msg_id = 'stop-here'
+      BEGIN
+        SELECT fail_disk_full();
+      END;
+    `);
+    const mkMsg = (id: string) => ({
+      msgId: id, cliMsgId: `cli-${id}`, uidFrom: "7001000000000000031", ts: T0, msgType: 1, status: 4, content: `text-${id}`,
+    });
+    client.phone = {
+      errors: [],
+      conversations: [
+        { threadId: "7001000000000000031", type: 0, lastTs: T0, lastMsgId: "m1", lastCliMsgId: "cli-m1", respondedByMe: false, partition: "p1", messages: [mkMsg("m1")] },
+        { threadId: "7001000000000000032", type: 0, lastTs: T0, lastMsgId: "m2", lastCliMsgId: "cli-m2", respondedByMe: false, partition: "p2", messages: [mkMsg("m2")] },
+        { threadId: "7001000000000000033", type: 0, lastTs: T0, lastMsgId: "stop-here", lastCliMsgId: "cli-m3", respondedByMe: false, partition: "p3", messages: [mkMsg("stop-here")] },
+        { threadId: "7001000000000000034", type: 0, lastTs: T0, lastMsgId: "m4", lastCliMsgId: "cli-m4", respondedByMe: false, partition: "p4", messages: [mkMsg("m4")] },
+      ],
+    };
+
+    const s = await new RunAccountSyncUseCase(db, client, silentLogger, {
+      delayMs: 1, contacts: false, groups: false, groupHistory: false, phoneSince: 0,
+    }, { sleep: async () => {}, now: tickingClock() }).run();
+
+    assert.equal(s.phoneConversations, 2);
+    assert.equal(s.phoneConversationsReceived, 4);
+    assert.equal(s.phoneStoppedBecause, "database or disk is full (đã lưu 2/4 hội thoại điện thoại đã gửi)");
+    assert.equal(count(db, "messages", "source = 'phone_sync'"), 2, "conversations before the DB failure are kept");
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_state WHERE scope = 'phone_sync'").status, "error");
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "error");
+
+    // 0 conversations with partition errors also stops as an error (never "done")
+    const empty = make();
+    empty.client.phone = { errors: [{ partition: "p0", code: 500 }], conversations: [] };
+    const s2 = await new RunAccountSyncUseCase(empty.db, empty.client, silentLogger, {
+      delayMs: 1, contacts: false, groups: false, groupHistory: false, phoneSince: 0,
+    }, { sleep: async () => {}, now: tickingClock() }).run();
+    assert.match(s2.phoneStoppedBecause ?? "", /điện thoại không gửi được lịch sử/);
+    assert.equal(one<{ status: string }>(empty.db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "error");
+  });
 });

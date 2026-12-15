@@ -4,6 +4,7 @@ import type { SyncScope } from "../../../../shared/config/app_config.ts";
 import type { ZaloClient } from "../../../../shared/zalo/zalo_client_model.ts";
 import type { AccountSyncOptions, AccountSyncSummary } from "../models/account_sync_summary_model.ts";
 import type { PhoneSyncProgress } from "../models/phone_sync_progress_model.ts";
+import { PhoneSyncReportService } from "../services/phone_sync_report_service.ts";
 import { RunAccountSyncUseCase } from "./run_account_sync_usecase.ts";
 
 /** What one sync covers: config scopes, one group's history, or phone sync only. */
@@ -59,6 +60,11 @@ export class SyncNowUseCase {
 
   constructor(deps: SyncNowDeps) {
     this.d = deps;
+  }
+
+  /** Human-readable skipped-message note for MCP callers (keeps interface/ decoupled from services/). */
+  static describePhoneSkipped(s: AccountSyncSummary): string {
+    return PhoneSyncReportService.describeSkipped(s);
   }
 
   execute(target: SyncTarget): Promise<AccountSyncSummary> {

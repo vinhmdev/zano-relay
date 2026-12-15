@@ -22,7 +22,7 @@ test("isDaemonListening: only a live daemon on the lease (not listen, not nobody
 
 test("the CLI's phone sync is queued for the daemon, which runs it over its own listener; the CLI waits for the result", async () => {
   const db = setup("daemon");
-  const serve = new ServePhoneSyncRequestsUseCase(db, async () => ({ status: "done", result: { phone_conversations: 4, messages_new: 9 } }), LoggerAdapter.silentLogger);
+  const serve = new ServePhoneSyncRequestsUseCase(db, async () => ({ status: "done", result: { phone_conversations: 4, messages_new: 9 }, stoppedBecause: null }), LoggerAdapter.silentLogger);
   // the "daemon" serves the queue between two polls of the waiting CLI
   const r = await new RunPhoneSyncByDaemonUseCase(db, { sleep: async () => { await serve.serveOnce(); }, pollMs: 1 }).execute(1_700_000_000_000);
   assert.equal(r.status, "done");

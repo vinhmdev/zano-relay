@@ -299,6 +299,51 @@ describe("daemon", () => {
     }
   });
 
+  test("MCP sync_from_phone returns isError with status=stopped_early when pull stops, and note when messages are skipped", async () => {
+    const s = await setup("sync:\n  enabled: false\n");
+    try {
+      const config: ResolvedConfig = { ...s.config, http: { ...s.config.http, enabled: true, port: 0, token: TOKEN } };
+      const d = await startDaemon(s.db, config);
+      const url = d.http()?.url;
+      assert.ok(url);
+      const c = new Client({ name: "http-agent-phone-errors", version: "1.0.0" });
+      await c.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${TOKEN}` } } }));
+
+      // 1. Early stop: must report isError=true and status="stopped_early", never "done"
+      d.zalo.phone = { errors: [{ partition: "p0", code: 500 }], conversations: [] };
+      const stopped = await callTool(c, "sync_from_phone", { since: "all" });
+      assert.equal(stopped.isError, true);
+      assert.equal(stopped.data.status, "stopped_early");
+      assert.equal(stopped.data.phone_conversations, 0);
+      assert.equal(stopped.data.phone_conversations_received, 0);
+      assert.match(stopped.data.phone_stopped_because as string, /điện thoại không gửi được lịch sử/);
+      assert.match(stopped.data.error as string, /dừng giữa chừng/);
+
+      // 2. Completed pull with an unusable timestamp message: status="done" with skipped note
+      d.zalo.phone = {
+        errors: [],
+        conversations: [{
+          threadId: FRIEND_A, type: 0, lastTs: T0, lastMsgId: "9002", lastCliMsgId: "9002", respondedByMe: false, partition: "p1",
+          messages: [
+            { msgId: "9001", cliMsgId: "9001", uidFrom: FRIEND_A, ts: Number.NaN, msgType: 1, status: 4, content: "bad-ts" },
+            { msgId: "9002", cliMsgId: "9002", uidFrom: FRIEND_A, ts: T0, msgType: 1, status: 4, content: "ok" },
+          ],
+        }],
+      };
+      const doneWithSkipped = await callTool(c, "sync_from_phone", { since: "all" });
+      assert.equal(doneWithSkipped.isError, false);
+      assert.equal(doneWithSkipped.data.status, "done");
+      assert.equal(doneWithSkipped.data.phone_messages_skipped, 1);
+      assert.match(doneWithSkipped.data.note as string, /bỏ qua 1 tin không lưu được/);
+
+      await c.close();
+      d.stop();
+      await d.outcome;
+    } finally {
+      s.done();
+    }
+  });
+
   test("draft review in \"Cloud của tôi\": the daemon links Cloud from the owner's note, posts the notice of a draft an agent's send_message became, and acts on his reply (ADR-0007 §7.2)", async () => {
     const s = await setup("sync:\n  enabled: false\nsend:\n  dry_run: false\ncloud_review:\n  enabled: true\n");
     const CLOUD = "9001000000000000777";

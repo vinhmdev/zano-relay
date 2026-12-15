@@ -16,7 +16,13 @@ import {
 import { emptyIngestCounters, type IngestCounters } from "../models/ingest_counters_model.ts";
 import type { NewMessage } from "../models/new_message_model.ts";
 
-const { transaction } = DatabaseAdapter;
+const { transaction, isRowFault, describeRowFault } = DatabaseAdapter;
+
+/** Messages a batch could not store: how many, and why (SQLite's text per reason, with the count of each). */
+export interface SkippedMessages {
+  count: number;
+  reasons: Map<string, number>;
+}
 
 /** Optional observers, called after the write is committed. */
 export interface IngestHooks {
@@ -115,11 +121,18 @@ export class IngestPayloadUseCase {
     for (const id of ids) this.hooks.onAttachmentsStored(id);
   }
 
+  /** What a rolled-back transaction leaves behind: nothing collected for the hooks, and the counters as they were. */
+  private rollBackTally(counters: IngestCounters): void {
+    this.discardPending();
+    Object.assign(this.counters, counters);
+  }
+
   message(m: Message): void {
+    const counters = { ...this.counters };
     try {
       transaction(this.db, () => this.writeMessage(m));
     } catch (err) {
-      this.discardPending();
+      this.rollBackTally(counters);
       throw err;
     }
     this.flushHooks();
@@ -127,18 +140,48 @@ export class IngestPayloadUseCase {
 
   /** Many messages in one transaction (a history page). Returns how many were new. */
   messagesBatch(list: Message[], afterWrite?: () => void): number {
-    const before = this.counters.messagesInserted;
+    const counters = { ...this.counters };
     try {
       transaction(this.db, () => {
         for (const m of list) this.writeMessage(m);
         afterWrite?.();
       });
     } catch (err) {
-      this.discardPending();
+      this.rollBackTally(counters);
       throw err;
     }
     this.flushHooks();
-    return this.counters.messagesInserted - before;
+    return this.counters.messagesInserted - counters.messagesInserted;
+  }
+
+  /**
+   * Phone sync's way to store a conversation: all its messages in one transaction, as messagesBatch does. When the
+   * database refuses one message (a value SQLite cannot keep in its column: see DatabaseAdapter.isRowFault), nothing of
+   * the batch is kept and the messages are written one by one instead, so exactly the refused ones are skipped; the
+   * rest are stored and counted as usual. A failure of the database itself (disk full, locked, corrupt) is not about a
+   * message: it is thrown at once, and ends the work. The skipped are reported by reason (SQLite's own text, which names
+   * a column and never a value), never by content.
+   */
+  messagesBatchSkippingRefused(list: Message[]): SkippedMessages {
+    if (list.length === 0) return { count: 0, reasons: new Map() };
+    try {
+      this.messagesBatch(list);
+      return { count: 0, reasons: new Map() };
+    } catch (err) {
+      if (!isRowFault(err)) throw err;
+    }
+    const skipped: SkippedMessages = { count: 0, reasons: new Map() };
+    for (const m of list) {
+      try {
+        this.message(m);
+      } catch (err) {
+        if (!isRowFault(err)) throw err;
+        const reason = describeRowFault(err);
+        skipped.count++;
+        skipped.reasons.set(reason, (skipped.reasons.get(reason) ?? 0) + 1);
+      }
+    }
+    return skipped;
   }
 
   reactions(list: Reaction[]): void {

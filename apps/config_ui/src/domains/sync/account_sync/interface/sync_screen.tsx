@@ -44,6 +44,14 @@ const PHONE_STATUS_LABELS: Record<PhoneSyncStatus, string> = {
   cancelled: "Đã hủy",
 };
 
+const PHONE_STATUS_TONES: Record<PhoneSyncStatus, string> = {
+  queued: "info",
+  running: "info",
+  done: "ok",
+  error: "bad",
+  cancelled: "warn",
+};
+
 const SCOPE_LABELS: Record<SyncScope, string> = {
   all: "Tất cả",
   contacts: "Danh bạ",
@@ -74,8 +82,14 @@ const SUMMARY_LABELS: Record<string, string> = {
   groupHistoryPages: "trang lịch sử nhóm",
   phoneConversations: "hội thoại từ điện thoại",
   phone_conversations: "hội thoại từ điện thoại",
+  phoneConversationsReceived: "hội thoại điện thoại gửi",
+  phone_conversations_received: "hội thoại điện thoại gửi",
   phoneUnresolved: "hội thoại không xác định id",
   phone_unresolved: "hội thoại không xác định id",
+  phoneMessagesSkipped: "tin bỏ qua không lưu được",
+  phone_messages_skipped: "tin bỏ qua không lưu được",
+  phonePartsFailed: "phần lịch sử điện thoại lỗi",
+  phone_parts_failed: "phần lịch sử điện thoại lỗi",
   apiCalls: "lời gọi API",
   api_calls: "lời gọi API",
   messagesInserted: "tin mới",
@@ -217,15 +231,81 @@ function usePolledValue<T>(start: T | null, load: (value: T) => Promise<T>, isAc
 /** A line of "Các lần đồng bộ gần đây": a run (with the failed phone request that started it), or a failed phone request that never started one. */
 type RecentEntry = { type: "run"; run: SyncRun; request: PhoneSyncRequest | null } | { type: "request"; request: PhoneSyncRequest };
 
+interface PhonePullNotes {
+  stored: number;
+  received: number;
+  skipped: number;
+  partsFailed: number;
+  stoppedBecause: string | null;
+}
+
+const LEGACY_STOP_PREFIX = "phone_sync: ";
+
+function numField(record: Record<string, unknown> | null | undefined, snake: string, camel: string): number {
+  if (!record) return 0;
+  const raw = record[snake] ?? record[camel];
+  const n = typeof raw === "number" ? raw : Number(raw ?? 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function legacyStoppedError(record: Record<string, unknown> | null | undefined): string | null {
+  if (!record || !Array.isArray(record.errors)) return null;
+  const hit = (record.errors as unknown[]).find((e): e is string => typeof e === "string" && e.startsWith(LEGACY_STOP_PREFIX));
+  return hit ? hit.slice(LEGACY_STOP_PREFIX.length) : null;
+}
+
+/** Counts and stop state of a phone pull, supporting both snake_case results, camelCase run summaries and v0.1.1 rows. */
+function phonePullNotes(record: Record<string, unknown> | null | undefined): PhonePullNotes {
+  const rawStop = record?.phone_stopped_because ?? record?.phoneStoppedBecause;
+  const explicitStop = typeof rawStop === "string" && rawStop.trim() !== "" ? rawStop : null;
+  return {
+    stored: numField(record, "phone_conversations", "phoneConversations"),
+    received: numField(record, "phone_conversations_received", "phoneConversationsReceived"),
+    skipped: numField(record, "phone_messages_skipped", "phoneMessagesSkipped"),
+    partsFailed: numField(record, "phone_parts_failed", "phonePartsFailed"),
+    stoppedBecause: explicitStop ?? legacyStoppedError(record),
+  };
+}
+
+/** Explicit notices for an incomplete pull, skipped messages, or failed history partitions. */
+function PhonePullNotices({ status, notes }: { status: string; notes: PhonePullNotes }) {
+  const showPartial = status === "error" && (notes.received > 0 || notes.stored > 0);
+  if (!showPartial && notes.skipped === 0 && notes.partsFailed === 0) return null;
+  return (
+    <>
+      {showPartial && (
+        <p class="notice notice--warn small">
+          {notes.received > 0
+            ? `Đã lưu ${notes.stored.toLocaleString("vi-VN")}/${notes.received.toLocaleString("vi-VN")} hội thoại; chạy lại để bổ sung phần còn thiếu (tin đã lưu không bị lưu trùng).`
+            : `Đã lưu ${notes.stored.toLocaleString("vi-VN")} hội thoại; chạy lại để bổ sung phần còn thiếu (tin đã lưu không bị lưu trùng).`}
+        </p>
+      )}
+      {notes.skipped > 0 && (
+        <p class="notice notice--warn small">
+          Bỏ qua {notes.skipped.toLocaleString("vi-VN")} tin không lưu được (tin không có thời gian dùng được, hoặc cơ sở dữ liệu từ chối).
+        </p>
+      )}
+      {notes.partsFailed > 0 && (
+        <p class="notice notice--warn small">
+          Điện thoại không gửi được {notes.partsFailed.toLocaleString("vi-VN")} phần lịch sử; phần còn lại đã lưu.
+        </p>
+      )}
+    </>
+  );
+}
+
 /** Runs and failed phone requests, newest first; a request that started a run is shown with that run, once (QA df55bfe #4). */
 function mergeRecent(runs: SyncRun[], failed: PhoneSyncRequest[]): RecentEntry[] {
+  const runIds = new Set(runs.map((run) => run.id));
   const byRun = new Map(failed.filter((request) => request.run_id !== null && request.run_id !== undefined).map((request) => [request.run_id, request]));
   const entries: Array<{ at: number; entry: RecentEntry }> = runs.map((run) => ({
     at: run.started_at ?? 0,
     entry: { type: "run", run, request: byRun.get(run.id) ?? null },
   }));
   for (const request of failed) {
-    if (request.run_id === null || request.run_id === undefined) entries.push({ at: request.requested_at ?? 0, entry: { type: "request", request } });
+    if (request.run_id === null || request.run_id === undefined || !runIds.has(request.run_id)) {
+      entries.push({ at: request.requested_at ?? 0, entry: { type: "request", request } });
+    }
   }
   return entries.sort((a, b) => b.at - a.at).map(({ entry }) => entry);
 }
@@ -239,11 +319,20 @@ function rangeLine(sinceMs: number | null | undefined, startedAtMs: number | nul
 function RecentRunItem({ run, request }: { run: SyncRun; request: PhoneSyncRequest | null }) {
   const kind = run.kind === undefined ? "—" : (KIND_LABELS[run.kind] ?? run.kind);
   const range = run.phone_sync === true ? rangeLine(run.phone_since_ms, run.started_at) : null;
-  const reason = run.reason ?? request?.reason ?? null;
+  const notes = phonePullNotes(run.summary ?? request?.result);
+  const status: SyncRunStatus = run.status === "done" && (notes.stoppedBecause !== null || request?.status === "error") ? "error" : run.status;
+  const rawReason =
+    status === "error"
+      ? request?.reason && (!run.reason || run.reason.startsWith(LEGACY_STOP_PREFIX))
+        ? request.reason
+        : notes.stoppedBecause ?? run.reason ?? request?.reason ?? null
+      : run.reason ?? request?.reason ?? null;
+  const reason = status === "done" && notes.skipped > 0 && rawReason?.startsWith("bỏ qua ") ? null : rawReason;
+  const hasPhoneDetail = run.phone_sync === true || notes.stoppedBecause !== null || notes.received > 0 || notes.skipped > 0 || notes.partsFailed > 0;
   return (
     <li class="runs__item">
       <div class="runs__line">
-        <span class={`pill pill--${RUN_STATUS_TONES[run.status]}`}>{RUN_STATUS_LABELS[run.status]}</span>
+        <span class={`pill pill--${RUN_STATUS_TONES[status]}`}>{RUN_STATUS_LABELS[status]}</span>
         <span>
           {kind}
           {run.phone_sync === true ? " từ điện thoại" : ""}
@@ -256,25 +345,30 @@ function RecentRunItem({ run, request }: { run: SyncRun; request: PhoneSyncReque
         </span>
       </div>
       {range !== null && <p class="muted small">{range}</p>}
-      {reason !== null && <p class="text-bad small">{reason}</p>}
+      {reason !== null && <p class={`${status === "done" ? "muted" : "text-bad"} small`}>{reason}</p>}
+      {hasPhoneDetail && <PhonePullNotices status={status} notes={notes} />}
       <SummaryList summary={run.summary} runLabel={`Mã lần chạy: #${run.id}`} />
     </li>
   );
 }
 
-/** A phone sync request that ended before any run started (not picked up, listener taken…), with its reason. */
+/** A phone sync request that ended before any run started (or whose run scrolled off), with its reason and any stored counts. */
 function FailedPhoneRequestItem({ request }: { request: PhoneSyncRequest }) {
   const range = rangeLine(request.since_ms, request.requested_at);
+  const notes = phonePullNotes(request.result);
+  const status: PhoneSyncStatus = request.status === "done" && notes.stoppedBecause !== null ? "error" : request.status;
+  const reason = request.reason ?? notes.stoppedBecause;
   return (
     <li class="runs__item">
       <div class="runs__line">
-        <span class={`pill pill--${request.status === "cancelled" ? "warn" : "bad"}`}>{PHONE_STATUS_LABELS[request.status]}</span>
+        <span class={`pill pill--${PHONE_STATUS_TONES[status]}`}>{PHONE_STATUS_LABELS[status]}</span>
         <span>Kéo từ điện thoại</span>
         <span class="muted small">{DateTimeFormatService.formatAt(request.requested_at)}</span>
       </div>
       {range !== null && <p class="muted small">{range}</p>}
-      {request.reason !== null && request.reason !== undefined && <p class="text-bad small">{request.reason}</p>}
-      <SummaryList summary={null} runLabel={`Mã yêu cầu: #${request.id}`} />
+      {reason !== null && reason !== undefined && <p class="text-bad small">{reason}</p>}
+      <PhonePullNotices status={status} notes={notes} />
+      <SummaryList summary={request.result ?? null} runLabel={`Mã yêu cầu: #${request.id}`} />
     </li>
   );
 }
@@ -414,6 +508,17 @@ export function SyncScreen({ instance, syncApi, pollIntervalMs = 2000 }: SyncScr
   const shownDays = lockedRange?.kind === "days" ? String(lockedRange.days) : rangeDays;
   const shownDate = lockedRange?.kind === "date" ? lockedRange.date : rangeDate;
   const periodic = overview?.periodic_sync;
+  const phoneNotes = phone.value !== null ? phonePullNotes(phone.value.result) : null;
+  const effectivePhoneStatus: PhoneSyncStatus | null =
+    phone.value === null
+      ? null
+      : phone.value.status === "done" && phoneNotes?.stoppedBecause !== null
+        ? "error"
+        : phone.value.status;
+  const effectivePhoneReason =
+    phone.value === null
+      ? null
+      : phone.value.reason ?? (effectivePhoneStatus === "error" ? (phoneNotes?.stoppedBecause ?? null) : null);
 
   return (
     <section class="screen">
@@ -531,11 +636,11 @@ export function SyncScreen({ instance, syncApi, pollIntervalMs = 2000 }: SyncScr
               {isPhoneActiveNow ? "Đang kéo…" : "Kéo lịch sử từ điện thoại"}
             </button>
           </div>
-          {phone.value !== null && (
+          {phone.value !== null && effectivePhoneStatus !== null && phoneNotes !== null && (
             <div class="stack" aria-live="polite">
               <p>
-                <span class={`pill pill--${phone.value.status === "done" ? "ok" : phone.value.status === "error" ? "bad" : "info"}`}>
-                  {PHONE_STATUS_LABELS[phone.value.status]}
+                <span class={`pill pill--${PHONE_STATUS_TONES[effectivePhoneStatus]}`}>
+                  {PHONE_STATUS_LABELS[effectivePhoneStatus]}
                 </span>
               </p>
               {/* the range as it was chosen ("30 ngày (từ …)"), not only its start, also for a pull the background listener runs */}
@@ -556,7 +661,8 @@ export function SyncScreen({ instance, syncApi, pollIntervalMs = 2000 }: SyncScr
                   )}
                 </div>
               )}
-              {phone.value.reason !== null && phone.value.reason !== undefined && <p class="text-bad">{phone.value.reason}</p>}
+              {effectivePhoneReason !== null && <p class="text-bad">{effectivePhoneReason}</p>}
+              {!isPhoneActiveNow && <PhonePullNotices status={effectivePhoneStatus} notes={phoneNotes} />}
             </div>
           )}
           {/* outside the live region above: opening Chi tiết is not read out as news (review b9d0863 #10) */}

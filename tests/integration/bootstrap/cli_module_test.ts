@@ -951,7 +951,7 @@ test("sync --phone-sync while the daemon holds the listener: queued for the daem
     const served: number[] = [];
     const daemon = new ServePhoneSyncRequestsUseCase(db, async (since) => {
       served.push(since);
-      return { status: "done", result: { phone_conversations: 2, phone_unresolved: served.length > 1 ? 1 : 0, messages_new: 7, messages_updated: 0 } };
+      return { status: "done", result: { phone_conversations: 2, phone_unresolved: served.length > 1 ? 1 : 0, messages_new: 7, messages_updated: 0 }, stoppedBecause: null };
     }, silentLogger);
     h.deps.sleep = async () => { await daemon.serveOnce(); };
     await h.run(data, "sync", "--phone-sync", "--since", "30d");
@@ -1021,6 +1021,69 @@ test("logout: stops and removes the instance's own background listener, then del
     assert.equal(fs.readdirSync(runtime).length, 0);
     assert.match(h.out.join("\n"), /Đã xoá các bản chép chạy nền/);
     assert.ok(!calls.some((c) => c.startsWith("bootstrap")), "uninstall never installs");
+  } finally {
+    cleanup();
+  }
+});
+
+test("sync --phone-sync (direct, daemon-error, and legacy v0.1.1 daemon row) never exits 0 or says xong when stopped early", async () => {
+  const { dir, cleanup } = tempDir();
+  try {
+    // 1. Direct CLI sync --phone-sync where the phone pull fails/stops early
+    const h1 = harness();
+    const d1 = path.join(dir, "direct");
+    await h1.run(d1, "login");
+    h1.client.phone = { errors: [{ partition: "p0", code: 500 }], conversations: [] };
+    await assert.rejects(
+      () => h1.run(d1, "sync", "--phone-sync", "--since", "all"),
+      (err: unknown) => err instanceof Error && /Kéo từ điện thoại dừng giữa chừng/.test(err.message) && CliModule.exitCodeFor(err) === 1,
+    );
+    const out1 = h1.out.join("\n");
+    assert.doesNotMatch(out1, /Đồng bộ xong:/);
+    assert.doesNotMatch(out1, /Đồng bộ từ điện thoại xong/);
+    assert.match(out1, /Đồng bộ CHƯA xong/);
+    assert.match(out1, /Đồng bộ từ điện thoại DỪNG GIỮA CHỪNG/);
+
+    // 2. CLI sync --phone-sync queued for daemon when daemon stops early with partial counts
+    const h2 = harness();
+    const d2 = path.join(dir, "daemon");
+    await h2.run(d2, "login");
+    const db = openDatabase(pathsFor(d2).dbFile);
+    try {
+      const acc = new SaveAccountUseCase(db).ensureAccount(h2.client.ownId);
+      const leases = new ListenerLeaseRepository(db);
+      assert.equal(leases.acquire(acc, leases.newHolder("daemon")).acquired, true);
+      const daemon = new ServePhoneSyncRequestsUseCase(db, async () => ({
+        status: "error",
+        result: { phone_conversations: 12, phone_conversations_received: 623, messages_new: 400, messages_updated: 0 },
+        stoppedBecause: "lỗi kết nối (đã lưu 12/623 hội thoại điện thoại đã gửi)",
+      }), silentLogger);
+      h2.deps.sleep = async () => { await daemon.serveOnce(); };
+      await assert.rejects(
+        () => h2.run(d2, "sync", "--phone-sync", "--since", "all"),
+        (err: unknown) => err instanceof Error
+          && /Đồng bộ từ điện thoại DỪNG GIỮA CHỪNG \(tiến trình nền\)/.test(err.message)
+          && /hội thoại 12\/623/.test(err.message)
+          && CliModule.exitCodeFor(err) === 1,
+      );
+      assert.doesNotMatch(h2.out.join("\n"), /Đồng bộ từ điện thoại xong/);
+
+      // 3. Legacy v0.1.1 daemon closed row as done with "phone_sync: ..." in result.errors
+      h2.deps.sleep = async () => {
+        db.prepare("UPDATE phone_sync_requests SET status = 'done', finished_at = ?, result_json = ? WHERE status IN ('queued', 'running')")
+          .run(Date.now(), JSON.stringify({ phone_conversations: 9, messages_new: 210, messages_updated: 0, errors: ["phone_sync: cannot store REAL value in INTEGER column messages.ttl"] }));
+      };
+      await assert.rejects(
+        () => h2.run(d2, "sync", "--phone-sync", "--since", "all"),
+        (err: unknown) => err instanceof Error
+          && /Đồng bộ từ điện thoại DỪNG GIỮA CHỪNG \(tiến trình nền\)/.test(err.message)
+          && /cannot store REAL value in INTEGER column messages\.ttl/.test(err.message)
+          && /hội thoại 9/.test(err.message)
+          && CliModule.exitCodeFor(err) === 1,
+      );
+    } finally {
+      db.close();
+    }
   } finally {
     cleanup();
   }
