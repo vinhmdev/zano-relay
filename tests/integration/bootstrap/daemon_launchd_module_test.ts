@@ -356,7 +356,7 @@ test("page: Đăng xuất while launchd will not let the job go is refused (409)
     const out = await call(server.port, "POST", "/instances/default/logout", {});
     assert.equal(out.status, 409);
     assert.equal((out.json.error as { code: string }).code, "busy");
-    assert.match((out.json.error as { message: string }).message, /vẫn chạy/);
+    assert.match((out.json.error as { message: string }).message, /vẫn chạy.*Chưa đăng xuất.*vẫn có thể tự dừng sau đó; nếu không đăng xuất nữa.*bấm Bật lại/);
     assert.equal(fs.existsSync(SESSION), true, "the session stays while the daemon may still use it");
     assert.equal(fs.existsSync(PLIST), true);
     l.stuck.isBootoutStuck = false;

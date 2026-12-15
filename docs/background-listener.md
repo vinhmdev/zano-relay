@@ -51,7 +51,8 @@ npx github:vinhmdev/zano-relay --instance cong-viec logout
 ```
 
 Sau 30 giây mà tiến trình nền vẫn chưa dừng thì Zano-relay không đăng xuất: phiên vẫn giữ, lệnh báo lỗi và thoát mã 1.
-Chờ vài phút rồi đăng xuất lại.
+Chờ vài phút rồi đăng xuất lại. Nghe tin nền vẫn có thể tự dừng sau đó: không đăng xuất nữa thì bấm **Bật lại** ở thẻ
+**Nghe tin mới** để nó chạy lại.
 
 ## Xoá hẳn dữ liệu
 

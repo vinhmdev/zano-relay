@@ -17,7 +17,7 @@ async function execute(
   LoginLockUseCase.acquire(paths.dataDir);
   try {
     const daemon = await stopDaemon();
-    if (daemon?.isStillRunning) throw new DaemonStillRunningError(`${daemon.message} Chưa đăng xuất: phiên đã lưu vẫn giữ nguyên.`);
+    if (daemon?.isStillRunning) throw new DaemonStillRunningError(`${daemon.message} Chưa đăng xuất: phiên đã lưu vẫn giữ nguyên. Nghe tin nền vẫn có thể tự dừng sau đó; nếu không đăng xuất nữa, mở trang cấu hình, vào Tổng quan rồi bấm Bật lại để nó chạy lại.`);
     return { hadSession: SessionFileRepository.removeSession(paths.sessionFile), daemon };
   } finally {
     LoginLockUseCase.release(paths.dataDir);
