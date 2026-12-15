@@ -227,6 +227,7 @@ test("a backup with a server set to null, or to another value that is no object,
   now += 1000;
   await changes.apply("cursor", changes.plan("cursor", { action: "add", instance: "default" }).id);
   const [backup] = changes.backups("cursor");
+  now += 1000;
   await changes.apply("cursor", changes.plan("cursor", { action: "restore", backupId: backup?.id }).id);
   assert.equal(fs.readFileSync(CURSOR, "utf8"), text);
 });
