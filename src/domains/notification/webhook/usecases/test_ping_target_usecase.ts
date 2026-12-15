@@ -14,8 +14,8 @@ const TEST_TIMEOUT_MS = 10_000;
 
 /**
  * "Gửi thử": POST one `zalo.test` event to one target now, from this process and outside the outbox, and keep the
- * result with the target (ADR-0007 §10). A target that is off can be tested before it is turned on. An Orca target
- * starts a real bot run: the caller warns first.
+ * result with the target, unless its URL changed meanwhile (ADR-0007 §10). A target that is off can be tested before it
+ * is turned on. An Orca target starts a real bot run: the caller warns first.
  */
 async function execute(db: Db, settings: NotifySettings, instance: string, targetId: string, deps: { now?: () => number; fetch?: FetchLike; signal?: AbortSignal } = {}): Promise<PingTestResult> {
   const now = deps.now ?? Date.now;
@@ -39,7 +39,7 @@ async function execute(db: Db, settings: NotifySettings, instance: string, targe
     testedAt, isOk, httpStatus: res.kind === "response" ? res.httpStatus : null, durationMs: Math.round(performance.now() - startedAt),
     error: isOk ? null : res.kind === "response" ? `bên nhận trả HTTP ${res.httpStatus}` : res.error,
   };
-  new ManagePingTargetsUseCase(db, settings, now).recordTest(targetId, result);
+  new ManagePingTargetsUseCase(db, settings, now).recordTest(targetId, target.url, result);
   return result;
 }
 

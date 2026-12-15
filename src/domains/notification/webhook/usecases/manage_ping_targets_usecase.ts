@@ -80,9 +80,12 @@ export class ManagePingTargetsUseCase {
     });
   }
 
-  /** Keep what "Gửi thử" gave; not a change of the target, so its version stays. A target deleted meanwhile is left alone. */
-  recordTest(targetId: string, lastTest: PingTestResult): void {
-    this.change((targets) => targets.map((t) => (t.targetId === targetId ? { ...t, lastTest } : t)));
+  /**
+   * Keep what "Gửi thử" to `testedUrl` gave; not a change of the target, so its version stays. A target deleted or given
+   * another URL while the test ran is left alone: the result says nothing about it.
+   */
+  recordTest(targetId: string, testedUrl: string, lastTest: PingTestResult): void {
+    this.change((targets) => targets.map((t) => (t.targetId === targetId && t.url === testedUrl ? { ...t, lastTest } : t)));
   }
 
   /**
