@@ -679,6 +679,6 @@ checksum cũ lại bị từ chối như mọi checksum khác).
 Mỗi file chạy trong một giao dịch cùng dòng `schema_migrations`; lỗi giữa chừng thì rollback toàn bộ file đó.
 File bắt đầu bằng `-- migrate: foreign_keys=off` (như `0002` dựng lại `messages` và `0003` dựng lại `send_attempts` để đổi CHECK) được chạy với
 `foreign_keys` tắt quanh giao dịch, và `PRAGMA foreign_key_check` phải sạch trước COMMIT.
-Chạy `zano-relay db:status` / `db:migrate` (mọi lệnh khác cũng tự migrate). Nhiều lệnh khởi động cùng lúc trên DB
+Chạy `zano-relay db:status` / `db:migrate` (mọi lệnh khác cũng tự migrate, trừ `web`: DB cũ chờ bấm **Nâng cấp** trên trang, DB mới tinh thì tạo luôn). Nhiều lệnh khởi động cùng lúc trên DB
 mới vẫn an toàn: mỗi migration được kiểm tra lại "đã áp dụng chưa" bên trong `BEGIN IMMEDIATE`, nên chỉ một tiến trình
 chạy nó; `PRAGMA journal_mode = WAL` (không tuân `busy_timeout`) được thử lại tới 5 s khi gặp `SQLITE_BUSY`.

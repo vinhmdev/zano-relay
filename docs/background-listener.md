@@ -19,7 +19,9 @@ tiến trình nền mất kết nối, xem [Xử lý sự cố](#xử-lý-sự-c
 Thẻ **Nghe tin mới** ở mục **Tổng quan** đọc trạng thái thật của tiến trình nền và tin cuối đã nhận. Thẻ báo dừng hoặc
 chưa cài thì bấm **Bật lại**: trang cài lại và chạy tiến trình nền.
 
-Mỗi lần chạy lệnh `web`, trang tự chuyển tiến trình nền sang đúng phiên bản Zano-relay của lệnh đó.
+Mỗi lần chạy lệnh `web`, trang tự chuyển tiến trình nền sang đúng phiên bản Zano-relay của lệnh đó. Dữ liệu do bản cũ tạo
+còn chờ nâng cấp thì tiến trình nền giữ nguyên bản cũ tới khi bấm **Nâng cấp** (xem
+[Nâng cấp dữ liệu](config-page.md#nâng-cấp-dữ-liệu)).
 
 Không cài được tiến trình nền khi Node.js, tệp cấu hình, thư mục dữ liệu hoặc thư mục tệp đính kèm nằm trong
 `~/Desktop`, `~/Documents` hoặc `~/Downloads`: macOS chặn tiến trình nền đọc các thư mục đó. Trang báo lỗi kèm lời nhắc

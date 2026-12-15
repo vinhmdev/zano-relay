@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Db } from "./database_adapter.ts";
+import { DatabaseAdapter, type Db } from "./database_adapter.ts";
 
 /** migrations/ sits at the package root; this file is src/core/database/ or dist/core/database/, three levels down. */
 const DEFAULT_MIGRATIONS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../migrations");
@@ -156,5 +156,19 @@ function pendingMigrations(db: Db, migrations: Migration[] = loadMigrations()): 
   return migrations.filter((m) => !done.has(m.version)).map((m) => ({ version: m.version, name: m.name }));
 }
 
+/**
+ * Whether an existing database was made by an older build and lacks migrations of this one. Read-only. A missing file
+ * and one without any table yet are new databases, not old ones: nothing to upgrade. Throws when it cannot be read.
+ */
+function isUpgradeNeeded(file: string, migrations: Migration[] = loadMigrations()): boolean {
+  if (!fs.existsSync(file)) return false;
+  const db = DatabaseAdapter.openReadOnlyDatabase(file);
+  try {
+    return db.prepare("SELECT 1 FROM sqlite_master LIMIT 1").get() !== undefined && pendingMigrations(db, migrations).length > 0;
+  } finally {
+    db.close();
+  }
+}
+
 /** Versioned SQL migrations from migrations/NNNN_name.sql. */
-export const MigrationAdapter = { loadMigrations, migrate, migrationStatus, pendingMigrations } as const;
+export const MigrationAdapter = { loadMigrations, migrate, migrationStatus, pendingMigrations, isUpgradeNeeded } as const;

@@ -92,7 +92,7 @@ describe("InstanceStatusScreen (ADR-0007 §12.2)", () => {
       pending_draft_count: 0,
       is_draft_feature_ready: false,
     };
-    const api: InstanceApi = { listInstances: () => Promise.resolve({ instances: [], startInstance: null }), getInstanceStatus: () => Promise.resolve(status) };
+    const api: InstanceApi = { upgradeInstance: () => Promise.reject(new Error("not used here")), listInstances: () => Promise.resolve({ instances: [], startInstance: null }), getInstanceStatus: () => Promise.resolve(status) };
     render(<InstanceStatusScreen instance="default" instanceApi={api} />);
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Đóng Zalo Web ở nơi khác.");
@@ -109,7 +109,7 @@ describe("InstanceStatusScreen (ADR-0007 §12.2)", () => {
     });
     const show = async (daemon: InstanceStatus["daemon"]): Promise<string | null> => {
       cleanup();
-      const api: InstanceApi = { listInstances: () => Promise.resolve({ instances: [], startInstance: null }), getInstanceStatus: () => Promise.resolve(statusWith(daemon)) };
+      const api: InstanceApi = { upgradeInstance: () => Promise.reject(new Error("not used here")), listInstances: () => Promise.resolve({ instances: [], startInstance: null }), getInstanceStatus: () => Promise.resolve(statusWith(daemon)) };
       render(<InstanceStatusScreen instance="default" instanceApi={api} />);
       await screen.findByText("Tiến trình nền", { selector: "h3" });
       return screen.queryByTestId("daemon-reason")?.textContent ?? null;
@@ -135,7 +135,7 @@ describe("InstanceStatusScreen (ADR-0007 §12.2)", () => {
   });
   const renderStatus = async (status: InstanceStatus): Promise<void> => {
     cleanup();
-    const api: InstanceApi = { listInstances: () => Promise.resolve({ instances: [], startInstance: null }), getInstanceStatus: () => Promise.resolve(status) };
+    const api: InstanceApi = { upgradeInstance: () => Promise.reject(new Error("not used here")), listInstances: () => Promise.resolve({ instances: [], startInstance: null }), getInstanceStatus: () => Promise.resolve(status) };
     render(<InstanceStatusScreen instance="default" instanceApi={api} />);
     await screen.findByText("Tiến trình nền");
   };

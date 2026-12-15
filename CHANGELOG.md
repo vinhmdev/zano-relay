@@ -24,7 +24,16 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 - `webhook status` và công cụ MCP `get_sync_status` liệt kê từng nơi nhận; địa chỉ che thành `https://HOST/…` kèm bốn ký
   tự cuối.
 - Mẫu kết nối HTTP cho Antigravity dùng khoá `serverUrl` như tài liệu của Antigravity.
+- Mở trang cấu hình không còn tự nâng cấp dữ liệu do bản cũ tạo. Trang hiện thẻ **Cần nâng cấp dữ liệu**; bấm **Nâng cấp**
+  thì nghe tin nền dừng, dữ liệu được nâng cấp, rồi nghe tin nền chạy lại bằng bản mới. Xem
+  [Nâng cấp dữ liệu](docs/config-page.md#nâng-cấp-dữ-liệu).
+- Lúc chờ xác nhận đăng nhập, trang hiện tên tài khoản vừa quét mã QR.
 - Mất phiên Zalo được ghi lại và hiện trên trang cả khi chưa đặt nơi nhận báo tin nào.
+
+### Sửa
+
+- Mục **Đồng bộ** tiếp tục theo dõi lần đồng bộ đang chạy sau một lần hỏi trạng thái bị lỗi; trước đây trang đứng yên.
+- Khoá đăng nhập không còn bị giữ lại khi hai lần đăng nhập bằng mã QR chạm nhau đúng lúc một lần kết thúc.
 
 ## [0.1.1] - 2026-12-14
 

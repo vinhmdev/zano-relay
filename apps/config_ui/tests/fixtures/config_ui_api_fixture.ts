@@ -16,6 +16,8 @@ export const MOCK_INSTANCE = {
   broken: "hong",
   /** session.json is there but Zalo refused it (the daemon exited 2): "Cần đăng nhập lại", re-login without force. */
   loggedOut: "bi-dang-xuat",
+  /** an older build made its database: only Nâng cấp works, then it is a plain instance */
+  old: "ban-cu",
 } as const;
 
 export interface MockInstanceFixture {
@@ -385,6 +387,25 @@ export function createInstanceFixtures(nowMs: number): Record<string, MockInstan
         pending_draft_count: 0,
       },
       sync: { recent_runs: [], conversation_count: 12, message_count: 840 },
+      pingTargets: { items: [], upcoming_kinds: ["claude_code_channel", "api_key_runner"], is_import_pending: false },
+    },
+    [MOCK_INSTANCE.old]: {
+      summary: {
+        name: MOCK_INSTANCE.old, is_default: false, is_openable: true, error: null, is_upgrade_needed: true,
+        account: { zalo_uid: "5512907734561234098", display_name: "An (kho)" }, session_state: "saved", session_check_state: "valid",
+        daemon_state: "running", pending_draft_count: 0,
+      },
+      status: {
+        name: MOCK_INSTANCE.old,
+        account: { zalo_uid: "5512907734561234098", display_name: "An (kho)" },
+        daemon: { launchd_label: "local.zano-relay.ban-cu", state: "running", pid: 5120, lease_holder: "daemon", lease_heartbeat_age_ms: 4_000 },
+        session: { file_state: "saved", state: "valid", login_unavailable_streak: 0, open_incident_since: null },
+        last_sync_finished_at: nowMs - 2 * HOUR_MS,
+        webhook: { is_configured: false, url_masked: null, target_count: 0, pending_delivery_count: 0, failed_delivery_count: 0 },
+        send: sendSettings(),
+        pending_draft_count: 0,
+      },
+      sync: { recent_runs: [], conversation_count: 31, message_count: 2_410 },
       pingTargets: { items: [], upcoming_kinds: ["claude_code_channel", "api_key_runner"], is_import_pending: false },
     },
     [MOCK_INSTANCE.broken]: {

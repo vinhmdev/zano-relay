@@ -257,6 +257,12 @@ code {
   color: var(--color-text);
 }
 
+.tabs__item:disabled {
+  color: var(--color-muted);
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .tabs__item--on {
   background: var(--color-surface);
   color: var(--color-text);
@@ -523,6 +529,13 @@ code {
 }
 
 /* ---------- controls ---------- */
+.plain-list {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-1);
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

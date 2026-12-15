@@ -11,6 +11,7 @@ import {
   InstanceSelectionService,
   InstanceStatusScreen,
   InstanceSwitcherScreen,
+  InstanceUpgradeScreen,
 } from "../domains/instance/instances/index.ts";
 import type { InstanceSummary } from "../domains/instance/instances/index.ts";
 import { UiOffScreen, UiProcessApiAdapter, UiShutdownScreen } from "../domains/instance/ui_process/index.ts";
@@ -81,6 +82,8 @@ interface AppState {
   instancesError: Signal<string | null>;
   selectedInstance: Signal<string | null>;
   selectedTab: Signal<ScreenTab>;
+  /** what Nâng cấp did, until the owner moves to another tab or instance */
+  upgradeNotice: Signal<{ message: string; isListenerBack: boolean } | null>;
 }
 
 const CONNECTION_VIEWS = [
@@ -127,6 +130,7 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
       instancesError: signal<string | null>(null),
       selectedInstance: signal<string | null>(null),
       selectedTab: signal<ScreenTab>(SCREEN_TABS.some((item) => item.tab === storedTab) ? (storedTab as ScreenTab) : "overview"),
+      upgradeNotice: signal<{ message: string; isListenerBack: boolean } | null>(null),
     };
     let isRechecking = false;
     /**
@@ -212,15 +216,19 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
 
   const instances = state.instances.value;
   const instance = state.selectedInstance.value;
-  const tab = state.selectedTab.value;
+  const isUpgradeNeeded = instances?.find((item) => item.name === instance)?.is_upgrade_needed === true;
+  // no tab of an instance that waits for Nâng cấp can load anything: the upgrade card takes their place
+  const tab = isUpgradeNeeded ? null : state.selectedTab.value;
 
   const selectInstance = (name: string): void => {
     state.selectedInstance.value = name;
+    state.upgradeNotice.value = null;
     writePreference(wiring.preferenceStorage, SELECTED_INSTANCE_KEY, name);
     wiring.loadInstances();
   };
   const selectTab = (next: ScreenTab): void => {
     state.selectedTab.value = next;
+    state.upgradeNotice.value = null;
     writePreference(wiring.preferenceStorage, SELECTED_TAB_KEY, next);
   };
 
@@ -242,6 +250,7 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
             type="button"
             class={`tabs__item${tab === item.tab ? " tabs__item--on" : ""}`}
             aria-current={tab === item.tab ? "page" : undefined}
+            disabled={isUpgradeNeeded}
             onClick={() => selectTab(item.tab)}
           >
             {item.label}
@@ -260,6 +269,22 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
               items={[{ label: "Lệnh xem lỗi (chạy trong Terminal)", value: "npx github:vinhmdev/zano-relay instances", canCopy: false }]}
             />
           </div>
+        )}
+        {instance !== null && isUpgradeNeeded && (
+          <InstanceUpgradeScreen
+            key={instance}
+            instance={instance}
+            instanceApi={wiring.instanceApi}
+            onUpgraded={(result) => {
+              state.upgradeNotice.value = { message: result.message, isListenerBack: result.is_listener_reinstalled };
+              wiring.loadInstances();
+            }}
+          />
+        )}
+        {state.upgradeNotice.value !== null && !isUpgradeNeeded && (
+          <p class={`notice notice--${state.upgradeNotice.value.isListenerBack ? "ok" : "info"}`} role="status">
+            {state.upgradeNotice.value.message}
+          </p>
         )}
         {instance !== null && tab === "overview" && (
           <InstanceStatusScreen

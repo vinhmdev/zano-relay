@@ -1,12 +1,14 @@
 import type { ApiClientAdapter } from "../../../../core/http/api_client_adapter.ts";
 import type { components, paths } from "../../../../generated/config_ui_api.ts";
-import type { InstanceApi, InstanceStatus } from "../models/instance_status_model.ts";
+import type { InstanceApi, InstanceStatus, UpgradeResult } from "../models/instance_status_model.ts";
 import type { InstanceList } from "../models/instance_summary_model.ts";
 
 type InstanceListWire = paths["/instances"]["get"]["responses"]["200"]["content"]["application/json"];
 type InstanceStatusWire = components["schemas"]["InstanceStatus"];
 
-/** GET /instances and GET /instances/{instance}/status. */
+type UpgradeResultWire = components["schemas"]["UpgradeResult"];
+
+/** GET /instances, GET /instances/{instance}/status and POST /instances/{instance}/upgrade. */
 export class InstanceApiAdapter implements InstanceApi {
   private readonly apiClient: ApiClientAdapter;
 
@@ -24,5 +26,11 @@ export class InstanceApiAdapter implements InstanceApi {
       `/instances/${encodeURIComponent(instance)}/status`,
     );
     return status;
+  }
+
+  async upgradeInstance(instance: string): Promise<UpgradeResult> {
+    const result = await this.apiClient.sendJson<UpgradeResultWire>("POST", `/instances/${encodeURIComponent(instance)}/upgrade`);
+    if (result === null) throw new Error("Trang cấu hình không trả lời về việc nâng cấp.");
+    return result;
   }
 }

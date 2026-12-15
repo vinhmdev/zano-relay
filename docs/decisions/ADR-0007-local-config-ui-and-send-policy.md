@@ -143,7 +143,7 @@ Threats that remain on localhost, and what answers each:
   carries `Cross-Origin-Resource-Policy: same-origin` (no embedding the QR in another page).
 - **DNS rebinding**: `Host` must be exactly `127.0.0.1:<port>` or `localhost:<port>`, on every request.
 - **Other machines**: the server binds `127.0.0.1` only.
-- **Framing and injection**: `Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; frame-ancestors
+- **Framing and injection**: `Content-Security-Policy: default-src 'self'; img-src 'self' data:; frame-ancestors
   'none'; base-uri 'none'; form-action 'self'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on `/api/`. No cookies.
 - Body limit 64 KiB, JSON only (415 otherwise).
@@ -1105,6 +1105,43 @@ and §9, §10 or §14 differ, this section holds.
   that no longer parses; the diff then shows how many lines go, not their text.
 - A file that gets the token is left readable by its owner only, whatever its mode was.
 - The log is opened before the write, so a change that cannot be recorded is not made.
+
+### Upgrade on request
+
+Until now `web` ran the migrations on every instance it opened. Looking at the page wrote to the database, and a newer
+page could migrate it under an older installed listener that went on writing.
+
+- **Opening never migrates an existing database.** Before the data dir is claimed or the database opened for writing, it
+  is read for missing migrations. Any missing: `is_upgrade_needed` in `GET /instances`, and every route of the instance
+  answers 409 `upgrade_needed`. `web` still starts, and other instances work as usual. A database that is up to date
+  is opened as before; opening also claims the data dir marker and sets the file mode.
+- **A new database is not an old one.** With no file, or a file without any table, the database is created and migrated
+  at once, so a first run works from `web` alone.
+- **`POST /instances/{i}/upgrade`** (the button **Nâng cấp**, one at a time per instance) stops the instance's own
+  listener however it was installed, migrates, and installs it again from the running build. A plist that is not loaded
+  is replaced too, or the old build would start at the next macOS login. A `make daemon-install` job becomes a
+  runtime-copy job, as a QR login does (ADR-0008).
+- **Refused with nothing changed** (409 `refused`): another live process holds the listener lease, the job's arguments
+  cannot be read, launchd does not let the job go, or node, config or data sit in a folder launchd cannot read. A label
+  another install uses is left alone and does not block: that install does not use this data.
+- **A failed migration** starts the old listener again from its own plist. Each migration is one transaction, so earlier
+  ones stay applied; they are additive. A listener that does not come back after a good migration is not an error: the
+  answer says to press **Bật lại**.
+- `refreshInstalled` at `web` start skips an instance that waits for **Nâng cấp**: the new listener would migrate as it
+  starts.
+- **Rejected**: upgrading by itself at `web` start after stopping the listener (looking would still write, and stop a
+  running listener); opening an old database read-only (every screen would need to know every older schema).
+- **Not covered**: other commands (`sync`, `mcp` without `--read-only`, `daemon`) still migrate as they start, as
+  before. An agent app that resolves a newer package can therefore migrate under an older listener; migrations are
+  additive, which keeps that safe so far.
+
+### Phase A notes closed
+
+- `login.lock`: a holder that releases while another process has the lock moved aside for a stale check now also deletes
+  the moved file, so the lock cannot come back owned by the page's live pid.
+- The CSP no longer allows `blob:` images; the QR is a `data:` URL.
+- `login.scanned_by` is shown while the login waits for the confirmation on the phone.
+- A failed poll of a running sync or phone pull no longer ends the polling. It stops on 401, 403, 404 and on a final state.
 
 ## Consequences
 

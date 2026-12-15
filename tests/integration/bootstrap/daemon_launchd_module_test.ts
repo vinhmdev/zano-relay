@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { DaemonLaunchdModule, type DaemonLaunchdDeps } from "../../../src/bootstrap/daemon_launchd_module.ts";
+import { DaemonLaunchdModule } from "../../../src/bootstrap/daemon_launchd_module.ts";
 import { UiModule } from "../../../src/bootstrap/ui_module.ts";
 import { DatabaseAdapter } from "../../../src/core/database/database_adapter.ts";
 import { MigrationAdapter } from "../../../src/core/database/migration_adapter.ts";
@@ -20,6 +20,7 @@ import { PhoneSyncRequestRepository } from "../../../src/domains/sync/phone_sync
 import { SyncRunRepository } from "../../../src/domains/sync/sync_runs/index.ts";
 import { isolatedHome, writeConfig } from "../../support/home_fixture.ts";
 import { launchdJob, OWNER_HOME } from "../../support/launchd_fixture.ts";
+import { createLaunchdFake } from "../../support/launchd_fake.ts";
 import { FakeZaloClient } from "../../support/zalo_client_fake.ts";
 
 const { home } = isolatedHome();
@@ -41,44 +42,7 @@ fs.writeFileSync(NODE, "");
 
 const config = (): ResolvedConfig => AppConfig.loadAppConfig({});
 
-/**
- * A fake launchd: never the machine's real launchctl. bootstrap reads the plist it is given and "runs" it; bootout
- * unloads; print shows what a loaded job runs (its arguments and PATH), like `launchctl print`.
- */
-function fakeLaunchd(preloaded: Record<string, LaunchdJobState> = {}) {
-  const jobs = new Map<string, LaunchdJobState>(Object.entries(preloaded));
-  const calls: string[] = [];
-  /** a job launchd does not let go: bootout fails and the job stays loaded (finding 1) */
-  const stuck = { isBootoutStuck: false };
-  let nextPid = 5000;
-  const deps: DaemonLaunchdDeps = {
-    home, userHome: home, packageDir: PACKAGE, nodePath: NODE, sleep: async () => {},
-    jobState: async (label) => {
-      calls.push(`print ${label}`);
-      return jobs.get(label) ?? { loaded: false, running: false, pid: null };
-    },
-    bootstrap: async (file) => {
-      calls.push(`bootstrap ${file}`);
-      const xml = fs.readFileSync(file, "utf8");
-      const label = /<key>Label<\/key>\s*<string>([^<]+)<\/string>/.exec(xml)?.[1] ?? "";
-      const pid = nextPid++;
-      jobs.set(label, {
-        loaded: true, running: true, pid, lastExitCode: null,
-        job: { plistPath: file, arguments: LaunchdPlistService.programArgumentsOf(xml), environment: { PATH: "/usr/bin" }, workingDirectory: null },
-      });
-      return { code: 0 };
-    },
-    bootout: async (label) => {
-      calls.push(`bootout ${label}`);
-      if (stuck.isBootoutStuck) return { code: 5 };
-      jobs.delete(label);
-      return { code: 0 };
-    },
-    env: {},
-  };
-  const writes = (): string[] => calls.filter((c) => !c.startsWith("print "));
-  return { deps, jobs, calls, writes, stuck };
-}
+const fakeLaunchd = (preloaded: Record<string, LaunchdJobState> = {}) => createLaunchdFake({ home, packageDir: PACKAGE, nodePath: NODE }, preloaded);
 
 const resetFiles = (): void => {
   fs.rmSync(PLIST, { force: true });

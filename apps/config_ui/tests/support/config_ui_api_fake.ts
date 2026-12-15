@@ -65,6 +65,7 @@ interface InstanceState {
   loginRun: LoginRun | null;
   loginAttempts: number;
   isLoginFinalApplied: boolean;
+  isUpgradeNeeded: boolean;
   syncRuns: Map<number, { run: Schemas["SyncRun"]; startedAt: number }>;
   phoneRequests: Map<number, { request: Schemas["PhoneSyncRequest"]; requestedAt: number }>;
   /** the send switch as the mock config.yaml says (ADR-0010) */
@@ -163,6 +164,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       loginRun: null,
       loginAttempts: 0,
       isLoginFinalApplied: false,
+      isUpgradeNeeded: fixture.summary.is_upgrade_needed === true,
       syncRuns: new Map(),
       phoneRequests: new Map(),
       isSendEnabled: fixture.status?.send.is_send_enabled ?? false,
@@ -190,7 +192,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
         : { status: "expired", qr_renewed_at: renewedAt, reason: "Mã QR hết hạn trước khi được quét." };
     }
     if (elapsed < loginStepMs) return { status: "waiting_scan", qr_renewed_at: renewedAt, reason: null };
-    if (elapsed < 2 * loginStepMs) return { status: "scanned", qr_renewed_at: renewedAt, reason: null };
+    if (elapsed < 2 * loginStepMs) return { status: "scanned", qr_renewed_at: renewedAt, reason: null, scanned_by: state.fixture.summary.account?.display_name ?? null };
     if (!state.isLoginFinalApplied) {
       state.isLoginFinalApplied = true;
       state.sessionState = "saved";
@@ -466,6 +468,16 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
     const { fixture } = state;
     const name = fixture.summary.name;
     const route = `${method} ${rest.join("/")}`;
+    if (route === "POST upgrade") {
+      const isOld = state.isUpgradeNeeded;
+      state.isUpgradeNeeded = false;
+      return json(200, isOld
+        ? { applied_migration_count: 2, is_listener_reinstalled: true, message: "Đã nâng cấp dữ liệu. Nghe tin nền đã chạy lại bằng bản mới." }
+        : { applied_migration_count: 0, is_listener_reinstalled: false, message: "Dữ liệu đã dùng được với bản này, không cần nâng cấp." });
+    }
+    if (state.isUpgradeNeeded) {
+      return error(409, "upgrade_needed", "Dữ liệu này do một bản Zano-relay cũ tạo. Bấm Nâng cấp trên trang cấu hình để dùng tiếp.");
+    }
     if (route === "GET status") {
       const status = fixture.status;
       if (status === null) return error(422, "instance_unavailable", "Instance này không mở được.");
@@ -738,7 +750,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
         return json(200, {
           start_instance: options.startInstance ?? null,
           instances: [...instances.values()].map((state) => ({
-            ...state.fixture.summary, session_state: state.sessionState, session_check_state: state.sessionCheck, session_refused_at: state.refusedAt,
+            ...state.fixture.summary, is_upgrade_needed: state.isUpgradeNeeded, session_state: state.sessionState, session_check_state: state.sessionCheck, session_refused_at: state.refusedAt,
             login_state: loginStateView(state), pending_draft_count: pendingDraftCount(state),
           })),
         });

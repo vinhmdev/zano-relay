@@ -25,6 +25,8 @@ export interface InstanceSummary {
   is_default: boolean;
   is_openable: boolean;
   error?: string | null;
+  /** an older build made its database: nothing but Nâng cấp works until the owner presses it */
+  is_upgrade_needed?: boolean;
   account?: InstanceAccount | null;
   session_state?: SessionFileState;
   session_check_state?: SessionCheckState;

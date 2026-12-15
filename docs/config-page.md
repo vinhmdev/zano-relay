@@ -26,6 +26,18 @@ Ví dụ:
 npx github:vinhmdev/zano-relay --instance cong-viec web --port 8790 --no-open
 ```
 
+## Nâng cấp dữ liệu
+
+Bản mới đôi khi cần sắp xếp lại dữ liệu do bản cũ tạo. Khi đó trang chỉ hiện thẻ **Cần nâng cấp dữ liệu** và chưa thay
+đổi gì: nghe tin nền vẫn chạy bản cũ.
+
+1. Chờ các lệnh đồng bộ hay nghe tin đang chạy trong Terminal xong, nếu có.
+2. Bấm **Nâng cấp**. Trang dừng nghe tin nền, nâng cấp dữ liệu, rồi chạy lại nghe tin nền bằng bản mới.
+3. Trang báo nghe tin nền chưa chạy lại thì mở **Tổng quan** và bấm **Bật lại**.
+
+Tin đã lưu, phiên đăng nhập và cài đặt giữ nguyên. Nâng cấp lỗi giữa chừng thì trang nói lý do và cho nghe tin nền chạy lại
+như cũ. Nâng cấp xong thì khởi động lại ứng dụng agent đang mở, và đừng mở dữ liệu này bằng bản cũ nữa.
+
 ## Chi tiết kỹ thuật
 
 Mỗi thẻ nói việc cần biết bằng lời trước. Lệnh, đường dẫn file, mã tài khoản Zalo, tên dịch vụ launchd và khoá trong

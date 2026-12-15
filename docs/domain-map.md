@@ -71,7 +71,7 @@ routes of `integration/agent_apps` ("Kết nối") are handed over by `bootstrap
 
 | UI domain | Feature | What it shows | Server side |
 |---|---|---|---|
-| **instance** | `instances` | instance switcher, Tổng quan (overview) | `bootstrap/ui_module.ts` (`GET /instances`, `GET /instances/{i}/status`), composed from several features; instances are not a server domain (ADR-0005) |
+| **instance** | `instances` | instance switcher, Tổng quan (overview) | `bootstrap/ui_module.ts` (`GET /instances`, `GET /instances/{i}/status`, `POST /instances/{i}/upgrade` through `bootstrap/instance_upgrade_module.ts`), composed from several features; instances are not a server domain (ADR-0005) |
 
 **Instances** ([ADR-0005](decisions/ADR-0005-named-instances-one-account-each.md)) are not a domain: an instance is a
 whole separate copy of everything above (its own database, so every table in this map exists once per instance). Every

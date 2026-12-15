@@ -311,7 +311,7 @@ test("static files: the built page with CSP and security headers; traversal and 
     assert.equal(page.status, 200);
     assert.match(page.body, /Zano-relay/);
     assert.match(String(page.headers["content-security-policy"]), /default-src 'self'.*frame-ancestors 'none'/);
-    assert.match(String(page.headers["content-security-policy"]), /img-src 'self' data: blob:;/, "the QR may be shown from a blob: URL");
+    assert.match(String(page.headers["content-security-policy"]), /img-src 'self' data:;/, "the QR is shown from a data: URL; blob: is not needed");
     assert.equal(page.headers["x-content-type-options"], "nosniff");
     assert.equal(page.headers["referrer-policy"], "no-referrer");
     assert.equal(page.headers["cross-origin-resource-policy"], "same-origin", "no embedding the QR in another page");

@@ -42,6 +42,7 @@ import { ListenerLeaseRepository } from "../domains/sync/listener_leases/index.t
 import { PhoneSyncRequestHttpHandler } from "../domains/sync/phone_sync_requests/index.ts";
 import { DaemonLaunchdModule, type DaemonLaunchdDeps } from "./daemon_launchd_module.ts";
 import { InstanceModule } from "./instance_module.ts";
+import { InstanceUpgradeModule } from "./instance_upgrade_module.ts";
 
 const { json, errorBody } = UiResponseService;
 
@@ -55,7 +56,7 @@ const DEFAULT_UI_PORT = 8760;
 const MAX_BODY_BYTES = 64 * 1024;
 /** How long shutdown waits for running work (sync, login, phone sync) to stop at its next step. */
 const SHUTDOWN_WAIT_MS = 10_000;
-const CSP = "default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const CSP = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const INSTANCE_PATTERN = /^(default|[a-z0-9][a-z0-9-]{0,30})$/;
 /** The command name in hints (ADR-0006). */
 const CLI_NAME = NPX_COMMAND;
@@ -91,7 +92,7 @@ export interface UiServerOptions {
   now?: () => number;
   /**
    * The background listener's autostart (ADR-0008): installed after a QR login here, its card (`GET /daemon`,
-   * `POST /daemon/install`) and its removal on logout. Absent = no autostart (the routes are not mounted).
+   * `POST /daemon/install`), its removal on logout, and the stop around Nâng cấp (`POST /upgrade`). Absent = no autostart (the routes are not mounted).
    */
   daemonLaunchd?: DaemonLaunchdDeps;
 }
@@ -106,8 +107,8 @@ export interface UiServer {
   close(): Promise<void>;
 }
 
-/** One opened instance: its context, or why it cannot be opened. */
-type OpenedInstance = { ctx: UiInstanceContext; close(): void } | { error: string };
+/** One opened instance: its context, why it cannot be opened, or that its database waits for Nâng cấp. */
+type OpenedInstance = { ctx: UiInstanceContext; close(): void } | { error: string } | { isUpgradeNeeded: true };
 
 /** launchd + lease → the contract's daemon state. */
 function daemonState(job: LaunchdJobState | null, leaseKind: string | null): "running" | "waiting" | "stopped" | "not_installed" | "unknown" {
@@ -199,7 +200,7 @@ async function instanceStatus(ctx: UiInstanceContext, o: UiServerOptions): Promi
     // config.yaml as it is now: the send switch can change while this page runs (ADR-0010)
     send: SendSettingsHttpHandler.describe(ctx),
     pending_draft_count: new ListDraftsUseCase(ctx.db, ctx.now).countPending(),
-    // the Nháp screen (ADR-0007 §7.5) is built; the Cloud channel (§7.2 to §7.4) is not
+    // the Nháp screen (ADR-0007 §7.5) is built
     is_draft_feature_ready: true,
   };
 }
@@ -298,7 +299,8 @@ function parsePort(v: string): number {
 
 /**
  * Start the UI server on `port` (a busy port is a ConfigError, exit 78: never another port). Opens the first instance
- * at once, so a broken config fails here rather than in the browser; the others open lazily on their first request.
+ * at once, so a broken config fails here rather than in the browser; the others open lazily on their first request. A
+ * database an older build made is not opened and not migrated: the page offers Nâng cấp for it (InstanceUpgradeModule).
  */
 async function startServer(o: UiServerOptions): Promise<UiServer> {
   const now = o.now ?? Date.now;
@@ -314,15 +316,25 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
   const shutdownRequested = new Promise<void>((resolve) => { requestShutdown = resolve; });
   const instances = new Map<string, { ctx: UiInstanceContext; close(): void }>();
 
-  /** Opened instances are kept; a failure is not, so a config fixed while the UI runs opens on the next request. */
+  const flagsOf = (name: string): GlobalOpts => (name === o.firstInstance ? { ...o.globals, instance: name } : { instance: name });
+
+  /** Read-only, before the data dir is claimed or the database opened for writing. Throws on a broken config or file. */
+  const isUpgradeNeeded = (name: string): boolean => {
+    if (instances.has(name)) return false;
+    const { instance, config, dataDir } = flagsOf(name);
+    return MigrationAdapter.isUpgradeNeeded(AppConfig.loadAppConfig({ instance, config, dataDir }).paths.dbFile);
+  };
+
+  /** Opened instances are kept; anything else is not, so a config fixed while the UI runs opens on the next request. */
   const openInstance = (name: string): OpenedInstance => {
     const known = instances.get(name);
     if (known) return known;
     try {
-      const flags = name === o.firstInstance ? { ...o.globals, instance: name } : { instance: name };
-      const { config, log } = CliContextAdapter.resolveInstanceContext(flags);
+      if (isUpgradeNeeded(name)) return { isUpgradeNeeded: true };
+      const { config, log } = CliContextAdapter.resolveInstanceContext(flagsOf(name));
       const db = DatabaseAdapter.openDatabase(config.paths.dbFile);
       try {
+        // only a new database has anything to apply here (the first run works from `web` alone)
         MigrationAdapter.migrate(db);
       } catch (err) {
         db.close();
@@ -385,6 +397,30 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
   ];
   const agentApps = new AgentAppHttpHandler(() => o.agentApps ?? AgentAppLocatorAdapter.defaultDeps(), o.now ?? Date.now);
 
+  /** One upgrade per instance at a time: a second press waits for the first and gets its answer. */
+  const upgrades = new Map<string, Promise<UiResponse>>();
+  const upgrade = (name: string, daemonLaunchd: DaemonLaunchdDeps): Promise<UiResponse> => {
+    const running = upgrades.get(name);
+    if (running) return running;
+    const work = (async (): Promise<UiResponse> => {
+      let context: ReturnType<typeof CliContextAdapter.resolveInstanceContext>;
+      try {
+        context = CliContextAdapter.resolveInstanceContext(flagsOf(name));
+      } catch (err) {
+        throw new UiHttpError(422, "instance_unavailable", SecretRedactionService.redactText((err as Error).message));
+      }
+      try {
+        const r = await InstanceUpgradeModule.execute(context.config, daemonLaunchd, context.log);
+        return json({ applied_migration_count: r.appliedMigrationCount, is_listener_reinstalled: r.isListenerReinstalled, message: r.message });
+      } catch (err) {
+        throw DaemonLaunchdModule.httpError(err);
+      }
+    })().finally(() => upgrades.delete(name));
+    upgrades.set(name, work);
+    track(work);
+    return work;
+  };
+
   /** GET /instances: every known instance, whether it can be opened, and its state (read-only; nothing is claimed). */
   const listInstances = async (): Promise<Record<string, unknown>> => {
     const all = await InstanceModule.listInstances({
@@ -397,8 +433,14 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
         const error = s.configProblem ?? (clash ? `Trùng thư mục với instance "${clash.other}" (${clash.value})` : null);
         const dbFile = loaded?.paths.dbFile ?? path.join(s.dataDir, "missing.db");
         const lease = leaseIn(dbFile);
+        let isOld = false;
+        try {
+          isOld = error === null && isUpgradeNeeded(s.name);
+        } catch {
+          // an unreadable database is reported by the instance's own routes (422)
+        }
         return {
-          name: s.name, is_default: s.isDefault, is_openable: error === null, error,
+          name: s.name, is_default: s.isDefault, is_openable: error === null, error, is_upgrade_needed: isOld,
           account: s.account ? { zalo_uid: s.account.zaloUid, display_name: s.account.name } : null,
           session_state: s.session, session_check_state: s.sessionCheck.state, session_refused_at: s.sessionCheck.refusedAt,
           login_state: loginStateJson(s.loginState), daemon_state: daemonState(s.launchd, lease?.holderKind ?? null),
@@ -422,12 +464,16 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
     if (!INSTANCE_PATTERN.test(name) || InstanceConfig.nameProblem(name) !== null || !InstanceRegistryAdapter.knownInstanceNames(home).includes(name)) {
       throw new UiHttpError(404, "not_found", `Không có instance "${name}"`);
     }
+    if (method === "POST" && rest === "/upgrade" && o.daemonLaunchd) return upgrade(name, o.daemonLaunchd);
     for (const r of routes) {
       if (r.method !== method) continue;
       const params = matchPath(r.path, rest);
       if (!params) continue;
       const opened = openInstance(name);
       if ("error" in opened) throw new UiHttpError(422, "instance_unavailable", opened.error);
+      if ("isUpgradeNeeded" in opened) {
+        throw new UiHttpError(409, "upgrade_needed", "Dữ liệu này do một bản Zano-relay cũ tạo. Bấm Nâng cấp trên trang cấu hình để dùng tiếp.");
+      }
       return r.handle({ ...req, params }, opened.ctx);
     }
     return null;

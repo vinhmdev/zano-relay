@@ -46,7 +46,9 @@ keep running in the background, and not be something the user can switch off. Tw
 3. **TCC guard.** Before installing, node, the config file, the data dir and the media dir are resolved (realpath) and
    refused if inside `~/Desktop`, `~/Documents` or `~/Downloads`, with a message saying what to move.
 4. **Upgrades.** On `web` start, every loaded job whose plist runs a runtime copy that is not the current build's, or
-   whose node no longer exists, is reinstalled from the current build and node. Jobs installed by
+   whose node no longer exists, is reinstalled from the current build and node. Since 2026-12-15 an instance whose
+   database still lacks migrations of this build is skipped: its listener moves when the owner presses **Nâng cấp**
+   (ADR-0007, "Upgrade on request"). Jobs installed by
    `make daemon-install` (they run a clone's `dist/cli.js`) are left alone until the next QR login on the page, which
    replaces them. A `web` that runs from a git checkout (a `.git` beside `package.json`) refreshes nothing unless
    `ZANO_RELAY_DEV_REFRESH=1`, so a developer's work build never takes over the listener by itself; a QR login or
