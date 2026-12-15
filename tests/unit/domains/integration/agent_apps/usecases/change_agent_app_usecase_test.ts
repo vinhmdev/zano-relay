@@ -221,6 +221,16 @@ test("a broken file that names an Orca entry is never restored over: what that e
   }
 });
 
+test("a backup with a server set to null, or to another value that is no object, is restored like any other", async () => {
+  const text = JSON.stringify({ mcpServers: { off: null, odd: 5, list: [] } });
+  writeCursor(text);
+  now += 1000;
+  await changes.apply("cursor", changes.plan("cursor", { action: "add", instance: "default" }).id);
+  const [backup] = changes.backups("cursor");
+  await changes.apply("cursor", changes.plan("cursor", { action: "restore", backupId: backup?.id }).id);
+  assert.equal(fs.readFileSync(CURSOR, "utf8"), text);
+});
+
 test("Claude Code goes through its CLI: add-json with an argument array from $HOME, update = remove then add, remove; no file edit, no backup", async () => {
   fs.writeFileSync(CLAUDE, JSON.stringify({ numStartups: 1, mcpServers: { git: { command: "uvx" } } }));
   const entry = { type: "stdio", command: "npx", args: ARGS };

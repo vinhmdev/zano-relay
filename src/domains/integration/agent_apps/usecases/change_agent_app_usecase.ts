@@ -190,7 +190,7 @@ export class ChangeAgentAppUseCase {
     if (old.text === target.text) throw new AgentAppError("refused", "Tệp đang giống hệt bản sao lưu này.");
     return {
       ...this.base(app, target), action: "restore", instance: null, entryName: null, transport: null, before: null, after: null, cliCalls: [],
-      content: old.text, hasSecret: Object.values(restored).some((e) => typeof e === "object" && e.headers !== undefined),
+      content: old.text, hasSecret: Object.keys(restored).some((name) => ServerEntryService.entryIn(restored, name)?.headers !== undefined),
       diff: ConfigDiffService.unified(target.path, target, old, app.format === "jsonc", app.key),
     };
   }
