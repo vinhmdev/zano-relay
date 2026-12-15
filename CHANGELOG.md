@@ -5,6 +5,10 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 
 ## [Chưa phát hành]
 
+### Sửa
+
+- Kéo lịch sử từ điện thoại không còn dừng sau vài hội thoại vì một tin có `ttl` hay số lạ (`cannot store REAL value in INTEGER column messages.ttl`): tin không lưu được bị bỏ qua và đếm (trang, CLI và MCP nêu số tin bỏ qua), các tin và hội thoại còn lại vẫn được lưu; lần kéo dừng giữa chừng báo **Lỗi** kèm số hội thoại đã lưu thay vì **Xong**. Ai đã kéo hỏng ở bản cũ chạy lại **Kéo lịch sử từ điện thoại** (khoảng cũ, hay toàn bộ lịch sử) để bổ sung phần thiếu; tin đã lưu không bị trùng.
+
 ## [0.1.1] - 2026-12-14
 
 Bản này đổi cách agent gửi tin: đọc mục **Đổi** trước khi nâng cấp. Agent đang chạy bản cũ cần khởi động lại một lần.

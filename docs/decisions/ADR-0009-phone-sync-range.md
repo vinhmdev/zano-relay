@@ -86,9 +86,10 @@ The wrapper relies on zca-js 2.4.0 reading `api.decryptGlobalID` off the API obj
   message included).
 - **Not resumable.** zca-js returns the whole result only at the end, in memory; there is no cursor to continue from,
   and asking in several windows would mean several sync sessions, each of which may need the owner's confirmation on
-  the phone. A sync that fails or is stopped midway stores nothing from that attempt; the owner runs it again, and
-  thanks to idempotency that is safe. `sync_state` scope `phone_sync` records the requested start and when it last
-  completed.
+  the phone. A sync that fails while the phone is still sending stores nothing from that attempt; one that fails while
+  saving keeps the conversations already saved (one transaction each; see the amendment below). Either way the owner
+  runs it again, and thanks to idempotency that is safe. `sync_state` scope `phone_sync` records the requested start and
+  when it last completed.
 - **A stop is not immediate while the phone is sending.** zca-js `syncMessages` takes no abort signal, so while the
   phone is sending, a stop takes effect only when the phone finishes or stalls: zca-js gives up after 120 s without a
   confirm (or without the phone coming back from the background) and after 30 s without the next batch
@@ -109,3 +110,30 @@ The wrapper relies on zca-js 2.4.0 reading `api.decryptGlobalID` off the API obj
   in the daemon; `get_sync_status` shows the `phone_sync` state.
 - The real limit on how far back is the phone's storage, which this project cannot see or test without a real account.
   If a real run shows the phone trimming old ranges, that is recorded here and in docs/development.md, not hidden.
+
+## Amendment 2026-12-15: one bad message ends nothing, and an early stop is never "done"
+
+Found on the owner's install: both full pulls (625 conversations, 258,118 messages) stored 9 to 12 conversations and then
+failed with `cannot store REAL value in INTEGER column messages.ttl`, yet the request rows said `done` with an empty reason.
+
+- **Cause.** zca-js 2.4.0 decodes protobuf fields of kind `number` (`ttl`, `timestamp`, `lastTs`, …) as
+  `Number(unsigned 64-bit varint)` (`dist/sync/proto.js`). A `ttl` of -1 is written as the varint 2^64−1 and arrives as the
+  double 1.8446744073709552e19. The phone path wrote `meta.ttl` unconverted (the listener path used `toInt`), node:sqlite
+  binds it as REAL and the STRICT INTEGER column refuses. The pull's single catch ended it, after the conversations
+  already saved (each conversation is its own transaction). Reproduced through the real decoder with a one-message chunk.
+  The phone's real value was not seen (UNVERIFIED); any fraction, infinity or integer beyond 2^53−1 fails the same way.
+- **One conversion.** `TimeService.toInt` returns a safe integer or `null` (never a fraction, `NaN`, an infinity, a Long
+  object or an integer beyond ±(2^53−1)); every number the phone path writes to an INTEGER column goes through it
+  (`MessageMapper`: `sent_at`, `ttl`, mention `pos`/`len`/`type`, attachment size and dimensions). A message whose time
+  is unusable is skipped; a mention whose position is unusable is dropped.
+- **Blast radius.** `IngestPayloadUseCase.messagesBatchSkippingRefused` writes a conversation in one transaction; if the
+  database refuses a row (`DatabaseAdapter.isRowFault`: a constraint, or a value node:sqlite cannot bind or read) it
+  writes that conversation's messages one by one and skips exactly the refused ones, counted in `phoneMessagesSkipped`
+  and logged by reason only. Any other error (disk full, locked, corrupt, a bug) still ends the pull as an error.
+  Counters of a rolled-back transaction are restored, so a retry never counts a message twice.
+- **Report.** `AccountSyncSummary.phoneStoppedBecause` is set when the pull ends before it was whole (including a phone
+  that sent nothing but errors). The request is then `error` with `reason` and the partial `result` (contract
+  config_ui_api 0.9.1); the CLI exits 1; MCP `sync_from_phone` answers an error result. A run that only skipped
+  messages is `done` with the count. No migration: `result_json` and `reason` already exist, and a v0.1.1 listener
+  keeps working. Rows a v0.1.1 listener wrote as `done` with a `phone_sync: …` entry in `result.errors` are shown as
+  `error` on read (the stored row is not rewritten).

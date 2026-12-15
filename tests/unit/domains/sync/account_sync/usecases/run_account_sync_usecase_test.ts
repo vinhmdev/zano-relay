@@ -516,4 +516,61 @@ describe("RunAccountSyncUseCase", () => {
     assert.match(s2.phoneStoppedBecause ?? "", /điện thoại không gửi được lịch sử/);
     assert.equal(one<{ status: string }>(empty.db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "error");
   });
+
+  test("running the pull again fills in the conversations a failed pull left out, with no duplicates (half-filled database)", async () => {
+    const { db, client } = make();
+    db.function("fail_disk_full", () => { throw Object.assign(new Error("database or disk is full"), { errcode: 13 }); });
+    db.exec("CREATE TRIGGER tr_half_fill BEFORE INSERT ON messages WHEN NEW.msg_id = 'stop-here' BEGIN SELECT fail_disk_full(); END;");
+    const conv = (n: number, id: string) => ({
+      threadId: `70010000000000001${n}`, type: 0, lastTs: T0, lastMsgId: id, lastCliMsgId: `cli-${id}`, respondedByMe: false, partition: `p${n}`,
+      messages: [
+        { msgId: `${id}-a`, cliMsgId: `cli-${id}-a`, uidFrom: `70010000000000001${n}`, ts: T0, msgType: 1, status: 4, content: `text-${id}-a` },
+        { msgId: id, cliMsgId: `cli-${id}`, uidFrom: `70010000000000001${n}`, ts: T0 + 1, msgType: 1, status: 4, content: `text-${id}` },
+      ],
+    });
+    client.phone = { errors: [], conversations: [conv(1, "m1"), conv(2, "m2"), conv(3, "stop-here"), conv(4, "m4")] };
+    const opts = { delayMs: 1, contacts: false, groups: false, groupHistory: false, phoneSince: 0 };
+    const first = await new RunAccountSyncUseCase(db, client, silentLogger, opts, { sleep: async () => {}, now: tickingClock() }).run();
+    // the failure leaves the database as the owner found it: the first conversations stored, the rest missing
+    assert.equal(first.phoneConversations, 2);
+    assert.notEqual(first.phoneStoppedBecause, null);
+    assert.equal(count(db, "messages", "source = 'phone_sync'"), 4);
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_state WHERE scope = 'phone_sync'").status, "error");
+
+    db.exec("DROP TRIGGER tr_half_fill");
+    const second = await new RunAccountSyncUseCase(db, client, silentLogger, opts, { sleep: async () => {}, now: tickingClock() }).run();
+    assert.equal(second.phoneStoppedBecause, null);
+    assert.equal(second.phoneConversations, 4);
+    assert.equal(second.ingest.messagesInserted, 4, "only the missing conversations' messages are new");
+    assert.equal(second.ingest.messagesUpdated, 0, "what was stored before is left as it was");
+    assert.equal(count(db, "messages", "source = 'phone_sync'"), 8);
+    assert.equal(one<{ n: number }>(db, "SELECT COUNT(DISTINCT msg_id) AS n FROM messages").n, 8, "no message is stored twice");
+    assert.equal(count(db, "conversations", "thread_type = 'user'"), 4);
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_state WHERE scope = 'phone_sync'").status, "done");
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs ORDER BY id DESC LIMIT 1").status, "done");
+  });
+
+  test("the log names how many messages were skipped and why, never a message's text or id", async () => {
+    const { db, client } = make();
+    db.exec("CREATE TRIGGER tr_log_fault BEFORE INSERT ON messages WHEN NEW.msg_id = 'secret-id-777' BEGIN SELECT RAISE(ABORT, 'CHECK constraint failed: simulated'); END;");
+    client.phone = {
+      errors: [],
+      conversations: [{
+        threadId: "7001000000000000041", type: 0, lastTs: T0, lastMsgId: "x", lastCliMsgId: "cli-x", respondedByMe: false, partition: "p1",
+        messages: [
+          { msgId: "secret-id-777", cliMsgId: "cli-777", uidFrom: "7001000000000000041", ts: T0, msgType: 1, status: 4, content: "mật khẩu ví là hoa-hồng-bí-mật" },
+          { msgId: "fine-1", cliMsgId: "cli-1", uidFrom: "7001000000000000041", ts: Number.NaN, msgType: 1, status: 4, content: "tin có giờ hỏng hoa-hồng-bí-mật" },
+          { msgId: "fine-2", cliMsgId: "cli-2", uidFrom: "7001000000000000041", ts: T0, msgType: 1, status: 4, content: "tin lành" },
+        ],
+      }],
+    };
+    const lines: string[] = [];
+    const log = { debug: (m: string) => lines.push(m), info: (m: string) => lines.push(m), warn: (m: string) => lines.push(m), error: (m: string) => lines.push(m) };
+    const s = await new RunAccountSyncUseCase(db, client, log, { delayMs: 1, contacts: false, groups: false, groupHistory: false, phoneSince: 0 }, { sleep: async () => {}, now: tickingClock() }).run();
+    assert.equal(s.phoneMessagesSkipped, 2);
+    const all = lines.join("\n");
+    assert.match(all, /bỏ qua 1 tin không lưu được \(CHECK constraint failed: simulated\)/);
+    assert.doesNotMatch(all, /hoa-hồng-bí-mật|mật khẩu|secret-id-777|fine-1|tin lành/);
+    assert.doesNotMatch(JSON.stringify(s.errors), /hoa-hồng-bí-mật|secret-id-777/);
+  });
 });

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Zano-relay config UI API
-  version: 0.9.0
+  version: 0.9.1
   description: |
     Local HTTP API served by `zano-relay web` on 127.0.0.1 for the on-demand config page. ADR-0007. Phase A is built
     (x-phase: a): instances, status, login, daemon restart, sync, phone sync, agent-app detection and snippets, ping
@@ -82,6 +82,12 @@ info:
     `DELETE /instances/{instance}/cloud-review/link` undoes the link. `is_dry_run` is `send.dry_run` as the file says now. A draft the owner sends with "ok" in Cloud goes straight to `sending` with `decided_via` `owner_zalo`;
     "huỷ" discards it the same way. No grace period: status `approved` and `send_after` stay in the schema but are
     never set. The notices and replies run in the daemon, not in this API.
+
+    0.9.1 (phone pull that stops early, 2026-12-15, ADR-0009 amendment): no new field and no migration. A phone sync
+    request whose pull stopped before it was whole is `error` with `reason` and the partial `result`, never `done`;
+    `result` gains `phone_conversations_received`, `phone_messages_skipped`, `phone_parts_failed` and
+    `phone_stopped_because`. A `done` request may report skipped messages. Rows a v0.1.1 listener stored as `done` with a
+    `phone_sync: …` entry in `result.errors` are returned as `error` (read-time only).
 servers:
   - url: http://127.0.0.1:{port}/api/v1
     variables:

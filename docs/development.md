@@ -225,7 +225,28 @@ mà không sao lưu, sẽ không có). Điện thoại có cắt khoảng rất 
 
 **Chạy lại an toàn, không chạy tiếp được.** Mỗi tin là một dòng theo `msg_id` (tin không có id toàn cục dùng
 `cli:<người gửi>:<cliMsgId>`), nên chạy lại cùng khoảng hay khoảng chồng lên không tạo tin trùng. zca-js chỉ trả kết
-quả một lần ở cuối, không có con trỏ: lần chạy hỏng giữa chừng không lưu gì của lần đó, chạy lại từ đầu.
+quả một lần ở cuối, không có con trỏ: lần chạy hỏng khi điện thoại còn đang gửi không lưu gì, chạy lại từ đầu. Hỏng
+khi đang lưu thì các hội thoại đã lưu xong vẫn nằm đó (mỗi hội thoại một giao dịch); chạy lại bổ sung phần còn thiếu,
+không lưu trùng phần đã có (ADR-0009 §5, sửa 2026-12-15).
+
+**Một tin không lưu được không làm dừng lần kéo.** Mọi số điện thoại gửi để ghi vào cột INTEGER (thời gian, `ttl`,
+vị trí và độ dài nhắc tên, kích thước, chiều rộng, chiều cao, thời lượng tệp) đi qua một hàm chuyển duy nhất,
+`TimeService.toInt`: kết quả luôn là số nguyên an toàn (±2^53−1) hoặc `null`, không bao giờ là số thập phân, `NaN`,
+vô cùng hay số nguyên quá lớn. Nguyên nhân lỗi cũ: zca-js đọc trường `number` của protobuf bằng
+`Number(varint 64 bit không dấu)`, nên một `ttl` điện thoại ghi là -1 (2^64−1) thành `1.8446744073709552e19`;
+node:sqlite lưu nó như REAL và cột `messages.ttl` (STRICT INTEGER) từ chối, làm dừng cả lần kéo sau vài hội thoại.
+Giờ tin có thời gian không dùng được bị bỏ qua và đếm; tin mà cơ sở dữ liệu từ chối từng dòng (STRICT, NOT NULL,
+CHECK, khoá ngoại, hoặc giá trị node:sqlite không ghi/đọc được: `DatabaseAdapter.isRowFault`) cũng bị bỏ qua và đếm,
+các tin còn lại và các hội thoại sau vẫn được lưu. Lỗi của chính cơ sở dữ liệu (đĩa đầy, bị khoá, hỏng, I/O) hay lỗi
+trong mã của ta thì **không** bị bỏ qua: lần kéo dừng với lỗi. Log chỉ ghi lý do (SQLite nêu bảng và cột, không nêu
+giá trị) và số lượng, không bao giờ ghi nội dung tin.
+
+**Kết quả báo đúng.** Lần kéo dừng giữa chừng (lỗi khi điện thoại gửi, lỗi cơ sở dữ liệu khi lưu, điện thoại không gửi
+được gì) không bao giờ báo xong: trang ghi yêu cầu `error` kèm `reason` và số đã lưu (`đã lưu 12/623 hội thoại`);
+CLI in `DỪNG GIỮA CHỪNG` và thoát mã 1; MCP `sync_from_phone` trả lỗi `status: "stopped_early"`. Lần kéo đi hết nhưng
+bỏ qua vài tin vẫn là xong, kèm số tin bỏ qua (`phone_messages_skipped`) ở trang (mục Chi tiết lần chạy), CLI và MCP
+(`note`). Không cần migration: `phone_sync_requests.result_json` và `reason` đã có. Yêu cầu cũ do v0.1.1 ghi `done`
+trong khi `result.errors` có `phone_sync: …` được hiện là `error` khi đọc (hàng không bị sửa).
 
 **Dừng không có hiệu lực ngay khi điện thoại đang gửi.** Trên listener của daemon (daemon chạy yêu cầu của trang, MCP
 `sync_from_phone`), daemon tắt (SIGTERM, Ctrl+C) phải chờ lần kéo đang chạy kết thúc: khi điện thoại gửi xong hoặc bị treo (zca-js bỏ sau
