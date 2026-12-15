@@ -683,8 +683,8 @@ describe("daemon webhook (notify.webhook_url)", () => {
     const s = await setup(srv.url);
     try {
       // something waiting in the outbox, and the listener held by a live `listen` elsewhere
-      s.db.prepare(`INSERT INTO webhook_deliveries (delivery_id, event, payload_json, status, next_attempt_at, created_at, updated_at)
-        VALUES ('zalo.session_lost:99', 'zalo.session_lost', '{}', 'pending', 0, ?, ?)`).run(Date.now(), Date.now());
+      s.db.prepare(`INSERT INTO webhook_deliveries (delivery_id, target_id, event, payload_json, status, next_attempt_at, created_at, updated_at)
+        VALUES ('zalo.session_lost:99', 'config', 'zalo.session_lost', '{}', 'pending', 0, ?, ?)`).run(Date.now(), Date.now());
       const holder = new ListenerLeaseRepository(s.db);
       const acc = one<{ id: number }>(s.db, "SELECT id FROM accounts LIMIT 1").id;
       assert.equal(holder.acquire(acc, holder.newHolder("listen")).acquired, true);
@@ -706,8 +706,8 @@ describe("daemon webhook (notify.webhook_url)", () => {
     try {
       // a due delivery and a due batch, as a daemon that died would leave them
       const t = Date.now() - 3_600_000;
-      s.db.prepare(`INSERT INTO webhook_deliveries (delivery_id, event, payload_json, status, next_attempt_at, created_at, updated_at)
-        VALUES ('zalo.session_lost:98', 'zalo.session_lost', '{}', 'pending', 0, ?, ?)`).run(t, t);
+      s.db.prepare(`INSERT INTO webhook_deliveries (delivery_id, target_id, event, payload_json, status, next_attempt_at, created_at, updated_at)
+        VALUES ('zalo.session_lost:98', 'config', 'zalo.session_lost', '{}', 'pending', 0, ?, ?)`).run(t, t);
       const conv = one<{ id: number; account_id: number }>(s.db, "SELECT id, account_id FROM conversations LIMIT 1");
       s.db.prepare(`INSERT INTO notification_batches (conversation_id, account_id, notified_through_at, pending_count, first_message_id, last_message_id,
         last_sent_at, first_seen_at, last_seen_at, updated_at) VALUES (?, ?, 0, 1, 1, 1, ?, ?, ?, ?)`).run(conv.id, conv.account_id, t, t, t, t);
@@ -722,7 +722,7 @@ describe("daemon webhook (notify.webhook_url)", () => {
       const st = await callTool(client, "get_sync_status");
       const w = st.data.webhook as { enabled: boolean; url: string; deliveries: { pending: number }; open_batches: number };
       assert.equal(w.enabled, true);
-      assert.equal(w.url, `http://127.0.0.1:${srv.port}/[REDACTED]`);
+      assert.equal(w.url, `http://127.0.0.1:${srv.port}/…cdef`);
       assert.equal(w.deliveries.pending, 1);
       assert.equal(w.open_batches, 1);
       await callTool(client, "sync_now", { scope: "groups", wait_seconds: 20 });

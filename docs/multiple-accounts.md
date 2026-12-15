@@ -19,7 +19,7 @@ Tên instance gồm chữ thường a-z, số và `-`, dài 1 đến 31 ký tự
 | Nhãn tiến trình nền | `local.zano-relay.daemon` | `local.zano-relay.TÊN` |
 | Log | `~/Library/Logs/zano-relay/daemon.log` | `~/Library/Logs/zano-relay/instances/TÊN/daemon.log` |
 | Cổng HTTP MCP | `http.port` (mặc định 8765) | `http.port` do `instance create` ghi (cổng trống đầu tiên từ 8766) |
-| Webhook | `notify.webhook_url` trong tệp cấu hình của nó | `notify.webhook_url` trong tệp cấu hình của nó |
+| Nơi nhận báo tin | `webhook_targets.json` cạnh tệp cấu hình của nó | `webhook_targets.json` cạnh tệp cấu hình của nó |
 
 ## Thêm tài khoản thứ hai
 

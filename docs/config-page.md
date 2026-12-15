@@ -26,6 +26,22 @@ Ví dụ:
 npx github:vinhmdev/zano-relay --instance cong-viec web --port 8790 --no-open
 ```
 
+## Nâng cấp dữ liệu
+
+Bản mới đôi khi cần sắp xếp lại dữ liệu do bản cũ tạo. Khi đó trang chỉ hiện thẻ **Cần nâng cấp dữ liệu** và chưa thay
+đổi gì: nghe tin nền vẫn chạy bản cũ. Lệnh khác hoặc ứng dụng agent chạy bản mới trước thì dữ liệu đã được nâng cấp
+lúc đó, và trang mở như thường.
+
+1. Chờ các lệnh đồng bộ hay nghe tin đang chạy trong Terminal xong, nếu có.
+2. Bấm **Nâng cấp**. Trang dừng nghe tin nền, nâng cấp dữ liệu, rồi chạy lại nghe tin nền bằng bản mới.
+3. Trang báo nghe tin nền chưa chạy lại thì mở **Tổng quan** và bấm **Bật lại**.
+
+Tin đã lưu, phiên đăng nhập và cài đặt giữ nguyên. Nâng cấp lỗi giữa chừng thì trang nói lý do và cho nghe tin nền chạy lại
+như cũ. Nghe tin nền chưa dừng sau 30 giây thì trang chưa nâng cấp gì và báo lý do: để trang mở vài phút rồi bấm **Nâng cấp**
+lại. Lỡ tắt trang lúc đó mà nghe tin nền không chạy thì mở lại trang và bấm **Nâng cấp**.
+
+Nâng cấp xong thì khởi động lại ứng dụng agent đang mở, và đừng mở dữ liệu này bằng bản cũ nữa.
+
 ## Chi tiết kỹ thuật
 
 Mỗi thẻ nói việc cần biết bằng lời trước. Lệnh, đường dẫn file, mã tài khoản Zalo, tên dịch vụ launchd và khoá trong
@@ -94,6 +110,19 @@ nháp vẫn chờ. Lần gửi bị từ chối (vượt giới hạn, mất phi
 đóng ở trạng thái **Gửi lỗi**: xem hội thoại trong Zalo trước khi tự gửi lại, vì tin có thể đã tới.
 
 Trang bị tắt giữa lúc đang gửi thì sau 10 phút nháp hiện **Gửi lỗi**. Nháp đang chờ quá 24 giờ thì hết hạn. Hai tab cùng gửi một nháp thì nháp chỉ được gửi một lần; tab sau báo nháp đã đổi.
+
+### Nhật ký gửi
+
+Thẻ **Nhật ký gửi** trong mục **Nháp** liệt kê mọi lần gửi qua Zano-relay, mới nhất trước, kể cả lần bị từ chối và lần
+chạy thử. Mỗi dòng có giờ, hội thoại, việc đã làm, ai gửi, kết quả và lý do.
+
+- Chọn **Việc**, **Kết quả** hay **Ai gửi** để lọc. Bấm **Chỉ xem hội thoại này** ở một dòng để xem riêng hội thoại đó.
+  Bấm **Bỏ lọc** để xem lại tất cả.
+- Bấm **Xem nháp** để mở nháp của lần gửi đó, rồi **Về nhật ký gửi** để quay lại.
+- Nội dung đã gửi và đường dẫn ảnh, tệp nằm sau nút **Chi tiết**.
+- Bấm **Làm mới nhật ký** để lấy các lần gửi vừa xong, **Xem thêm** để xem các lần cũ hơn.
+
+Dòng ghi **Chưa rõ kết quả** là lần gửi bị ngắt giữa chừng: xem hội thoại trong Zalo trước khi gửi lại.
 
 ### Duyệt nháp trong "Cloud của tôi"
 
@@ -167,22 +196,41 @@ Mục **Quyền gửi** liệt kê mọi hội thoại với chế độ của n
 
 Mục **Kết nối** có hai phần:
 
-- **Ứng dụng agent**: ứng dụng nào trên máy đã có Zano-relay, và với mỗi ứng dụng một bước: chạy một lệnh trong
-  Terminal, hoặc dán vào file nào. Bấm **Sao chép lệnh** hay **Sao chép nội dung**, rồi làm đúng dòng in đậm phía trên
-  nút. File đã có nội dung thì chỉ thêm (hoặc thay) mục của Zano-relay, đừng thay cả file. Lời nhắc này nằm ngay dưới bước dán.
-  **Xem lệnh** và **Xem nội dung** cho đọc trước, kèm đường dẫn đầy đủ của file. Ứng dụng chưa cài nằm trong
-  **Chưa cài trên máy này**, kèm liên kết tải. Kết nối HTTP nằm trong **Tuỳ chọn nâng cao**; với kiểu này trang luôn che
-  token, nên bước đầu là lệnh in đoạn cấu hình đầy đủ ra terminal:
+- **Ứng dụng agent**: ứng dụng nào trên máy đã có Zano-relay, và cách kết nối từng ứng dụng.
+- **Báo tin**: các nơi được gọi khi có tin mới hay mất đăng nhập. Thêm, sửa, bật, tắt, xoá và gửi thử ngay ở đây; địa
+  chỉ đã che nằm trong **Chi tiết nơi nhận** của từng thẻ. Cách làm: [Báo tin mới qua webhook](webhook.md).
 
-  ```bash
-  npx github:vinhmdev/zano-relay agent-app snippet ỨNG-DỤNG --transport http
-  ```
+### Kết nối bằng một nút
 
-  Thay `ỨNG-DỤNG` bằng tên ứng dụng hiện trên trang.
-- **Báo tin (webhook)**: các nơi nhận báo tin đang đặt; địa chỉ đã che nằm trong **Chi tiết nơi nhận** của từng thẻ. Cách
-  đặt: [Báo tin mới qua webhook](webhook.md).
+Claude Code, Claude Desktop, Cursor, Antigravity và VS Code có nút **Kết nối** ngay trên thẻ.
 
-Hai phần này hiện chỉ để xem. Muốn đổi thì sửa `config.yaml` hoặc tệp cấu hình của ứng dụng agent.
+1. Bấm **Kết nối**. Trang chưa ghi gì, chỉ cho biết sẽ thay đổi những gì. **Xem thay đổi** hiện tệp sẽ sửa và từng dòng
+   thêm bớt; mã bí mật và giá trị của các server khác hiện thành dấu `…`.
+2. Bấm **Đồng ý, kết nối**. Trang ghi, đọc lại để kiểm tra, rồi báo việc cần làm tiếp trong ứng dụng đó.
+
+Khi mục đã có, thẻ hiện **Gỡ kết nối**, và **Cập nhật** nếu mục đó đã cũ. Trang chỉ sửa mục của Zano-relay. Mục do Orca
+quản lý và mục trùng tên của server khác không bao giờ bị sửa. Nếu ứng dụng vừa đổi tệp cấu hình sau lúc xem trước,
+trang không ghi và mời xem lại.
+
+Trước mỗi lần sửa tệp, trang giữ bản cũ cạnh tệp đó, tối đa 5 bản. **Xem bản sao lưu** để đưa tệp về một bản cũ: cả tệp
+quay lại, nên thay đổi sau bản đó của các server khác cũng mất. Trang không khôi phục khi việc đó có thể đổi mục do Orca quản lý. Tệp đang lỗi cú pháp mà có mục của Orca cũng
+vậy: trang báo chỗ để bản sao lưu để chép tay. Riêng Claude Code do lệnh `claude` của chính nó ghi, nên không có bản sao lưu.
+
+### Tự làm bằng cách sao chép
+
+Codex, Gemini CLI, Windsurf, bot Orca và ứng dụng khác chỉ có cách này; các ứng dụng ở trên cũng dùng được.
+Bấm **Sao chép lệnh** hay **Sao chép nội dung**, rồi làm đúng dòng in đậm phía trên nút. File đã có nội dung thì chỉ thêm
+(hoặc thay) mục của Zano-relay, đừng thay cả file. **Xem lệnh** và **Xem nội dung** cho đọc trước, kèm đường dẫn đầy đủ
+của file. Ứng dụng chưa cài nằm trong **Chưa cài trên máy này**, kèm liên kết tải.
+
+Kết nối HTTP nằm trong **Tuỳ chọn nâng cao**. Với kiểu này trang luôn che token, nên bước đầu là lệnh in đoạn cấu hình
+đầy đủ ra terminal:
+
+```bash
+npx github:vinhmdev/zano-relay agent-app snippet ỨNG-DỤNG --transport http
+```
+
+Thay `ỨNG-DỤNG` bằng tên ứng dụng hiện trên trang.
 
 ## Bảo mật của trang
 

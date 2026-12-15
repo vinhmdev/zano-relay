@@ -26,7 +26,7 @@ const ROLE_FOLDERS: Record<string, readonly string[]> = {
 const CORE_ROLES = ["service", "engine", "adapter"];
 const SHARED_ROLES = ["model", "config", "adapter", "service"];
 const BOOTSTRAP_ROLES = ["module"];
-const DOMAINS = ["identity", "directory", "messaging", "media", "sync", "notification", "reporting"];
+const DOMAINS = ["identity", "directory", "messaging", "media", "sync", "notification", "reporting", "integration"];
 const SRC_TOP = ["bootstrap", "core", "shared", "domains", "cli.ts"];
 const BANNED_DIRS = new Set(["util", "utils", "helper", "helpers", "common", "misc", "manager", "managers", "data", "types", "lib", "stuff"]);
 /** Shims that must keep their name because something outside src/ points at them (docs/known-violations.md). */

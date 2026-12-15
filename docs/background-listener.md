@@ -19,7 +19,15 @@ tiến trình nền mất kết nối, xem [Xử lý sự cố](#xử-lý-sự-c
 Thẻ **Nghe tin mới** ở mục **Tổng quan** đọc trạng thái thật của tiến trình nền và tin cuối đã nhận. Thẻ báo dừng hoặc
 chưa cài thì bấm **Bật lại**: trang cài lại và chạy tiến trình nền.
 
-Mỗi lần chạy lệnh `web`, trang tự chuyển tiến trình nền sang đúng phiên bản Zano-relay của lệnh đó.
+Tiến trình cũ chưa dừng sau 30 giây thì trang chưa cài lại và báo lý do. Để trang mở: nó dừng trong 10 phút sau đó thì trang tự
+chạy lại nó như cũ. Sau đó bấm **Bật lại** lần nữa.
+
+Mỗi lần chạy lệnh `web`, trang tự chuyển tiến trình nền sang đúng phiên bản Zano-relay của lệnh đó. Dữ liệu do bản cũ tạo
+còn chờ nâng cấp thì tiến trình nền giữ nguyên bản cũ tới khi bấm **Nâng cấp** (xem
+[Nâng cấp dữ liệu](config-page.md#nâng-cấp-dữ-liệu)).
+
+Nghe tin nền còn chạy bản cũ hơn trang thì thẻ **Nghe tin mới** và phần **Báo tin** báo điều đó, kèm nút **Bật lại** hoặc
+lệnh cần chạy. Xem [Thêm nơi nhận](webhook.md#thêm-nơi-nhận).
 
 Không cài được tiến trình nền khi Node.js, tệp cấu hình, thư mục dữ liệu hoặc thư mục tệp đính kèm nằm trong
 `~/Desktop`, `~/Documents` hoặc `~/Downloads`: macOS chặn tiến trình nền đọc các thư mục đó. Trang báo lỗi kèm lời nhắc
@@ -42,8 +50,9 @@ Instance có tên thì thêm `--instance TÊN` trước `logout`:
 npx github:vinhmdev/zano-relay --instance cong-viec logout
 ```
 
-Sau 10 giây mà tiến trình nền vẫn chưa dừng thì Zano-relay không đăng xuất: phiên vẫn giữ, lệnh báo lỗi và thoát mã 1.
-Chờ vài phút rồi đăng xuất lại.
+Sau 30 giây mà tiến trình nền vẫn chưa dừng thì Zano-relay không đăng xuất: phiên vẫn giữ, lệnh báo lỗi và thoát mã 1.
+Chờ vài phút rồi đăng xuất lại. Nghe tin nền vẫn có thể tự dừng sau đó: không đăng xuất nữa thì bấm **Bật lại** ở thẻ
+**Nghe tin mới** để nó chạy lại.
 
 ## Xoá hẳn dữ liệu
 

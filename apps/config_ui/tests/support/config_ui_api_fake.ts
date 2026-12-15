@@ -51,6 +51,12 @@ export interface ConfigUiApiFakeOptions {
 
 const QR_RENEW_MS = 100_000;
 
+/** A listener of an older build, installed by the page or from a git checkout (dev:mock: /__mock/old-listener and …/make). */
+export const OLD_LISTENERS = {
+  reinstall: { running_build: "older", update_by: "reinstall", update_command: null },
+  make: { running_build: "older", update_by: "make", update_command: "cd /Users/chu-may/zano-relay && git pull && make install && make daemon-install" },
+} as const satisfies Record<string, InstanceState["oldListener"]>;
+
 interface LoginRun {
   startedAt: number;
   attempt: number;
@@ -65,6 +71,9 @@ interface InstanceState {
   loginRun: LoginRun | null;
   loginAttempts: number;
   isLoginFinalApplied: boolean;
+  isUpgradeNeeded: boolean;
+  /** what listens now, when it is not the page's build; Bật lại ends it */
+  oldListener: Pick<Schemas["DaemonListenerStatus"], "running_build" | "update_by" | "update_command"> | null;
   syncRuns: Map<number, { run: Schemas["SyncRun"]; startedAt: number }>;
   phoneRequests: Map<number, { request: Schemas["PhoneSyncRequest"]; requestedAt: number }>;
   /** the send switch as the mock config.yaml says (ADR-0010) */
@@ -145,6 +154,10 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
   const syncRunMs = options.syncRunMs ?? 5_000;
   const phoneSyncStepMs = options.phoneSyncStepMs ?? 4_000;
   let isOff = false;
+  const agentApps = structuredClone(AGENT_APPS_FIXTURE);
+  const agentAppPlans = new Map<string, { plan: Schemas["AgentAppPlan"]; transport: "stdio" | "http" }>();
+  const agentAppBackups = new Map<string, Schemas["AgentAppBackup"][]>();
+  let planCount = 0;
   const fixtures = createInstanceFixtures(now());
   let nextRunId = 500;
   let nextPhoneRequestId = 70;
@@ -159,6 +172,8 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       loginRun: null,
       loginAttempts: 0,
       isLoginFinalApplied: false,
+      isUpgradeNeeded: fixture.summary.is_upgrade_needed === true,
+      oldListener: null,
       syncRuns: new Map(),
       phoneRequests: new Map(),
       isSendEnabled: fixture.status?.send.is_send_enabled ?? false,
@@ -186,7 +201,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
         : { status: "expired", qr_renewed_at: renewedAt, reason: "Mã QR hết hạn trước khi được quét." };
     }
     if (elapsed < loginStepMs) return { status: "waiting_scan", qr_renewed_at: renewedAt, reason: null };
-    if (elapsed < 2 * loginStepMs) return { status: "scanned", qr_renewed_at: renewedAt, reason: null };
+    if (elapsed < 2 * loginStepMs) return { status: "scanned", qr_renewed_at: renewedAt, reason: null, scanned_by: state.fixture.summary.account?.display_name ?? null };
     if (!state.isLoginFinalApplied) {
       state.isLoginFinalApplied = true;
       state.sessionState = "saved";
@@ -291,6 +306,10 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       lease_heartbeat_age_ms: cardState === "listening" ? 4_000 : null,
       last_message_at: cardState === "listening" ? now() - 120_000 : null,
       can_reinstall: hasSession && (cardState === "stopped" || cardState === "not_installed" || cardState === "listening"),
+      running_build: cardState === "listening" || cardState === "waiting" ? "current" : null,
+      update_by: null,
+      update_command: null,
+      ...(state.oldListener ?? {}),
     };
   }
 
@@ -366,6 +385,44 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
   }
 
   /** GET/POST …/drafts in the fake (ADR-0007 §7.5): list, detail, send (nothing leaves the fake) and discard. */
+  /** Báo tin (ADR-0007 §10) with the real server's refusals; a test answers at once, and fails for a URL with "down" in it. */
+  function handlePingTargets(method: string, state: InstanceState, rest: string[], body: unknown, url: URL): FakeResponse {
+    const { pingTargets } = state.fixture;
+    if (rest.length === 1 && method === "GET") return json(200, pingTargets);
+    const write = (body ?? {}) as Partial<Schemas["PingTargetCreate"]> & { version?: number };
+    if (write.url !== undefined && !/^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)/.test(write.url)) {
+      return error(422, "invalid_request", "Địa chỉ nhận: chỉ nhận https://, hoặc http:// tới 127.0.0.1, [::1], localhost (để thử)");
+    }
+    const masked = (value: string): string => `${new URL(value).protocol}//${new URL(value).host}/…${value.slice(-4)}`;
+    if (rest.length === 1 && method === "POST") {
+      const target: Schemas["PingTarget"] = {
+        target_id: `t${pingTargets.items.length + 1}`, version: 1, kind: write.kind ?? "custom", label: write.label ?? "", url_masked: masked(write.url ?? ""),
+        events: write.events ?? ["zalo.messages", "zalo.session_lost"], is_enabled: write.is_enabled ?? true, last_test: null, pending_delivery_count: 0, failed_delivery_count: 0,
+      };
+      pingTargets.items = [...pingTargets.items, target];
+      return json(201, target);
+    }
+    const target = pingTargets.items.find((item) => item.target_id === rest[1]);
+    if (target === undefined) return error(404, "not_found", "Không có nơi nhận này; có thể đã bị xoá.");
+    if (rest[2] === "test" && method === "POST") {
+      target.last_test = target.label.includes("hỏng")
+        ? { tested_at: now(), is_ok: false, http_status: 500, duration_ms: 40, error: "bên nhận trả HTTP 500" }
+        : { tested_at: now(), is_ok: true, http_status: 200, duration_ms: 40, error: null };
+      return json(200, target.last_test);
+    }
+    const version = method === "DELETE" ? Number(url.searchParams.get("version")) : write.version;
+    if (version !== target.version) return error(409, "version_conflict", "Nơi nhận này vừa được đổi ở nơi khác. Tải lại rồi sửa lại.");
+    if (method === "DELETE") {
+      pingTargets.items = pingTargets.items.filter((item) => item !== target);
+      return { status: 204, contentType: "application/json; charset=utf-8", body: null };
+    }
+    const { url: newUrl, ...changes } = write;
+    const next: Schemas["PingTarget"] = { ...target, ...changes, version: target.version + 1, ...(newUrl === undefined ? {} : { url_masked: masked(newUrl), last_test: null }) };
+    if (!next.is_enabled) next.pending_delivery_count = 0;
+    pingTargets.items = pingTargets.items.map((item) => (item === target ? next : item));
+    return json(200, next);
+  }
+
   function handleDrafts(method: string, state: InstanceState, rest: string[], body: unknown, url: URL): FakeResponse {
     if (method === "GET" && rest.length === 1) {
       const view = url.searchParams.get("view") ?? "open";
@@ -408,10 +465,32 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
     return error(404, "not_found", "Không có đường dẫn này trong bản giả lập.");
   }
 
+  /** GET …/send-attempts in the fake: the fixture's log with the server's filters and paging. */
+  function handleSendAttempts(state: InstanceState, url: URL): FakeResponse {
+    const matches = (key: string, value: string | number | null): boolean => (url.searchParams.get(key) ?? String(value)) === String(value);
+    const cursor = Number(url.searchParams.get("cursor") ?? "0");
+    const limit = Number(url.searchParams.get("limit") ?? "50");
+    const matching = (state.fixture.sendAttempts ?? []).filter((row) =>
+      matches("action", row.action) && matches("status", row.status) && matches("origin", row.origin) && matches("conversation_id", row.conversation_id) &&
+      (cursor === 0 || row.id < cursor));
+    const items = matching.slice(0, limit);
+    return json(200, { items, next_cursor: matching.length > limit ? String(items.at(-1)?.id) : null });
+  }
+
   function handleInstance(method: string, state: InstanceState, rest: string[], body: unknown, url: URL): FakeResponse {
     const { fixture } = state;
     const name = fixture.summary.name;
     const route = `${method} ${rest.join("/")}`;
+    if (route === "POST upgrade") {
+      const isOld = state.isUpgradeNeeded;
+      state.isUpgradeNeeded = false;
+      return json(200, isOld
+        ? { applied_migration_count: 2, is_listener_reinstalled: true, message: "Đã nâng cấp dữ liệu. Nghe tin nền đã chạy lại bằng bản mới." }
+        : { applied_migration_count: 0, is_listener_reinstalled: false, message: "Dữ liệu đã dùng được với bản này, không cần nâng cấp." });
+    }
+    if (state.isUpgradeNeeded) {
+      return error(409, "upgrade_needed", "Dữ liệu này do một bản Zano-relay cũ tạo. Bấm Nâng cấp trên trang cấu hình để dùng tiếp.");
+    }
     if (route === "GET status") {
       const status = fixture.status;
       if (status === null) return error(422, "instance_unavailable", "Instance này không mở được.");
@@ -560,6 +639,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
     if (route === "POST daemon/install") {
       if (state.sessionState !== "saved" || state.sessionCheck === "refused") return error(409, "session_refused", "Đăng nhập bằng mã QR trước.");
       setDaemonState(state, "running");
+      state.oldListener = null;
       return json(202, listenerStatus(state));
     }
     if (route === "POST logout") {
@@ -569,14 +649,55 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       setDaemonState(state, "not_installed");
       return json(200, { ...loginState(state), had_session: hadSession, is_daemon_removed: hadSession, daemon_message: "Đã dừng và gỡ tiến trình nghe tin nền." });
     }
-    if (route === "GET ping-targets") return json(200, fixture.pingTargets);
+    if (rest[0] === "ping-targets") return handlePingTargets(method, state, rest, body, url);
+    if (route === "GET send-attempts") return handleSendAttempts(state, url);
     if (rest[0] === "drafts") return handleDrafts(method, state, rest, body, url);
     if (rest[0] === "conversations" || rest[0] === "policy-changes") return handlePolicies(method, state, rest, body, url);
     return error(404, "not_found", "Không có đường dẫn này trong bản giả lập.");
   }
 
-  function handleAgentApps(method: string, rest: string[], url: URL): FakeResponse {
-    if (method === "GET" && rest.length === 0) return json(200, { apps: AGENT_APPS_FIXTURE });
+  /** Plan and apply as the server does them: nothing changes before apply, a plan works once, tokens stay masked. */
+  function handleAgentAppChange(method: string, app: Schemas["AgentApp"], rest: string[], body: unknown): FakeResponse {
+    const file = (app.config_path ?? "").replace(/^~/, "/Users/u");
+    if (method === "GET" && rest[0] === "backups") return json(200, { items: agentAppBackups.get(app.app_id) ?? [] });
+    if (method === "POST" && rest[0] === "plans" && rest.length === 1) {
+      const change = (body ?? {}) as { action?: string; instance?: string; transport?: string; backup_id?: string };
+      if (app.writable_transports.length === 0) return error(409, "refused", `${app.name}: trang chưa tự ghi được; dùng nút Sao chép.`);
+      const entryName = change.instance === "default" ? "zano-relay" : `zano-relay-${change.instance ?? ""}`;
+      const isCli = app.write_method === "app_cli";
+      const line = change.action === "remove" ? "-" : "+";
+      const added = change.transport === "http"
+        ? [`"url": "http://127.0.0.1:8765/mcp",`, `"headers": { "Authorization": "Bearer ${MOCK_HTTP_TOKEN_MASKED}" }`]
+        : [`"command": "npx",`, `"args": ["-y", "github:vinhmdev/zano-relay", "--instance", "${change.instance ?? ""}", "mcp"]`];
+      const isRestore = change.action === "restore";
+      const plan: Schemas["AgentAppPlan"] = {
+        plan_id: `plan-${++planCount}`, action: change.action as Schemas["AgentAppPlan"]["action"], instance: isRestore ? null : (change.instance ?? null), entry_name: isRestore ? null : entryName, file_path: file,
+        diff: [`--- ${file}`, `+++ ${file}`, "@@ -1,5 +1,9 @@", " {", "   \"mcpServers\": {", `${line}    "${entryName}": {`, ...added.map((text) => `${line}      ${text}`), `${line}    },`, "     \"github\": {", "       \"command\": \"…\""].join("\n"),
+        file_sha256: "0".repeat(64), backup_path: isCli ? null : `${file}.zano-relay-20261215T080000000Z.bak`, write_method: isCli ? "app_cli" : "file_edit",
+        cli_command: isCli ? `claude mcp ${change.action === "remove" ? "remove" : "add-json"} --scope user ${entryName}` : null, restart_note: app.restart_note ?? "", expires_at: now() + 300_000,
+      };
+      agentAppPlans.set(plan.plan_id, { plan, transport: change.transport === "http" ? "http" : "stdio" });
+      return json(201, plan);
+    }
+    if (method === "POST" && rest[0] === "plans" && rest[2] === "apply") {
+      const planned = agentAppPlans.get(rest[1] ?? "");
+      agentAppPlans.delete(rest[1] ?? "");
+      if (planned === undefined) return error(404, "plan_expired", "Bản xem trước này đã dùng hoặc đã quá 5 phút. Bấm lại để xem thay đổi mới nhất.");
+      const { plan, transport } = planned;
+      if (plan.instance !== null) {
+        const status = plan.action === "remove" ? "missing" : "current";
+        const entry = { instance: plan.instance, entry_name: plan.entry_name ?? "", transport: status === "missing" ? null : transport, status, detail: null } as const;
+        const others = app.entries.filter((item) => item.instance !== plan.instance);
+        app.entries = [entry, ...others];
+      }
+      if (plan.backup_path !== null) agentAppBackups.set(app.app_id, [{ backup_id: `b${planCount}`, path: plan.backup_path, created_at: now() }, ...(agentAppBackups.get(app.app_id) ?? [])].slice(0, 5));
+      return json(200, { is_verified: true, backup_path: plan.backup_path, restart_note: plan.restart_note, app });
+    }
+    return error(404, "not_found", "Không có đường dẫn này trong bản giả lập.");
+  }
+
+  function handleAgentApps(method: string, rest: string[], url: URL, body: unknown): FakeResponse {
+    if (method === "GET" && rest.length === 0) return json(200, { apps: agentApps });
     if (method === "GET" && rest.join("/") === "orca/bots") return json(200, ORCA_BOTS_FIXTURE);
     const appId = rest[0] ?? "";
     const isKnownApp = appId === "other" || AGENT_APPS_FIXTURE.some((app) => app.app_id === appId);
@@ -596,7 +717,8 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
         is_complete: transport === "stdio", full_snippet_command: command,
       });
     }
-    return error(404, "not_found", "Bản giả lập chưa có thao tác này (giai đoạn B).");
+    const app = agentApps.find((item) => item.app_id === appId);
+    return app === undefined ? error(404, "not_found", "Không biết app này.") : handleAgentAppChange(method, app, rest.slice(1), body);
   }
 
   return {
@@ -613,7 +735,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
     /** Test hook: what Zalo or launchd changed behind the page's back, e.g. a session refused or a daemon stopped (QA F4). */
     changeInstance(
       name: string,
-      change: { sessionCheck?: Schemas["SessionCheckState"]; daemonState?: NonNullable<Schemas["InstanceSummary"]["daemon_state"]> },
+      change: { sessionCheck?: Schemas["SessionCheckState"]; daemonState?: NonNullable<Schemas["InstanceSummary"]["daemon_state"]>; oldListener?: InstanceState["oldListener"] },
     ): void {
       const state = instances.get(name);
       if (state === undefined) throw new Error(`no instance ${name} in the fake`);
@@ -622,6 +744,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
         state.refusedAt = change.sessionCheck === "refused" ? now() : null;
       }
       if (change.daemonState !== undefined) setDaemonState(state, change.daemonState);
+      if (change.oldListener !== undefined) state.oldListener = change.oldListener;
     },
 
     handle(request: FakeRequest): FakeResponse {
@@ -642,7 +765,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
         return json(200, {
           start_instance: options.startInstance ?? null,
           instances: [...instances.values()].map((state) => ({
-            ...state.fixture.summary, session_state: state.sessionState, session_check_state: state.sessionCheck, session_refused_at: state.refusedAt,
+            ...state.fixture.summary, is_upgrade_needed: state.isUpgradeNeeded, session_state: state.sessionState, session_check_state: state.sessionCheck, session_refused_at: state.refusedAt,
             login_state: loginStateView(state), pending_draft_count: pendingDraftCount(state),
           })),
         });
@@ -653,7 +776,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
         if (!state.fixture.summary.is_openable) return error(422, "instance_unavailable", state.fixture.summary.error ?? "Không mở được.");
         return handleInstance(method, state, segments.slice(2), request.body, url);
       }
-      if (segments[0] === "agent-apps") return handleAgentApps(method, segments.slice(1), url);
+      if (segments[0] === "agent-apps") return handleAgentApps(method, segments.slice(1), url, request.body);
       return error(404, "not_found", "Không có đường dẫn này.");
     },
   };
@@ -718,8 +841,9 @@ export function configUiMockPlugin(): Plugin {
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Referrer-Policy", "no-referrer");
     }
-    if (url === "/__mock/start") {
-      fake.turnOn();
+    if (url === "/__mock/start" || url.startsWith("/__mock/old-listener")) {
+      if (url === "/__mock/start") fake.turnOn();
+      else fake.changeInstance(MOCK_INSTANCE.primary, { oldListener: url.endsWith("/make") ? OLD_LISTENERS.make : OLD_LISTENERS.reinstall });
       res.statusCode = 302;
       res.setHeader("Location", "/");
       res.end();

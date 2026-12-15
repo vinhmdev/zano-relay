@@ -1,5 +1,6 @@
 import { render } from "preact";
-import { useEffect, useMemo } from "preact/hooks";
+import type { ComponentChildren } from "preact";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import { signal } from "@preact/signals";
 import type { Signal } from "@preact/signals";
 import "./app_module.css";
@@ -10,6 +11,7 @@ import {
   InstanceSelectionService,
   InstanceStatusScreen,
   InstanceSwitcherScreen,
+  InstanceUpgradeScreen,
 } from "../domains/instance/instances/index.ts";
 import type { InstanceSummary } from "../domains/instance/instances/index.ts";
 import { UiOffScreen, UiProcessApiAdapter, UiShutdownScreen } from "../domains/instance/ui_process/index.ts";
@@ -20,6 +22,7 @@ import { AgentAppApiAdapter, AgentAppScreen } from "../domains/integration/agent
 import { PingTargetApiAdapter, PingTargetScreen } from "../domains/notification/ping_targets/index.ts";
 import { DraftApiAdapter, DraftScreen } from "../domains/messaging/drafts/index.ts";
 import { DetailDisclosureScreen } from "../shared/interface/detail_disclosure_screen.tsx";
+import { SendAttemptApiAdapter, SendAttemptScreen } from "../domains/messaging/send_attempts/index.ts";
 import { SendPolicyApiAdapter, SendPolicyScreen } from "../domains/messaging/send_policies/index.ts";
 
 /** `on`: the `web` process answers. `stopped`: Tắt trang was pressed here. `gone`: it stopped answering (Ctrl+C). */
@@ -79,6 +82,37 @@ interface AppState {
   instancesError: Signal<string | null>;
   selectedInstance: Signal<string | null>;
   selectedTab: Signal<ScreenTab>;
+  /** what Nâng cấp did, until the owner moves to another tab or instance */
+  upgradeNotice: Signal<{ message: string; isListenerBack: boolean } | null>;
+}
+
+const CONNECTION_VIEWS = [
+  { view: "apps", label: "Ứng dụng agent" },
+  { view: "targets", label: "Báo tin" },
+] as const;
+
+/** The two halves of Kết nối, one at a time: a second row of choices instead of a seventh tab (360 px phones). */
+function ConnectionViews({ renderApps, renderTargets }: { renderApps: () => ComponentChildren; renderTargets: () => ComponentChildren }) {
+  const [view, setView] = useState<(typeof CONNECTION_VIEWS)[number]["view"]>("apps");
+  return (
+    <>
+      <div class="segmented" role="tablist" aria-label="Ứng dụng agent và báo tin">
+        {CONNECTION_VIEWS.map((item) => (
+          <button
+            key={item.view}
+            type="button"
+            role="tab"
+            aria-selected={view === item.view}
+            class={`segmented__item${view === item.view ? " segmented__item--on" : ""}`}
+            onClick={() => setView(item.view)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {view === "apps" ? renderApps() : renderTargets()}
+    </>
+  );
 }
 
 /**
@@ -96,6 +130,7 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
       instancesError: signal<string | null>(null),
       selectedInstance: signal<string | null>(null),
       selectedTab: signal<ScreenTab>(SCREEN_TABS.some((item) => item.tab === storedTab) ? (storedTab as ScreenTab) : "overview"),
+      upgradeNotice: signal<{ message: string; isListenerBack: boolean } | null>(null),
     };
     let isRechecking = false;
     /**
@@ -165,6 +200,7 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
       agentAppApi: new AgentAppApiAdapter(apiClient),
       pingTargetApi: new PingTargetApiAdapter(apiClient),
       draftApi: new DraftApiAdapter(apiClient),
+      sendAttemptApi: new SendAttemptApiAdapter(apiClient),
       sendPolicyApi: new SendPolicyApiAdapter(apiClient),
     };
     // built once per mount: the props are fixed for the page's lifetime
@@ -180,15 +216,19 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
 
   const instances = state.instances.value;
   const instance = state.selectedInstance.value;
-  const tab = state.selectedTab.value;
+  const isUpgradeNeeded = instances?.find((item) => item.name === instance)?.is_upgrade_needed === true;
+  // no tab of an instance that waits for Nâng cấp can load anything: the upgrade card takes their place
+  const tab = isUpgradeNeeded ? null : state.selectedTab.value;
 
   const selectInstance = (name: string): void => {
     state.selectedInstance.value = name;
+    state.upgradeNotice.value = null;
     writePreference(wiring.preferenceStorage, SELECTED_INSTANCE_KEY, name);
     wiring.loadInstances();
   };
   const selectTab = (next: ScreenTab): void => {
     state.selectedTab.value = next;
+    state.upgradeNotice.value = null;
     writePreference(wiring.preferenceStorage, SELECTED_TAB_KEY, next);
   };
 
@@ -210,6 +250,7 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
             type="button"
             class={`tabs__item${tab === item.tab ? " tabs__item--on" : ""}`}
             aria-current={tab === item.tab ? "page" : undefined}
+            disabled={isUpgradeNeeded}
             onClick={() => selectTab(item.tab)}
           >
             {item.label}
@@ -229,6 +270,22 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
             />
           </div>
         )}
+        {instance !== null && isUpgradeNeeded && (
+          <InstanceUpgradeScreen
+            key={instance}
+            instance={instance}
+            instanceApi={wiring.instanceApi}
+            onUpgraded={(result) => {
+              state.upgradeNotice.value = { message: result.message, isListenerBack: result.is_listener_reinstalled };
+              wiring.loadInstances();
+            }}
+          />
+        )}
+        {state.upgradeNotice.value !== null && !isUpgradeNeeded && (
+          <p class={`notice notice--${state.upgradeNotice.value.isListenerBack ? "ok" : "info"}`} role="status">
+            {state.upgradeNotice.value.message}
+          </p>
+        )}
         {instance !== null && tab === "overview" && (
           <InstanceStatusScreen
             key={instance}
@@ -246,15 +303,23 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
         )}
         {instance !== null && tab === "sync" && <SyncScreen key={instance} instance={instance} syncApi={wiring.syncApi} />}
         {instance !== null && tab === "drafts" && (
-          <DraftScreen key={instance} instance={instance} draftApi={wiring.draftApi} onChanged={wiring.loadInstances} />
+          <DraftScreen
+            key={instance}
+            instance={instance}
+            draftApi={wiring.draftApi}
+            onChanged={wiring.loadInstances}
+            renderSendLog={(onOpenDraft) => <SendAttemptScreen instance={instance} sendAttemptApi={wiring.sendAttemptApi} onOpenDraft={onOpenDraft} />}
+          />
         )}
         {instance !== null && tab === "policies" && (
           <SendPolicyScreen key={instance} instance={instance} sendPolicyApi={wiring.sendPolicyApi} />
         )}
         {instance !== null && tab === "connections" && (
           <div key={instance} class="screen">
-            <AgentAppScreen instance={instance} agentAppApi={wiring.agentAppApi} />
-            <PingTargetScreen instance={instance} pingTargetApi={wiring.pingTargetApi} />
+            <ConnectionViews
+              renderApps={() => <AgentAppScreen instance={instance} agentAppApi={wiring.agentAppApi} />}
+              renderTargets={() => <PingTargetScreen instance={instance} pingTargetApi={wiring.pingTargetApi} listenerApi={wiring.listenerApi} />}
+            />
           </div>
         )}
       </main>

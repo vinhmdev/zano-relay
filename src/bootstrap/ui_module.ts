@@ -30,18 +30,19 @@ import { NPX_COMMAND } from "../shared/config/product_name_config.ts";
 import { UiHttpError, UiResponseService } from "../shared/ui/ui_response_service.ts";
 import type { UiInstanceContext, UiRequest, UiResponse, UiRoute } from "../shared/ui/ui_route_model.ts";
 import type { ZaloClient } from "../shared/zalo/zalo_client_model.ts";
+import { AgentAppHttpHandler, AgentAppLocatorAdapter, type AgentAppDeps } from "../domains/integration/agent_apps/index.ts";
 import { ListAccountsUseCase } from "../domains/identity/account/index.ts";
 import { CheckSessionUseCase, LoginHttpHandler, TrackLoginStreakUseCase, type LoginStateView, type QrLoginDriver, type SessionCheck } from "../domains/identity/session/index.ts";
-import { ImportAllowlistUseCase, SendSettingsHttpHandler } from "../domains/messaging/outbound/index.ts";
+import { ImportAllowlistUseCase, SendAttemptHttpHandler, SendSettingsHttpHandler } from "../domains/messaging/outbound/index.ts";
 import { ConversationPolicyHttpHandler } from "../domains/messaging/send_policies/index.ts";
 import { GetWebhookStatusUseCase, PingTargetHttpHandler } from "../domains/notification/webhook/index.ts";
 import { CloudReviewHttpHandler, DiscardBlockedDraftsUseCase, DraftHttpHandler, ListDraftsUseCase } from "../domains/messaging/drafts/index.ts";
 import { GetSyncStatusUseCase, SyncHttpHandler } from "../domains/sync/account_sync/index.ts";
 import { ListenerLeaseRepository } from "../domains/sync/listener_leases/index.ts";
 import { PhoneSyncRequestHttpHandler } from "../domains/sync/phone_sync_requests/index.ts";
-import { AGENT_APP_IDS, AgentAppModule, type AgentAppDeps, type McpTransport } from "./agent_app_module.ts";
 import { DaemonLaunchdModule, type DaemonLaunchdDeps } from "./daemon_launchd_module.ts";
 import { InstanceModule } from "./instance_module.ts";
+import { InstanceUpgradeModule } from "./instance_upgrade_module.ts";
 
 const { json, errorBody } = UiResponseService;
 
@@ -55,7 +56,7 @@ const DEFAULT_UI_PORT = 8760;
 const MAX_BODY_BYTES = 64 * 1024;
 /** How long shutdown waits for running work (sync, login, phone sync) to stop at its next step. */
 const SHUTDOWN_WAIT_MS = 10_000;
-const CSP = "default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const CSP = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const INSTANCE_PATTERN = /^(default|[a-z0-9][a-z0-9-]{0,30})$/;
 /** The command name in hints (ADR-0006). */
 const CLI_NAME = NPX_COMMAND;
@@ -91,7 +92,7 @@ export interface UiServerOptions {
   now?: () => number;
   /**
    * The background listener's autostart (ADR-0008): installed after a QR login here, its card (`GET /daemon`,
-   * `POST /daemon/install`) and its removal on logout. Absent = no autostart (the routes are not mounted).
+   * `POST /daemon/install`), its removal on logout, and the stop around Nâng cấp (`POST /upgrade`). Absent = no autostart (the routes are not mounted).
    */
   daemonLaunchd?: DaemonLaunchdDeps;
 }
@@ -106,8 +107,8 @@ export interface UiServer {
   close(): Promise<void>;
 }
 
-/** One opened instance: its context, or why it cannot be opened. */
-type OpenedInstance = { ctx: UiInstanceContext; close(): void } | { error: string };
+/** One opened instance: its context, why it cannot be opened, or that its database waits for Nâng cấp. */
+type OpenedInstance = { ctx: UiInstanceContext; close(): void } | { error: string } | { isUpgradeNeeded: true };
 
 /** launchd + lease → the contract's daemon state. */
 function daemonState(job: LaunchdJobState | null, leaseKind: string | null): "running" | "waiting" | "stopped" | "not_installed" | "unknown" {
@@ -193,13 +194,13 @@ async function instanceStatus(ctx: UiInstanceContext, o: UiServerOptions): Promi
     },
     last_sync_finished_at: sync.lastSyncFinishedAt,
     webhook: {
-      is_configured: webhook.enabled, url_masked: webhook.enabled && ctx.config.notify.webhookUrl ? SecretRedactionService.maskUrlWithTail(ctx.config.notify.webhookUrl) : null,
+      is_configured: webhook.enabled, url_masked: webhook.targets.find((t) => t.isEnabled)?.urlMasked ?? null, target_count: webhook.targets.filter((t) => t.isEnabled).length,
       pending_delivery_count: webhook.deliveries.pending, failed_delivery_count: webhook.deliveries.failed, last_delivered_at: webhook.lastDeliveredAt,
     },
     // config.yaml as it is now: the send switch can change while this page runs (ADR-0010)
     send: SendSettingsHttpHandler.describe(ctx),
     pending_draft_count: new ListDraftsUseCase(ctx.db, ctx.now).countPending(),
-    // the Nháp screen (ADR-0007 §7.5) is built; the Cloud channel (§7.2 to §7.4) is not
+    // the Nháp screen (ADR-0007 §7.5) is built
     is_draft_feature_ready: true,
   };
 }
@@ -298,13 +299,15 @@ function parsePort(v: string): number {
 
 /**
  * Start the UI server on `port` (a busy port is a ConfigError, exit 78: never another port). Opens the first instance
- * at once, so a broken config fails here rather than in the browser; the others open lazily on their first request.
+ * at once, so a broken config fails here rather than in the browser; the others open lazily on their first request. A
+ * database an older build made is not opened and not migrated: the page offers Nâng cấp for it (InstanceUpgradeModule).
  */
 async function startServer(o: UiServerOptions): Promise<UiServer> {
   const now = o.now ?? Date.now;
   const home = o.home ?? os.homedir();
   const uiDir = o.uiDir ?? defaultUiDir();
   const stopping = new AbortController();
+  const daemonLaunchd: DaemonLaunchdDeps | undefined = o.daemonLaunchd && { ...o.daemonLaunchd, signal: stopping.signal, log: o.log };
   const work = new Set<Promise<unknown>>();
   const track = (p: Promise<unknown>): void => {
     const settled = p.catch(() => {}).finally(() => work.delete(settled));
@@ -314,15 +317,25 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
   const shutdownRequested = new Promise<void>((resolve) => { requestShutdown = resolve; });
   const instances = new Map<string, { ctx: UiInstanceContext; close(): void }>();
 
-  /** Opened instances are kept; a failure is not, so a config fixed while the UI runs opens on the next request. */
+  const flagsOf = (name: string): GlobalOpts => (name === o.firstInstance ? { ...o.globals, instance: name } : { instance: name });
+
+  /** Read-only, before the data dir is claimed or the database opened for writing. Throws on a broken config or file. */
+  const isUpgradeNeeded = (name: string): boolean => {
+    if (instances.has(name)) return false;
+    const { instance, config, dataDir } = flagsOf(name);
+    return MigrationAdapter.isUpgradeNeeded(AppConfig.loadAppConfig({ instance, config, dataDir }).paths.dbFile);
+  };
+
+  /** Opened instances are kept; anything else is not, so a config fixed while the UI runs opens on the next request. */
   const openInstance = (name: string): OpenedInstance => {
     const known = instances.get(name);
     if (known) return known;
     try {
-      const flags = name === o.firstInstance ? { ...o.globals, instance: name } : { instance: name };
-      const { config, log } = CliContextAdapter.resolveInstanceContext(flags);
+      if (isUpgradeNeeded(name)) return { isUpgradeNeeded: true };
+      const { config, log } = CliContextAdapter.resolveInstanceContext(flagsOf(name));
       const db = DatabaseAdapter.openDatabase(config.paths.dbFile);
       try {
+        // only a new database has anything to apply here (the first run works from `web` alone)
         MigrationAdapter.migrate(db);
       } catch (err) {
         db.close();
@@ -364,7 +377,7 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
     ...LoginHttpHandler.routes({
       ...(o.loginDriver ? { driver: o.loginDriver } : {}), launchdJob: (ctx) => ownJob(ctx, o), kickstart: o.kickstart,
       sessionCheck: (ctx) => InstanceModule.sessionCheckOf(ctx.config.paths, daemonLogOf(ctx)),
-      ...(o.daemonLaunchd ? { autostart: DaemonLaunchdModule.loginHooks(o.daemonLaunchd) } : {}),
+      ...(daemonLaunchd ? { autostart: DaemonLaunchdModule.loginHooks(daemonLaunchd) } : {}),
       loginState: async (ctx) => {
         const { sessionCheck, loginState } = await loginOfCtx(ctx, o);
         return { session_check_state: sessionCheck.state, session_refused_at: sessionCheck.refusedAt, login_state: loginStateJson(loginState) };
@@ -374,15 +387,40 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
     ...PhoneSyncRequestHttpHandler.routes(),
     ...PingTargetHttpHandler.routes(),
     ...SendSettingsHttpHandler.routes(),
+    ...SendAttemptHttpHandler.routes(),
     ...ConversationPolicyHttpHandler.routes({
       ensureImported: (ctx) => new ImportAllowlistUseCase(ctx.db, ctx.log, ctx.config.send.allowlist, ctx.now).executeAll(),
       onBlocked: (ctx, key) => DiscardBlockedDraftsUseCase.execute(ctx.db, key, ctx.now),
     }),
     ...DraftHttpHandler.routes(),
     ...CloudReviewHttpHandler.routes(),
-    ...(o.daemonLaunchd ? DaemonLaunchdModule.routes(o.daemonLaunchd) : []),
+    ...(daemonLaunchd ? DaemonLaunchdModule.routes(daemonLaunchd) : []),
   ];
-  const agentApps = (): AgentAppDeps => o.agentApps ?? AgentAppModule.defaultDeps();
+  const agentApps = new AgentAppHttpHandler(() => o.agentApps ?? AgentAppLocatorAdapter.defaultDeps(), o.now ?? Date.now);
+
+  /** One upgrade per instance at a time: a second press waits for the first and gets its answer. */
+  const upgrades = new Map<string, Promise<UiResponse>>();
+  const upgrade = (name: string, launchd: DaemonLaunchdDeps): Promise<UiResponse> => {
+    const running = upgrades.get(name);
+    if (running) return running;
+    const work = (async (): Promise<UiResponse> => {
+      let context: ReturnType<typeof CliContextAdapter.resolveInstanceContext>;
+      try {
+        context = CliContextAdapter.resolveInstanceContext(flagsOf(name));
+      } catch (err) {
+        throw new UiHttpError(422, "instance_unavailable", SecretRedactionService.redactText((err as Error).message));
+      }
+      try {
+        const r = await InstanceUpgradeModule.execute(context.config, launchd, context.log);
+        return json({ applied_migration_count: r.appliedMigrationCount, is_listener_reinstalled: r.isListenerReinstalled, message: r.message });
+      } catch (err) {
+        throw DaemonLaunchdModule.httpError(err);
+      }
+    })().finally(() => upgrades.delete(name));
+    upgrades.set(name, work);
+    track(work);
+    return work;
+  };
 
   /** GET /instances: every known instance, whether it can be opened, and its state (read-only; nothing is claimed). */
   const listInstances = async (): Promise<Record<string, unknown>> => {
@@ -396,8 +434,14 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
         const error = s.configProblem ?? (clash ? `Trùng thư mục với instance "${clash.other}" (${clash.value})` : null);
         const dbFile = loaded?.paths.dbFile ?? path.join(s.dataDir, "missing.db");
         const lease = leaseIn(dbFile);
+        let isOld = false;
+        try {
+          isOld = error === null && isUpgradeNeeded(s.name);
+        } catch {
+          // an unreadable database is reported by the instance's own routes (422)
+        }
         return {
-          name: s.name, is_default: s.isDefault, is_openable: error === null, error,
+          name: s.name, is_default: s.isDefault, is_openable: error === null, error, is_upgrade_needed: isOld,
           account: s.account ? { zalo_uid: s.account.zaloUid, display_name: s.account.name } : null,
           session_state: s.session, session_check_state: s.sessionCheck.state, session_refused_at: s.sessionCheck.refusedAt,
           login_state: loginStateJson(s.loginState), daemon_state: daemonState(s.launchd, lease?.holderKind ?? null),
@@ -414,38 +458,23 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
       o.log.info("Trang yêu cầu tắt (nút Tắt trang); đang tắt trang cấu hình…");
       return json({ message: `Đã tắt trang cấu hình. Mở lại bằng ${CLI_NAME} web.` }, 202);
     }
-    if (method === "GET" && rest === "/agent-apps") return json({ apps: AgentAppModule.listApps(agentApps()) });
-    if (method === "GET" && rest === "/agent-apps/orca/bots") return json(await AgentAppModule.listOrcaBots(agentApps()));
-    // GET only: the full http.token is never sent over HTTP (ADR-0007 §9); the terminal command prints it whole
-    const snippet = /^\/agent-apps\/([a-z_]+)\/snippet$/.exec(rest);
-    if (snippet && method === "GET") {
-      const appId = snippet[1] ?? "";
-      if (!(AGENT_APP_IDS as readonly string[]).includes(appId)) throw new UiHttpError(404, "not_found", `Không biết ứng dụng ${appId}`);
-      const input = Object.fromEntries(req.query);
-      const instance = typeof input.instance === "string" ? input.instance : "";
-      const transport = (input.transport ?? "stdio") as McpTransport;
-      if (!INSTANCE_PATTERN.test(instance) || (transport !== "stdio" && transport !== "http")) throw new UiHttpError(422, "invalid_request", "Cần instance hợp lệ và transport stdio hoặc http.");
-      const bot = typeof input.bot === "string" ? { bot: input.bot } : {};
-      const s = AgentAppModule.snippet(appId, instance, transport, { reveal: false, ...bot }, agentApps());
-      return json({
-        format: s.format, text_masked: s.text, action: s.action, file_path: s.file_path, file_key: s.file_key, entry_name: s.entry_name,
-        // stdio carries no secret, so the text is the whole snippet; http has the token masked
-        is_complete: transport === "stdio", full_snippet_command: AgentAppModule.snippetCommand(appId, instance, transport),
-      });
-    }
-    return null;
+    return agentApps.handle(method, rest, req);
   };
 
   const instanceRoute = async (method: string, name: string, rest: string, req: Omit<UiRequest, "params">): Promise<UiResponse | null> => {
     if (!INSTANCE_PATTERN.test(name) || InstanceConfig.nameProblem(name) !== null || !InstanceRegistryAdapter.knownInstanceNames(home).includes(name)) {
       throw new UiHttpError(404, "not_found", `Không có instance "${name}"`);
     }
+    if (method === "POST" && rest === "/upgrade" && daemonLaunchd) return upgrade(name, daemonLaunchd);
     for (const r of routes) {
       if (r.method !== method) continue;
       const params = matchPath(r.path, rest);
       if (!params) continue;
       const opened = openInstance(name);
       if ("error" in opened) throw new UiHttpError(422, "instance_unavailable", opened.error);
+      if ("isUpgradeNeeded" in opened) {
+        throw new UiHttpError(409, "upgrade_needed", "Dữ liệu này do một bản Zano-relay cũ tạo. Bấm Nâng cấp trên trang cấu hình để dùng tiếp.");
+      }
       return r.handle({ ...req, params }, opened.ctx);
     }
     return null;
@@ -585,7 +614,7 @@ function register(program: Command, cli: CliDeps): void {
       const g = cmd.optsWithGlobals<GlobalOpts>();
       const chosen = AppConfig.resolveInstance({ instance: g.instance });
       const log = LoggerAdapter.createLogger(g.verbose ? "debug" : "info");
-      const daemonLaunchd = DaemonLaunchdModule.defaultDeps(cli);
+      const daemonLaunchd = { ...DaemonLaunchdModule.defaultDeps(cli), log };
       const openUrl = cli.openUrl ?? ((url: string) => BrowserOpenAdapter.openUrl(url));
       const server = await startServer({
         firstInstance: chosen.name, startInstance: chosen.source === "default" ? null : chosen.name,

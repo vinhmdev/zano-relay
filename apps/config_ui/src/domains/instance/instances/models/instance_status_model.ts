@@ -37,6 +37,8 @@ export interface InstanceStatus {
   last_sync_finished_at?: number | null;
   webhook?: {
     is_configured?: boolean;
+    /** targets that are on */
+    target_count?: number;
     pending_delivery_count?: number;
     failed_delivery_count?: number;
   };
@@ -45,8 +47,18 @@ export interface InstanceStatus {
   is_draft_feature_ready?: boolean;
 }
 
+/** What POST …/upgrade did (contract schema UpgradeResult). */
+export interface UpgradeResult {
+  applied_migration_count: number;
+  is_listener_reinstalled: boolean;
+  /** for the owner; says what to press when the listener did not come back */
+  message: string;
+}
+
 /** What the instance screens need from the server; InstanceApiAdapter implements it, tests hand in a fake. */
 export interface InstanceApi {
   listInstances(): Promise<InstanceList>;
   getInstanceStatus(instance: string): Promise<InstanceStatus>;
+  /** 409 `refused` while another process holds the listener, it cannot be stopped, or a step failed */
+  upgradeInstance(instance: string): Promise<UpgradeResult>;
 }

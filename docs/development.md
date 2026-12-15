@@ -307,6 +307,18 @@ trình (kể cả khi zca-js còn hẹn giờ kết nối lại), nên SIGTERM t
 thêm đồng bộ định kỳ, tải media, MCP HTTP. `listen` và daemon dùng chung một quyền giữ listener (`listener_leases`), nên
 không bao giờ chạy cùng lúc: lệnh chạy sau thoát mã 4.
 
+## Quy tắc khi thêm migration
+
+Listener nền của bản phát hành trước phải chạy tiếp được trên DB đã migrate. Agent chạy `npx -y github:vinhmdev/zano-relay … mcp`
+theo nhánh `main`, nên tiến trình MCP của agent thường migrate trước, lúc listener còn là bản cũ. Nút **Nâng cấp** trên trang
+không chặn được việc đó.
+
+- Chỉ thêm bảng, chỉ mục, hoặc cột cho phép NULL hay có `DEFAULT`. Muốn bỏ thứ gì thì để bản phát hành sau.
+- Giữ mọi khoá UNIQUE mà `ON CONFLICT` của bản trước dùng, và mọi `CHECK` bản trước thoả được.
+- Dòng bản trước ghi vào phải đúng nghĩa với bản mới.
+- Viết test chạy đúng câu lệnh của bản trước trên schema mới. Mẫu: `webhook_delivery_repository_test.ts` cùng
+  `tests/support/webhook_delivery_v011_fixture.ts`.
+
 ## Daemon (chạy nền, giữ listener)
 
 Zalo chỉ cho **một listener web mỗi tài khoản**. Daemon là tiến trình duy nhất giữ nó; mọi agent kết nối qua MCP stdio
@@ -327,7 +339,7 @@ Daemon làm:
 - **Tự tải tệp đính kèm** của tin mới nếu `media.auto_download` là `images` hoặc `all`.
 - **MCP qua HTTP** nếu `http.enabled: true` hoặc `--http`; cần thiết cho `sync_from_phone` và `send_file` (chỉ chạy được trên
   listener), xem [MCP qua HTTP](connect-agent.md#mcp-qua-http).
-- **Gọi webhook** khi có tin mới (gom theo hội thoại) và khi mất phiên, nếu `notify.webhook_url` có giá trị, xem
+- **Gọi webhook** khi có tin mới (gom theo hội thoại) và khi mất phiên, nếu có nơi nhận đang bật, xem
   [Webhook](webhook.md).
 
 **Chạy bằng launchd** (khuyên dùng): bản mẫu ở [launchd/local.zano-relay.daemon.plist](launchd/local.zano-relay.daemon.plist).
@@ -377,7 +389,8 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.zano-relay.daemon.
 Migration `0004` (3 bảng webhook) và `0005` (bảng đếm lần đăng nhập không tới được Zalo) chỉ **thêm** bảng, nên bản cũ vẫn
 mở được DB đã migrate (bản cũ bỏ qua các bảng đó). `0006` dựng lại `session_incidents` với cùng các cột, chỉ cho phép
 thêm `reason` `listener_kicked`; bản cũ vẫn mở được DB (nó bỏ qua migration nó không biết), chỉ không có lời khuyên riêng
-cho sự cố `listener_kicked` nếu gặp dòng đó.
+cho sự cố `listener_kicked` nếu gặp dòng đó. `0015` chỉ thêm cột `target_id` (mặc định `config`) và một chỉ mục vào
+`webhook_deliveries`.
 
 - Plist dùng đường dẫn tuyệt đối của `node` lúc chạy `make daemon-plist`: đổi phiên bản Node thì chạy lại
   `make daemon-install` (xem khung ở trên). Sau `git pull` + `make build`, khởi động lại bằng `launchctl kickstart -k gui/$(id -u)/local.zano-relay.daemon`.
@@ -437,7 +450,7 @@ do trang cấu hình cài hoạt động (ADR-0008).
 
 **Dừng và gỡ**: chỉ khi đăng xuất. Đăng xuất (nút ở mục Đăng nhập, `POST …/logout`, hay lệnh dưới đây) giữ `login.lock`,
 `launchctl bootout` + xoá plist (chỉ khi job là của instance này), rồi xoá `session.json` (không sao lưu). DB, config và
-log giữ nguyên (xoá hẳn: [`delete-data`](background-listener.md#xoá-hẳn-dữ-liệu)). Chờ 10 s mà launchd vẫn
+log giữ nguyên (xoá hẳn: [`delete-data`](background-listener.md#xoá-hẳn-dữ-liệu)). Chờ 30 s mà launchd vẫn
 còn job thì **không** đăng xuất: plist và `session.json` giữ nguyên, trang trả 409 `busy`, lệnh `logout` báo lỗi và thoát
 mã 1 (daemon còn chạy có thể ghi lại `session.json`); thử lại sau ít phút. **Bật lại** gặp trường hợp đó cũng không cài
 đè, và `uninstall` thoát mã 1.
@@ -594,6 +607,8 @@ src/
   bootstrap/cli_module.ts    commander: đăng ký lệnh của từng feature, db:*, mcp, daemon, init-config, umask 077, mã thoát
   bootstrap/mcp_module.ts    MCP server: ngữ cảnh công cụ, stdio, HTTP (127.0.0.1 + bearer token)
   bootstrap/daemon_module.ts daemon: listener + đồng bộ định kỳ + tự tải media + webhook + MCP HTTP
+  bootstrap/listener_build_module.ts   nghe tin nền đang chạy bản nào so với trang (ADR-0007)
+  bootstrap/instance_upgrade_module.ts nút Nâng cấp: dừng nghe tin nền, migrate, cài lại (ADR-0007)
   bootstrap/instance_module.ts instances, instance create, instance status (ADR-0005)
   core/                      hạ tầng không biết gì về Zalo: database, filesystem (0600/0700), logging (che bí mật),
                              pacing (retry, giãn cách dùng chung qua SQLite), media (nhận dạng ảnh), network (tải HTTPS), process, text, time
@@ -608,12 +623,14 @@ src/
     sync/       sync_state, sync_runs, ingest, account_sync (lệnh sync, sync_now, đồng bộ định kỳ),
                 listener (lệnh listen), listener_leases (ai giữ listener)
     reporting/  stats
-    notification/ webhook (tin mới + mất phiên → POST tới notify.webhook_url, hàng chờ bền trong SQLite, ADR-0004)
+    notification/ webhook (tin mới + mất phiên → POST tới các nơi nhận trong webhook_targets.json, hàng chờ bền trong SQLite, ADR-0004)
+    integration/ agent_apps (tìm ứng dụng agent, đoạn cấu hình để dán, thêm, cập nhật, gỡ và khôi phục kết nối, ADR-0007 §9)
     (mỗi feature: index.ts + models/ services/ usecases/ adapters/ interface/ khi cần)
 migrations/                  0001_init.sql, 0002_mcp_server.sql, 0003_allowlist_bindings.sql, 0004_webhook_notifications.sql,
                              0005_login_unavailable_streak.sql, 0006_listener_kicked_incident.sql,
                              0007_phone_sync_requests.sql đến 0010_backfill_phone_sync_run_range.sql, 0011_drafts.sql,
-                             0012_send_policies.sql, 0013_cloud_review.sql, 0014_cloud_notice_posts.sql
+                             0012_send_policies.sql, 0013_cloud_review.sql, 0014_cloud_notice_posts.sql,
+                             0015_webhook_targets.sql
 docs/                        README.md (mục lục), hướng dẫn người dùng, development.md, database.md, glossary.md, domain-map.md,
                              decisions/, known-violations.md, documentation-standard.md, launchd/
 tests/                       unit/ và integration/ soi gương src/ (<tên>_test.ts), fixtures/, support/

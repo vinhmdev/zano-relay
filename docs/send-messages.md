@@ -89,7 +89,9 @@ Hội thoại thuộc tài khoản khác với tài khoản đang đăng nhập 
 
 ## Xem nhật ký gửi
 
-Mọi lần gửi, kể cả bị từ chối hay chạy thử, đều được ghi vào bảng `send_attempts`. Cột `origin` cho biết ai gửi:
+Mở [trang cấu hình](config-page.md#nhật-ký-gửi), vào mục **Nháp**, chọn **Nhật ký gửi**.
+
+Muốn xem bằng lệnh: mọi lần gửi, kể cả bị từ chối hay chạy thử, đều được ghi vào bảng `send_attempts`. Cột `origin` cho biết ai gửi:
 `mcp` (agent), `owner_ui` (chủ tài khoản gửi nháp trên trang cấu hình), `owner_zalo` (chủ tài khoản duyệt nháp trong
 "Cloud của tôi") hay `system` (Zano-relay đăng tin nháp vào "Cloud của tôi"); `draft_id` trỏ tới nháp đã gửi. Xem 20
 lần gần nhất của instance mặc định:

@@ -9,7 +9,9 @@ const at = (ms: number | null): string => ToolResultService.timestamp(ms)?.iso ?
 
 function text(s: WebhookStatus, settings: NotifySettings, instance: string): string {
   const lines = [
-    `Webhook: ${s.enabled ? `BẬT → ${s.maskedUrl ?? ""}` : "TẮT (notify.webhook_url trống)"}`,
+    `Webhook: ${s.enabled ? "BẬT" : s.targets.length > 0 ? "TẮT (mọi nơi nhận đang tắt)" : "TẮT (chưa có nơi nhận nào)"}`,
+    ...(s.targetsProblem ? [`  ${s.targetsProblem}`] : []),
+    ...s.targets.map((t) => `  ${t.isEnabled ? "bật" : "tắt"}  ${t.label} → ${t.urlMasked}: ${t.pendingDeliveryCount} chờ gửi, ${t.failedDeliveryCount} bỏ`),
     `  gom tin ${settings.debounceMs / 1000}s (tối đa ${settings.maxWaitMs / 1000}s), tin của chính mình: ${settings.includeSelf ? "có" : "không"}, `
       + `hội thoại: ${settings.conversations === "all" ? "tất cả" : settings.conversations.join(", ")}`,
     `  hàng chờ: ${s.deliveries.pending} chờ gửi, ${s.deliveries.delivered} đã gửi, ${s.deliveries.failed} bỏ, ${s.deliveries.cancelled} huỷ; ${s.openBatches} hội thoại đang gom tin`,
@@ -31,7 +33,7 @@ function text(s: WebhookStatus, settings: NotifySettings, instance: string): str
 
 /** `webhook status`: the outbox, open batches and any open session incident (the URL is masked). */
 function register(program: Command, deps: CliDeps): void {
-  const webhook = program.command("webhook").description("Webhook báo tin mới (notify.webhook_url trong config)");
+  const webhook = program.command("webhook").description("Webhook báo tin mới: hàng chờ gửi (thêm, sửa nơi nhận: lệnh ping-targets)");
   webhook.command("status")
     .description("Hàng chờ gửi webhook, lỗi gần nhất và sự cố mất phiên (URL được che)")
     .option("--json", "xuất JSON")

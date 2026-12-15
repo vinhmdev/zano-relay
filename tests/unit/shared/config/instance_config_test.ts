@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_HTTP_PORT, DEFAULT_INSTANCE, DEFAULT_LAUNCHD_LABEL, InstanceConfig } from "../../../../src/shared/config/instance_config.ts";
+import { DEFAULT_HTTP_PORT, DEFAULT_INSTANCE, InstanceConfig } from "../../../../src/shared/config/instance_config.ts";
 
 const { nameProblem, chooseInstanceName, layoutFor, instanceRoots } = InstanceConfig;
 const home = "/Users/someone";
@@ -33,7 +33,6 @@ test("the default instance resolves to the zano-relay paths, label and port (ADR
     launchdLabel: "local.zano-relay.daemon",
     logDir: "/Users/someone/Library/Logs/zano-relay",
   });
-  assert.equal(DEFAULT_LAUNCHD_LABEL, "local.zano-relay.daemon");
   assert.equal(DEFAULT_HTTP_PORT, 8765);
 });
 

@@ -5,6 +5,40 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 
 ## [Chưa phát hành]
 
+### Thêm
+
+- **Nhật ký gửi** trong mục **Nháp** của trang cấu hình: mọi lần gửi với giờ, hội thoại, việc đã làm, ai gửi, kết quả và
+  lý do, mới nhất trước; lọc theo việc, kết quả, người gửi và hội thoại; mở được nháp của lần gửi đó.
+- Phần **Báo tin** trong mục **Kết nối**: thêm, sửa, bật, tắt, xoá và gửi thử nhiều nơi nhận báo tin (Orca, n8n, nơi khác)
+  ngay trên trang, có hiệu lực ngay khi nghe tin nền chạy cùng bản với trang. Nơi nhận bị lỗi hay chậm không cản nơi khác. Lệnh tương ứng:
+  `npx github:vinhmdev/zano-relay ping-targets list|add|edit|on|off|delete|test`. Xem
+  [Báo tin mới qua webhook](docs/webhook.md).
+- Trang báo khi nghe tin nền còn chạy bản cũ hơn trang, ở phần **Báo tin** và thẻ **Nghe tin mới**, kèm nút **Bật lại** hoặc
+  lệnh cần chạy.
+- Nút **Kết nối**, **Cập nhật** và **Gỡ kết nối** cho Claude Code, Claude Desktop, Cursor, Antigravity và VS Code trong mục
+  **Kết nối**: xem trước thay đổi rồi mới ghi, giữ 5 bản cũ của tệp để khôi phục. Các ứng dụng khác vẫn sao chép và dán.
+  Xem [Kết nối](docs/config-page.md#kết-nối).
+
+### Đổi
+
+- `notify.webhook_url` trong `config.yaml` tự chuyển thành một nơi nhận ở lần nghe tin kế tiếp, lưu ở
+  `webhook_targets.json` (quyền 0600). Từ đó khoá này không còn được đọc; sửa nơi nhận trên trang hoặc bằng lệnh.
+- `webhook status` và công cụ MCP `get_sync_status` liệt kê từng nơi nhận; địa chỉ che thành `https://HOST/…` kèm bốn ký
+  tự cuối.
+- Mẫu kết nối HTTP cho Antigravity dùng khoá `serverUrl` như tài liệu của Antigravity.
+- Mở trang cấu hình không còn tự nâng cấp dữ liệu do bản cũ tạo. Trang hiện thẻ **Cần nâng cấp dữ liệu**; bấm **Nâng cấp**
+  thì nghe tin nền dừng, dữ liệu được nâng cấp, rồi nghe tin nền chạy lại bằng bản mới. Xem
+  [Nâng cấp dữ liệu](docs/config-page.md#nâng-cấp-dữ-liệu).
+- Lúc chờ xác nhận đăng nhập, trang hiện tên tài khoản vừa quét mã QR.
+- Mất phiên Zalo được ghi lại và hiện trên trang cả khi chưa đặt nơi nhận báo tin nào.
+
+### Sửa
+
+- Mục **Đồng bộ** tiếp tục theo dõi lần đồng bộ đang chạy sau một lần hỏi trạng thái bị lỗi; trước đây trang đứng yên.
+- **Bật lại** và đăng xuất chờ nghe tin nền dừng tới 30 giây, trước đây 10 giây. Nó dừng muộn hơn khi đang bấm **Bật lại**
+  thì trang tự chạy lại nó, không để nghe tin nền tắt luôn.
+- Khoá đăng nhập không còn bị giữ lại khi hai lần đăng nhập bằng mã QR chạm nhau đúng lúc một lần kết thúc.
+
 ## [0.1.1] - 2026-12-14
 
 Bản này đổi cách agent gửi tin: đọc mục **Đổi** trước khi nâng cấp. Agent đang chạy bản cũ cần khởi động lại một lần.

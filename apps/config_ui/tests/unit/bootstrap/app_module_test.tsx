@@ -48,6 +48,43 @@ describe("AppModule: a plain URL, no ticket and no token (ADR-0007 §3 as amende
     expect(await screen.findByText("An (công việc)", { selector: "dd" })).toBeTruthy();
   });
 
+  it("an instance an older build made: no tab works until Nâng cấp is pressed, nothing is written by looking, then the page opens as usual", async () => {
+    const { requests } = setUp({ startInstance: MOCK_INSTANCE.old });
+    expect(await screen.findByRole("heading", { name: "Cần nâng cấp dữ liệu" })).toBeTruthy();
+    expect(screen.getByText(/Chưa bấm thì chưa có gì thay đổi/)).toBeTruthy();
+    expect(screen.getByRole("option", { name: /ban-cu.*cần nâng cấp/ })).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Đồng bộ" }).disabled).toBe(true);
+    expect(requests.map((request) => request.url)).toEqual(["/api/v1/instances"]);
+    expect(requests.every((request) => request.method === "GET")).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Nâng cấp" }));
+    expect(await screen.findByText("Đã nâng cấp dữ liệu. Nghe tin nền đã chạy lại bằng bản mới.")).toBeTruthy();
+    await screen.findByText("An (kho)", { selector: "dd" });
+    expect(requests.filter((request) => request.method === "POST").map((request) => request.url)).toEqual(["/api/v1/instances/ban-cu/upgrade"]);
+    expect(screen.queryByRole("heading", { name: "Cần nâng cấp dữ liệu" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Đồng bộ" }));
+    expect(screen.queryByText(/Đã nâng cấp dữ liệu/)).toBeNull();
+  });
+
+  it("an upgrade the server refuses shows why and can be pressed again", async () => {
+    const fake = createConfigUiApiFake({ startInstance: MOCK_INSTANCE.old });
+    const { fetchFn } = createFakeFetch(fake);
+    let isRefused = true;
+    const refuseOnce: typeof fetch = (input, init) => {
+      if (isRefused && init?.method === "POST") {
+        isRefused = false;
+        const body = JSON.stringify({ error: { code: "refused", message: "Lệnh listen trong Terminal (pid 77) đang dùng dữ liệu này." } });
+        return Promise.resolve(new Response(body, { status: 409, headers: { "content-type": "application/json" } }));
+      }
+      return fetchFn(input, init);
+    };
+    render(<AppModule fetchFn={refuseOnce} storage={window.localStorage} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Nâng cấp" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("pid 77");
+    fireEvent.click(screen.getByRole("button", { name: "Nâng cấp" }));
+    expect(await screen.findByText(/Đã nâng cấp dữ liệu\./)).toBeTruthy();
+  });
+
   it("switching instance reloads the screen for that instance", async () => {
     const { requests } = setUp();
     await screen.findByText("Nguyễn Văn An", { selector: "dd" });

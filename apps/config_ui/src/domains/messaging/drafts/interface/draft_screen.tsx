@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { ApiRequestError } from "../../../../core/http/api_client_adapter.ts";
 import { DateTimeFormatService } from "../../../../shared/format/date_time_format_service.ts";
@@ -10,16 +11,21 @@ export interface DraftScreenProps {
   draftApi: DraftApi;
   /** a draft was sent or discarded: the header's count changes */
   onChanged?: () => void;
+  /** Nhật ký gửi, a third view beside the two lists (the tab row has no room for one more tab at 360 px); left out: no such view */
+  renderSendLog?: (onOpenDraft: (draftId: number) => void) => ComponentChildren;
 }
+
+type ScreenView = DraftListView | "log";
 
 interface Notice {
   tone: "ok" | "info" | "warn" | "bad";
   text: string;
 }
 
-const VIEW_TABS: ReadonlyArray<{ view: DraftListView; label: string }> = [
+const VIEW_TABS: ReadonlyArray<{ view: ScreenView; label: string }> = [
   { view: "open", label: "Đang chờ" },
   { view: "closed", label: "Đã xử lý" },
+  { view: "log", label: "Nhật ký gửi" },
 ];
 
 function messageOf(error: unknown): string {
@@ -302,12 +308,48 @@ function groupByConversation(drafts: Draft[]): Array<{ key: string; label: strin
   return [...groups.values()];
 }
 
+/** One draft opened from the send log: still waiting (it can be sent or discarded here) or closed. */
+function LoggedDraft({ instance, draftId, draftApi, onBack, onDone }: { instance: string; draftId: number; draftApi: DraftApi; onBack: () => void; onDone: (notice: Notice) => void }) {
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let isCancelled = false;
+    draftApi.getDraft(instance, draftId).then(
+      (loaded) => !isCancelled && setDraft(loaded),
+      (failure: unknown) => !isCancelled && setError(messageOf(failure)),
+    );
+    return () => {
+      isCancelled = true;
+    };
+  }, [instance, draftApi, draftId]);
+  const isOpen = draft !== null && (draft.status === "pending" || draft.status === "approved" || draft.status === "sending");
+  return (
+    <section class="stack" aria-label="Nháp của lần gửi">
+      <button type="button" class="button button--link" onClick={onBack}>
+        Về nhật ký gửi
+      </button>
+      {error !== null && <p class="notice notice--bad">{error}</p>}
+      {draft === null && error === null && <p class="muted">Đang tải…</p>}
+      {draft !== null && isOpen && (
+        <>
+          <h3 class="card__title">
+            {draft.target_label ?? "Hội thoại"} <span class="muted small">{threadLabel(draft)}</span>
+          </h3>
+          <OpenDraftCard instance={instance} draft={draft} draftApi={draftApi} onDone={onDone} />
+        </>
+      )}
+      {draft !== null && !isOpen && <ClosedDraftCard draft={draft} />}
+    </section>
+  );
+}
+
 /**
  * Nháp (ADR-0007 §7.5): the replies agents proposed. Only the owner sends (as written or edited) or discards them; a
  * send here goes out even with sending over MCP off, and still counts against the limits and obeys the dry run.
  */
-export function DraftScreen({ instance, draftApi, onChanged }: DraftScreenProps) {
-  const [view, setView] = useState<DraftListView>("open");
+export function DraftScreen({ instance, draftApi, onChanged, renderSendLog }: DraftScreenProps) {
+  const [view, setView] = useState<ScreenView>("open");
+  const [loggedDraftId, setLoggedDraftId] = useState<number | null>(null);
   const [drafts, setDrafts] = useState<Draft[] | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -315,6 +357,7 @@ export function DraftScreen({ instance, draftApi, onChanged }: DraftScreenProps)
   const [reloadCount, setReloadCount] = useState(0);
 
   useEffect(() => {
+    if (view === "log") return undefined;
     let isCancelled = false;
     setError(null);
     draftApi.listDrafts(instance, view, null).then(
@@ -331,7 +374,7 @@ export function DraftScreen({ instance, draftApi, onChanged }: DraftScreenProps)
   }, [instance, draftApi, view, reloadCount]);
 
   const loadMore = (): void => {
-    if (nextCursor === null) return;
+    if (nextCursor === null || view === "log") return;
     draftApi.listDrafts(instance, view, nextCursor).then(
       (page) => {
         setDrafts((current) => [...(current ?? []), ...page.items]);
@@ -347,9 +390,12 @@ export function DraftScreen({ instance, draftApi, onChanged }: DraftScreenProps)
     onChanged?.();
   };
 
-  const selectView = (next: DraftListView): void => {
+  const selectView = (next: ScreenView): void => {
+    setLoggedDraftId(null);
     if (next === view) return;
     setDrafts(null);
+    setNextCursor(null);
+    setError(null);
     setNotice(null);
     setView(next);
   };
@@ -358,9 +404,11 @@ export function DraftScreen({ instance, draftApi, onChanged }: DraftScreenProps)
     <section class="screen">
       <div class="screen__head">
         <h2 class="screen__title">Nháp</h2>
-        <button type="button" class="button" onClick={() => setReloadCount((count) => count + 1)}>
-          Làm mới
-        </button>
+        {view !== "log" && (
+          <button type="button" class="button" onClick={() => setReloadCount((count) => count + 1)}>
+            Làm mới
+          </button>
+        )}
       </div>
       <p class="muted small">
         Tin agent gửi vào hội thoại Chỉ nháp được giữ lại ở đây. Chỉ chủ tài khoản gửi, sửa hoặc bỏ; agent không tự gửi được.
@@ -370,8 +418,8 @@ export function DraftScreen({ instance, draftApi, onChanged }: DraftScreenProps)
         </DetailDisclosureScreen>
       </p>
       <CloudReviewSwitchScreen instance={instance} draftApi={draftApi} />
-      <div class="segmented" role="tablist" aria-label="Loại nháp">
-        {VIEW_TABS.map((item) => (
+      <div class="segmented" role="tablist" aria-label="Nháp và nhật ký gửi">
+        {VIEW_TABS.filter((item) => item.view !== "log" || renderSendLog !== undefined).map((item) => (
           <button
             key={item.view}
             type="button"
@@ -390,7 +438,20 @@ export function DraftScreen({ instance, draftApi, onChanged }: DraftScreenProps)
         </p>
       )}
       {error !== null && <p class="notice notice--bad">{error}</p>}
-      {drafts === null && error === null && <p class="muted">Đang tải…</p>}
+      {view === "log" && loggedDraftId === null && renderSendLog?.(setLoggedDraftId)}
+      {view === "log" && loggedDraftId !== null && (
+        <LoggedDraft
+          instance={instance}
+          draftId={loggedDraftId}
+          draftApi={draftApi}
+          onBack={() => setLoggedDraftId(null)}
+          onDone={(next) => {
+            setLoggedDraftId(null);
+            afterAction(next);
+          }}
+        />
+      )}
+      {view !== "log" && drafts === null && error === null && <p class="muted">Đang tải…</p>}
       {drafts !== null && drafts.length === 0 && (
         <p class="muted">{view === "open" ? "Không có nháp nào đang chờ." : "Chưa có nháp nào đã xử lý."}</p>
       )}

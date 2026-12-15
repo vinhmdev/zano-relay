@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/preact";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ListenerApiAdapter } from "../../../../../../src/domains/sync/listener/adapters/listener_api_adapter.ts";
 import type { ListenerApi, ListenerStatus } from "../../../../../../src/domains/sync/listener/models/listener_status_model.ts";
@@ -9,10 +9,11 @@ import { createApiClientFixture } from "../../../../../support/api_client_fixtur
 const STOPPED: ListenerStatus = {
   launchd_label: "local.zano-relay.daemon", state: "stopped", message: "Tiến trình nghe tin đã dừng (mã thoát 1). Bấm Bật lại.",
   is_autostart: true, pid: null, last_exit_code: 1, lease_holder: null, lease_heartbeat_age_ms: null, last_message_at: null, can_reinstall: true,
+  running_build: null, update_by: null, update_command: null,
 };
 const LISTENING: ListenerStatus = {
   ...STOPPED, state: "listening", message: "Đang nghe tin mới và lưu vào máy, kể cả khi đóng trang này.", pid: 4242, last_exit_code: null,
-  lease_holder: "daemon", lease_heartbeat_age_ms: 3_000, last_message_at: Date.now() - 60_000,
+  lease_holder: "daemon", lease_heartbeat_age_ms: 3_000, last_message_at: Date.now() - 60_000, running_build: "current",
 };
 
 describe("ListenerStatusScreen (ADR-0008)", () => {
@@ -54,6 +55,24 @@ describe("ListenerStatusScreen (ADR-0008)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Bật lại" }));
     expect(await screen.findByText("Đang nghe tin")).toBeTruthy();
     expect(api.reinstallListener).toHaveBeenCalledWith("default");
+    expect(screen.queryByRole("button", { name: "Bật lại" })).toBeNull();
+  });
+
+  it("a running listener of an older build says so and offers Bật lại; one held by another command says where to stop it", async () => {
+    const api: ListenerApi = {
+      getListenerStatus: () => Promise.resolve({ ...LISTENING, running_build: "older", update_by: "reinstall" }),
+      reinstallListener: vi.fn(() => Promise.resolve(LISTENING)),
+    };
+    render(<ListenerStatusScreen instance="default" listenerApi={api} pollIntervalMs={60_000} />);
+    expect((await screen.findByTestId("listener-build-notice")).textContent).toContain("còn chạy bản cũ hơn trang này");
+    expect(screen.getByTestId("listener-state").textContent).toBe("Đang nghe tin");
+    fireEvent.click(screen.getByRole("button", { name: "Bật lại" }));
+    await waitFor(() => expect(screen.queryByTestId("listener-build-notice")).toBeNull());
+    cleanup();
+
+    const other: ListenerApi = { ...api, getListenerStatus: () => Promise.resolve({ ...LISTENING, state: "waiting", running_build: "unknown", update_by: "stop_other" }) };
+    render(<ListenerStatusScreen instance="default" listenerApi={other} pollIntervalMs={60_000} />);
+    expect((await screen.findByTestId("listener-build-notice")).textContent).toContain("Dừng lệnh đó ở cửa sổ Terminal");
     expect(screen.queryByRole("button", { name: "Bật lại" })).toBeNull();
   });
 

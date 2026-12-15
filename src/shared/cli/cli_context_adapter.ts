@@ -43,6 +43,8 @@ export interface CliDeps {
   launchdBootstrap?: (plistFile: string) => Promise<{ code: number } | null>;
   /** `launchctl bootout gui/<uid>/<label>` for the autostart's reinstall, logout and uninstall (test seam; default: launchctl). */
   launchdBootout?: (label: string) => Promise<{ code: number } | null>;
+  /** Read one secret line from a hidden prompt or a pipe (test seam; default: SecretInputAdapter). */
+  readSecret?: (prompt: string) => Promise<string>;
   /** Open a URL in the browser (test seam; default: `open <url>`). */
   openUrl?: (url: string) => Promise<boolean>;
 }

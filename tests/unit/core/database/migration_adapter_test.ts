@@ -292,3 +292,20 @@ test("0010 backfills a phone sync run's range from the request that started it; 
   assert.equal((db.prepare("SELECT phone_since_ms FROM sync_runs WHERE id = 3").get() as { phone_since_ms: number }).phone_since_ms, 1_796_293_433_329);
   db.close();
 });
+
+test("0015 gives every queued webhook row the target 'config' and keeps it; one notification may then go to several targets, once each", () => {
+  const db = openDatabase(":memory:");
+  const all = loadMigrations();
+  migrate(db, all.filter((m) => m.version <= 14));
+  db.prepare(`INSERT INTO webhook_deliveries (id, delivery_id, event, payload_json, status, attempts, next_attempt_at, last_http_status, last_error, created_at, updated_at, finished_at)
+    VALUES (3, 'zalo.messages:9:1-2', 'zalo.messages', '{"a":1}', 'pending', 2, 50, 503, 'HTTP 503', 10, 20, NULL), (7, 'zalo.session_lost:1', 'zalo.session_lost', '{}', 'delivered', 1, 5, 200, NULL, 1, 2, 2)`).run();
+  const before = db.prepare("SELECT * FROM webhook_deliveries ORDER BY id").all().map((r) => ({ ...r, target_id: "config" }));
+  migrate(db, all);
+  assert.deepEqual(db.prepare("SELECT * FROM webhook_deliveries ORDER BY id").all().map((r) => ({ ...r })), before);
+  const insert = db.prepare("INSERT INTO webhook_deliveries (delivery_id, target_id, event, payload_json, status, next_attempt_at, created_at, updated_at) VALUES (?, ?, 'zalo.messages', '{}', 'pending', 0, 0, 0)");
+  insert.run("zalo.messages:9:1-2@t-1", "t-1");
+  assert.throws(() => insert.run("zalo.messages:9:1-2", "config"), /UNIQUE/);
+  assert.ok(names(db, "index").includes("ix_webhook_deliveries_due"), "the index v0.1.1 polls with stays");
+  assert.ok(names(db, "index").includes("ix_webhook_deliveries_target_due"));
+  db.close();
+});

@@ -140,4 +140,37 @@ describe("DraftScreen: Nháp (ADR-0007 §7.5, §12)", () => {
     setUp(MOCK_INSTANCE.work);
     expect(await screen.findByText("Không có nháp nào đang chờ.")).toBeTruthy();
   });
+
+  it("Nhật ký gửi is a third view; a draft opened from it shows how it ended, and one can go back", async () => {
+    const fixture = createApiClientFixture();
+    render(
+      <DraftScreen
+        instance={MOCK_INSTANCE.primary}
+        draftApi={new DraftApiAdapter(fixture.apiClient)}
+        renderSendLog={(onOpenDraft) => <button type="button" onClick={() => onOpenDraft(30)}>log row</button>}
+      />,
+    );
+    await screen.findByTestId("draft-31");
+    fireEvent.click(screen.getByRole("tab", { name: "Nhật ký gửi" }));
+    expect(screen.queryByTestId("draft-31")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "log row" }));
+    expect((await screen.findByTestId("draft-30")).textContent).toContain("Đã gửi");
+    fireEvent.click(screen.getByRole("button", { name: "Về nhật ký gửi" }));
+    expect(screen.getByRole("button", { name: "log row" })).toBeTruthy();
+  });
+
+  it("a waiting draft opened from the log can still be sent there", async () => {
+    const fixture = createApiClientFixture();
+    render(
+      <DraftScreen
+        instance={MOCK_INSTANCE.primary}
+        draftApi={new DraftApiAdapter(fixture.apiClient)}
+        renderSendLog={(onOpenDraft) => <button type="button" onClick={() => onOpenDraft(31)}>log row</button>}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("tab", { name: "Nhật ký gửi" }));
+    fireEvent.click(screen.getByRole("button", { name: "log row" }));
+    fireEvent.click(within(await screen.findByTestId("draft-31")).getByRole("button", { name: "Gửi" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Đã gửi tới Trần Thị Bích.");
+  });
 });

@@ -7,7 +7,7 @@ import { z } from "zod";
 import { PrivateFileAdapter } from "../../core/filesystem/private_file_adapter.ts";
 import { SecretRedactionService } from "../../core/logging/secret_redaction_service.ts";
 import { DataPathConfig, type DataDirSource, type Paths } from "./data_path_config.ts";
-import { DEFAULT_HTTP_PORT, DEFAULT_LAUNCHD_LABEL, InstanceConfig, type InstanceLayout, type InstanceSource } from "./instance_config.ts";
+import { DEFAULT_HTTP_PORT, InstanceConfig, type InstanceLayout, type InstanceSource } from "./instance_config.ts";
 import { NPX_COMMAND, ProductNameConfig, type EnvKey } from "./product_name_config.ts";
 
 /** Zalo API pacing: default and floor (ms between two calls), shared by sync and every write tool. */
@@ -37,23 +37,25 @@ const DEFAULT_MEDIA_HOSTS = ["zdn.vn", "zadn.vn", "dlfl.vn"] as const;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
 /**
- * `notify.webhook_url`: empty/null = off; otherwise https, or http to loopback only. The messages
- * never repeat the value (it is a secret; ConfigError text reaches logs and the terminal).
+ * Why a webhook URL is not accepted, or null: https, or http to loopback only (ADR-0004). The messages
+ * never repeat the value (it is a secret; this text reaches logs, the terminal and the page).
  */
-const WebhookUrlSchema = z.string().trim().nullable().default("").superRefine((value, ctx) => {
-  if (!value) return;
+function webhookUrlProblem(value: string): string | null {
   let u: URL;
   try {
     u = new URL(value);
   } catch {
-    ctx.addIssue({ code: "custom", message: "không phải URL hợp lệ (giá trị không in ra vì là bí mật)" });
-    return;
+    return "không phải URL hợp lệ (giá trị không in ra vì là bí mật)";
   }
   const isHttps = u.protocol === "https:";
   const isLoopbackHttp = u.protocol === "http:" && LOOPBACK_HOSTS.has(u.hostname);
-  if (!isHttps && !isLoopbackHttp) {
-    ctx.addIssue({ code: "custom", message: "chỉ nhận https://, hoặc http:// tới 127.0.0.1, [::1], localhost (để thử)" });
-  }
+  return isHttps || isLoopbackHttp ? null : "chỉ nhận https://, hoặc http:// tới 127.0.0.1, [::1], localhost (để thử)";
+}
+
+/** `notify.webhook_url`: empty/null = none. */
+const WebhookUrlSchema = z.string().trim().nullable().default("").superRefine((value, ctx) => {
+  const problem = value ? webhookUrlProblem(value) : null;
+  if (problem) ctx.addIssue({ code: "custom", message: problem });
 });
 
 /** A Zalo thread id as `send.allowlist` reads it: digits only, trimmed (names are not accepted here). */
@@ -137,13 +139,14 @@ export interface ResolvedConfig {
   sync: { enabled: boolean; intervalMs: number; scopes: SyncScope[]; maxPagesPerGroup: number };
   http: { enabled: boolean; host: typeof HTTP_HOST; port: number; token: string | null };
   /**
-   * The webhook (notification/webhook). `webhookUrl` null = off; it is a secret, read only from
-   * config.yaml and registered with SecretRedactionService as soon as it is loaded. A batch is
+   * The webhook (notification/webhook). The receivers are in `targetsFile` (webhook_targets.json next to config.yaml,
+   * ADR-0007 §10); `webhookUrl` (`notify.webhook_url`, null = none) counts only while that file does not exist, and
+   * is imported into it. It is a secret, registered with SecretRedactionService as soon as it is loaded. A batch is
    * notified `debounceMs` after its last new message, and never later than `maxWaitMs` (2×) after
    * its first one.
    */
   notify: {
-    webhookUrl: string | null; includeSelf: boolean; debounceMs: number; maxWaitMs: number;
+    targetsFile: string; webhookUrl: string | null; includeSelf: boolean; debounceMs: number; maxWaitMs: number;
     conversations: "all" | string[]; timeoutMs: number; maxAttempts: number; maxAgeMs: number;
   };
 }
@@ -346,6 +349,7 @@ function loadAppConfig(flags: ConfigFlags = {}, envIn: ConfigEnvironment = {}): 
     },
     http: { enabled: flags.http ?? file.http.enabled, host: HTTP_HOST, port, token },
     notify: {
+      targetsFile: path.join(path.dirname(where.path), "webhook_targets.json"),
       webhookUrl,
       includeSelf: file.notify.include_self,
       debounceMs: file.notify.debounce_seconds * 1000,
@@ -367,7 +371,6 @@ export type ExampleConfigInstance = Pick<InstanceLayout, "name" | "isDefault" | 
  */
 function exampleConfigYaml(dataDir: string, token: string = randomBytes(32).toString("base64url"), instance?: ExampleConfigInstance): string {
   const named = instance && !instance.isDefault ? instance : null;
-  const label = instance?.launchdLabel ?? DEFAULT_LAUNCHD_LABEL;
   const header = named
     ? `# Zano-relay, instance "${named.name}" (một tài khoản Zalo riêng; DB, phiên, cổng, nhãn launchd ${named.launchdLabel} riêng; ADR-0005).
 # Lệnh cho instance này: thêm --instance ${named.name} (hoặc ZANO_RELAY_INSTANCE=${named.name}).
@@ -474,10 +477,9 @@ ${portLine}
   token: "${token}"
 
 notify:
-  # Webhook gọi khi có tin nhắn mới (vd. URL của một automation "webhook.call" trên Orca: nút "Copy URL").
-  # Để trống = TẮT. URL là BÍ MẬT: chỉ dán vào file này bằng trình soạn thảo, không dán vào lệnh shell hay
-  # chat; không có biến môi trường hay cờ dòng lệnh cho nó. Chỉ nhận https:// (http:// chỉ tới 127.0.0.1/localhost).
-  # Đổi xong phải khởi động lại daemon (launchctl kickstart -k gui/$(id -u)/${label}).
+  # Nơi nhận báo tin được thêm, sửa, tắt trên trang cấu hình (mục Kết nối, phần Báo tin) hoặc bằng lệnh
+  # ping-targets, và lưu ở webhook_targets.json cạnh file này. Khoá webhook_url dưới đây là cách cũ: chỉ được đọc
+  # khi chưa có file đó, và tự chuyển sang đó ở lần nghe tin kế tiếp. URL là BÍ MẬT: không dán vào lệnh shell hay chat.
   webhook_url: ""
   # Báo cả tin do chính tài khoản này gửi (từ điện thoại, máy khác)
   include_self: false
@@ -528,4 +530,4 @@ function configKeys(): string[] {
 }
 
 /** config.yaml: location, schema, precedence (CLI flag > env > file > default) and `init-config`. */
-export const AppConfig = { resolveInstance, configPath, loadAppConfig, readConfigFileNow, setConfigValue, exampleConfigYaml, writeExampleConfig, configKeys } as const;
+export const AppConfig = { resolveInstance, configPath, loadAppConfig, readConfigFileNow, setConfigValue, exampleConfigYaml, writeExampleConfig, configKeys, webhookUrlProblem } as const;

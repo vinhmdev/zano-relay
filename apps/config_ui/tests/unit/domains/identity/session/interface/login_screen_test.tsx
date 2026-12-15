@@ -53,6 +53,7 @@ describe("LoginScreen (ADR-0007 §11)", () => {
 
     await advance(STEP_MS + POLL_MS);
     expect(statusText()).toBe("Đã quét, chờ xác nhận trên điện thoại");
+    expect(screen.getByText(/Đã quét mã bằng tài khoản An \(công việc\)\./)).toBeTruthy();
     expect(screen.queryByRole("img", { name: "Mã QR đăng nhập Zalo" })).toBeNull();
 
     await advance(STEP_MS);

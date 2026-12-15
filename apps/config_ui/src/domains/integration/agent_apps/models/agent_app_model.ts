@@ -31,6 +31,8 @@ export interface AgentApp {
   install_url?: string | null;
   config_path?: string | null;
   write_method: "app_cli" | "file_edit" | "snippet_only";
+  /** what the page can write itself; empty = copy and paste only */
+  writable_transports: McpTransport[];
   restart_note?: string;
   problem?: "unparseable_file" | "unknown_format" | null;
   entries: AgentAppEntry[];
@@ -62,12 +64,46 @@ export interface OrcaBotList {
   is_list_available: boolean;
 }
 
+/** A change to ask for: names only; the server builds everything that is written (ADR-0007 §9.4). */
+export type AgentAppChange =
+  | { action: "add" | "update"; instance: string; transport: McpTransport }
+  | { action: "remove"; instance: string }
+  | { action: "restore"; backup_id: string };
+
+/** A change worked out but not written yet: shown to the owner, good for 5 minutes and one apply. */
+export interface AgentAppPlan {
+  plan_id: string;
+  action: "add" | "update" | "remove" | "restore";
+  instance: string | null;
+  entry_name: string | null;
+  file_path: string;
+  /** unified diff, tokens and other servers' values hidden */
+  diff: string;
+  backup_path: string | null;
+  cli_command: string | null;
+  restart_note: string;
+}
+
+export interface AgentAppChangeResult {
+  restart_note: string;
+  app: AgentApp;
+}
+
+export interface AgentAppBackup {
+  backup_id: string;
+  path: string;
+  created_at: number;
+}
+
 /** What the connections screen needs from the server; AgentAppApiAdapter implements it, tests hand in a fake. */
 export interface AgentAppApi {
   listAgentApps(): Promise<AgentApp[]>;
   /** `bot`: Orca only, required there */
   getSnippet(appId: AgentAppId, instance: string, transport: McpTransport, bot?: string): Promise<AgentAppSnippet>;
   listOrcaBots(): Promise<OrcaBotList>;
+  planChange(appId: string, change: AgentAppChange): Promise<AgentAppPlan>;
+  applyPlan(appId: string, planId: string): Promise<AgentAppChangeResult>;
+  listBackups(appId: string): Promise<AgentAppBackup[]>;
 }
 
 export const AGENT_APP_IDS: readonly AgentAppId[] = [

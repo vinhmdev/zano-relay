@@ -27,6 +27,8 @@ export interface LoginState {
     status: LoginStatus;
     qr_renewed_at?: number | null;
     reason?: string | null;
+    /** the name Zalo gives for the account that scanned, before it confirms */
+    scanned_by?: string | null;
   };
   can_restart_daemon?: boolean;
 }

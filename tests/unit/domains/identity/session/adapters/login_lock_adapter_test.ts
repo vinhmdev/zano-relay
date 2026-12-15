@@ -40,3 +40,25 @@ test("login.lock: two processes clearing the same stale lock never both hold it"
   assert.deepEqual(JSON.parse(fs.readFileSync(LoginLockAdapter.lockFile(dir), "utf8")), { pid: 100 });
   assert.deepEqual(fs.readdirSync(dir), ["login.lock"], "no moved-aside file left behind");
 });
+
+test("login.lock: a holder that releases while another process has its lock moved aside does not get it back", (t) => {
+  const { dir, cleanup } = tempDir();
+  t.after(cleanup);
+  const file = LoginLockAdapter.lockFile(dir);
+  fs.writeFileSync(file, JSON.stringify({ pid: 999 }), { mode: 0o600 });
+  const alive = (pid: number) => pid === 100 || pid === 200;
+  const seen: string[] = [];
+  // B reads the dead 999, A takes the lock, B moves A's lock aside and asks whether A lives: A releases right then
+  const isAliveB = (pid: number) => {
+    if (pid === 999) assert.equal(LoginLockAdapter.acquire(dir, 100, alive), null, "A gets the lock");
+    if (pid === 100) {
+      seen.push(...fs.readdirSync(dir));
+      LoginLockAdapter.release(dir, 100);
+    }
+    return alive(pid);
+  };
+  assert.equal(LoginLockAdapter.acquire(dir, 200, isAliveB), null, "A is done: B gets the lock");
+  assert.match(seen.join(), /^login\.lock\.stale\./, "the race really happened: the lock was moved aside");
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { pid: 200 });
+  assert.deepEqual(fs.readdirSync(dir), ["login.lock"], "no moved-aside file left behind");
+});

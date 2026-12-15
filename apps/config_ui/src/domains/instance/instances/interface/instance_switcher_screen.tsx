@@ -29,6 +29,7 @@ function optionLabel(item: InstanceSummary): string {
   if (!item.is_openable) return `${name} — không mở được`;
   const display = item.account?.display_name;
   const label = display === undefined || display === null ? name : `${name} — ${display}`;
+  if (item.is_upgrade_needed === true) return `${label} — cần nâng cấp`;
   return item.login_state?.code === "logged_out" || item.session_check_state === "refused" ? `${label} — cần đăng nhập lại` : label;
 }
 

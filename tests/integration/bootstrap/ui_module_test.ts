@@ -5,7 +5,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { CliModule } from "../../../src/bootstrap/cli_module.ts";
-import { AGENT_APP_IDS } from "../../../src/bootstrap/agent_app_module.ts";
+import { AGENT_APP_IDS } from "../../../src/domains/integration/agent_apps/models/agent_app_model.ts";
 import { UiModule, type UiServer } from "../../../src/bootstrap/ui_module.ts";
 import { DatabaseAdapter } from "../../../src/core/database/database_adapter.ts";
 import { LoggerAdapter } from "../../../src/core/logging/logger_adapter.ts";
@@ -311,7 +311,7 @@ test("static files: the built page with CSP and security headers; traversal and 
     assert.equal(page.status, 200);
     assert.match(page.body, /Zano-relay/);
     assert.match(String(page.headers["content-security-policy"]), /default-src 'self'.*frame-ancestors 'none'/);
-    assert.match(String(page.headers["content-security-policy"]), /img-src 'self' data: blob:;/, "the QR may be shown from a blob: URL");
+    assert.match(String(page.headers["content-security-policy"]), /img-src 'self' data:;/, "the QR is shown from a data: URL; blob: is not needed");
     assert.equal(page.headers["x-content-type-options"], "nosniff");
     assert.equal(page.headers["referrer-policy"], "no-referrer");
     assert.equal(page.headers["cross-origin-resource-policy"], "same-origin", "no embedding the QR in another page");
@@ -812,7 +812,7 @@ test("status, sync runs, phone sync queued for the daemon, ping targets and agen
 
     const pings = await s.api("GET", "/instances/default/ping-targets", undefined);
     assert.equal(pings.json?.items?.[0]?.url_masked, "https://hooks.example.com/…abcd");
-    assert.equal(pings.json?.is_read_only, true);
+    assert.equal(pings.json?.is_import_pending, true);
 
     fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ mcpServers: { "zano-relay": { type: "stdio", command: "npx", args: ["-y", "github:vinhmdev/zano-relay", "--instance", "default", "mcp"], env: {} } } }));
     const apps = await s.api("GET", "/agent-apps", undefined);

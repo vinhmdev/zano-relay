@@ -10,7 +10,7 @@ const { isNotifiable, isBatchDue, messagesNotification, sessionLostNotification,
 const NOW = 1_800_000_000_000;
 
 const settings = (over: Partial<NotifySettings> = {}): NotifySettings => ({
-  webhookUrl: "https://hooks.example/x", includeSelf: false, debounceMs: 20_000, maxWaitMs: 40_000, conversations: "all",
+  targetsFile: "/nonexistent/webhook_targets.json", webhookUrl: "https://hooks.example/x", includeSelf: false, debounceMs: 20_000, maxWaitMs: 40_000, conversations: "all",
   timeoutMs: 10_000, maxAttempts: 20, maxAgeMs: 24 * 3_600_000, ...over,
 });
 const msg = (over: Partial<NewMessage> = {}): NewMessage => ({

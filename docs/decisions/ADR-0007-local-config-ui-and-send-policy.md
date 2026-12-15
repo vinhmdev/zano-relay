@@ -12,7 +12,8 @@
   owner 2026-12-14**: an agent's `send_message` into Chỉ nháp becomes a draft instead of being refused, and the agent
   draft tools `create_draft`, `edit_draft`, `discard_draft` are removed (see "Send modes, as built", routing rule).
   **Cloud review built 2026-12-14** on top of send modes (a notice per draft in "Cloud của tôi", "ok" sends, "huỷ"
-  discards; see "Cloud review, as built").
+  discards; see "Cloud review, as built"). **The rest of phase B built 2026-12-15** (send log, ping targets edited on
+  the page, agent-app writes, the page upgrades an older database only when the owner asks; see "Rest of phase B, as built").
 - **Amended 2026-12-11 by [ADR-0010](ADR-0010-send-switch-on-page-and-cli.md)**: the send switch is `send.enabled` in
   config.yaml, re-read on every write and flipped from the page (Tổng quan) and `config send on|off`; the separate
   database "MCP send switch" (`send_settings.is_mcp_send_enabled`) of §4 is dropped, and no MCP tool reads or changes the
@@ -142,7 +143,7 @@ Threats that remain on localhost, and what answers each:
   carries `Cross-Origin-Resource-Policy: same-origin` (no embedding the QR in another page).
 - **DNS rebinding**: `Host` must be exactly `127.0.0.1:<port>` or `localhost:<port>`, on every request.
 - **Other machines**: the server binds `127.0.0.1` only.
-- **Framing and injection**: `Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; frame-ancestors
+- **Framing and injection**: `Content-Security-Policy: default-src 'self'; img-src 'self' data:; frame-ancestors
   'none'; base-uri 'none'; form-action 'self'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on `/api/`. No cookies.
 - Body limit 64 KiB, JSON only (415 otherwise).
@@ -780,7 +781,7 @@ Server side only; the page (`apps/config_ui/`) is built separately and merged fr
   `is_mcp_send_enabled` = `send.enabled`). `pending_draft_count` was 0 and `is_draft_feature_ready` false until the
   drafts were built (see "Drafts, as built").
 - Ping targets are the single `notify.webhook_url` of the config, shown as target `config`, read-only.
-- Agent-app detection (`src/bootstrap/agent_app_module.ts`) reads each app's config file and compares entries with the
+- Agent-app detection (then `src/bootstrap/agent_app_module.ts`, now the feature `integration/agent_apps`) reads each app's config file and compares entries with the
   template; it never writes. It sits in bootstrap because it is machine-level and reads every instance's config, like
   `instance_module.ts` (KV-07); it moves to a feature when phase B adds the writes, diff and backups.
 - Migration `0007_phone_sync_requests.sql` (the number follows 0006, the listener incident) adds the queue of §5 with
@@ -1044,6 +1045,145 @@ parts of §4, §6, §8.1, §12 item 5 and §14 that concern modes.
 - After the 2026-12-14 review: `get_contact` and `list_groups` leave out hidden groups (before paging),
   `get_sync_status` and the sync summaries drop the states and errors of hidden groups, a policy row created again
   after a reset starts above its old versions, and `CreateDraftUseCase` reads the mode inside its write transaction.
+
+## Rest of phase B, as built (2026-12-15)
+
+Owner decision 2026-12-15 (item 174): build all of it, the button that adds the connection included. Where this section
+and §9, §10 or §14 differ, this section holds.
+
+### Send log (§12 item 6)
+
+- `GET /instances/{i}/send-attempts`: filters by action, status, origin and conversation, newest first, paged by id. It
+  is a third view of the **Nháp** tab (next to waiting and closed drafts) so the tab row still fits 360 px, and links an
+  attempt to its draft.
+- `send_attempts` has no status `drafted` (§14 is wrong there): a draft is not an attempt (see "Send modes, as built").
+
+### Ping targets (§10)
+
+- `webhook_targets.json` is written by temp file and rename, 0600, with **no backup copy**. This replaces "the same
+  backup-and-rename write as §9.3": an owner rule forbids copies of Zano-relay's own session, data and config, and a
+  copy of this file is a copy of the secrets in it. Backups exist only for other apps' files.
+- Until the file exists, `notify.webhook_url` acts as one virtual target with the id `config`. The first edit, or the
+  daemon's next start, writes it to the file and the key is no longer read. Migration 0015 gives old outbox rows the
+  same id, so nothing queued is lost (§14 said NULL), and is additive (see "Upgrade on request").
+- Every target has its own delivery lane in the listener: a slow or failing one holds back only itself. Rows of a target
+  turned off or deleted are closed as `cancelled`. A file that cannot be read leaves rows waiting; it never drops them.
+- Session loss is recorded (`session_incidents`) with no target at all, since the page shows it.
+- `kind` can be edited. At most 20 targets. A test to an Orca target asks first on the page and needs `--yes` in the CLI,
+  because it starts a real bot run.
+
+### Agent apps (§9)
+
+- The code is the feature `integration/agent_apps` (a new domain, ADR-0001 §3), no longer a bootstrap module (KV-07).
+- **Writers.** A writer exists only where it could be checked; the others keep copy and paste (`writable_transports: []`):
+
+| App | Writes | Checked how (2026-12-15) |
+|---|---|---|
+| Claude Code | stdio, `claude mcp add-json` / `remove --scope user` | run with claude 2.1.347 in a throwaway HOME: add, update, remove, read back |
+| Antigravity | stdio, http, file edit | `agy mcp add` and `agy mcp list` in a throwaway HOME use the same file and read both shapes; http is written as `serverUrl`, the key its docs give |
+| VS Code | stdio, http, file edit (JSONC) | `code --add-mcp` in a throwaway profile writes the same file name, key and shapes |
+| Cursor | stdio, http, file edit | its docs only; the app is not on this machine |
+| Claude Desktop | stdio, file edit | its docs only; its file takes no http entry |
+| Codex CLI, Gemini CLI | none | not installed, so their `mcp` flags are unchecked; no TOML rewrite |
+| Windsurf | none | its docs name two different files for different versions |
+| Orca, others | none | as §9.1 |
+
+- **Claude Code over HTTP** stays copy and paste: `add-json` takes the entry as an argument, and every process on the
+  machine can read arguments. For the same reason an entry with headers or extra env is not updated by the page.
+- **Update for Claude Code** is remove, then add (its CLI has no update). When the add fails, the old entry is put back
+  and the answer says so.
+- **What "unchanged" means.** A file edit compares the whole file's SHA-256, as §9.3. With Claude Code only our own entry
+  is compared: running sessions rewrite `.claude.json` all the time, and its CLI changes only that entry.
+- **The edit is text surgery** in JSON and JSONC alike: only the bytes of our entry change. The result is parsed again and
+  compared with the old content plus our change before the owner sees the plan. A key written twice, text that is not
+  UTF-8, or a server value that is not an object is refused.
+- **An update keeps what the owner added**: `--read-only`, other env variables, and fields the template does not own
+  (`disabled`, approved tools).
+- **The diff** shows our entry with the token masked. Every other server's values and all comments are shown as `…`, since
+  three lines of context may hold somebody else's key.
+- **Restore** puts the whole file back. It is refused when it would change an entry managed by Orca. It also repairs a file
+  that no longer parses; the diff then shows how many lines go, not their text. What an Orca entry says cannot be read from
+  broken text, or from a file that writes the name twice, so such a file is restored over only when neither it nor the
+  backup names an Orca entry.
+- A file that gets the token is left readable by its owner only, whatever its mode was.
+- The log is opened before the write, so a change that cannot be recorded is not made.
+
+### Upgrade on request
+
+Until now `web` ran the migrations on every instance it opened. Looking at the page wrote to the database, and a newer
+page could migrate it under an older installed listener that went on writing.
+
+- **Opening never migrates an existing database.** Before the data dir is claimed or the database opened for writing, it
+  is read for missing migrations. Any missing: `is_upgrade_needed` in `GET /instances`, and every route of the instance
+  answers 409 `upgrade_needed`. `web` still starts, and other instances work as usual. A database that is up to date
+  is opened as before; opening also claims the data dir marker and sets the file mode.
+- **A new database is not an old one.** With no file, or a file without any table, the database is created and migrated
+  at once, so a first run works from `web` alone.
+- **`POST /instances/{i}/upgrade`** (the button **Nâng cấp**, one at a time per instance) stops the instance's own
+  listener however it was installed, migrates, and installs it again from the running build. A plist that is not loaded
+  is replaced too, or the old build would start at the next macOS login. A `make daemon-install` job becomes a
+  runtime-copy job, as a QR login does (ADR-0008).
+- **Refused with nothing changed** (409 `refused`): another live process holds the listener lease, the job's arguments
+  cannot be read, or node, config or data sit in a folder launchd cannot read. A label another install uses is left alone
+  and does not block: that install does not use this data.
+- **A listener that is slow to stop.** Once `bootout` is sent, starting the listener again is our duty. The daemon's stop
+  has no limit of its own: it waits for a running sync, then up to 5 s for the webhook. launchd sets the limit, since it
+  kills the job at its exit timeout: 5 s by `launchctl print` on macOS 27 (read 2026-12-15), 20 s by default before. Our
+  plists do not set `ExitTimeOut`. So the page waits **30 s** (it was 10 s), for **Nâng cấp**, **Bật lại** and logout.
+  - Still there after 30 s: 409 `refused`, the data is not touched, and the message says the listener still runs and may
+    stop at any moment. The page then looks every 5 s and loads the old job from its own plist once it has gone. Another
+    install, upgrade or logout of that label ends this watch; so does a deleted plist. After 10 minutes with the job still
+    loaded the page logs a warning and stops looking, so a `bootout` by hand much later is not undone.
+  - **Bật lại** fails after the stop (plist or log not writable, disk full, a lock held too long, `bootstrap` refused): the
+    plist is loaded again. If it was already rewritten and names a copy that is not there, the old text goes back first.
+  - The page process ends during the wait or the watch: the job may be unloaded with nobody to load it. The plist, its
+    runtime copy and the data stay as they were, so launchd starts the old listener at the next macOS login. To get it
+    back sooner, the owner opens the page and presses **Nâng cấp**, or **Bật lại** when the data needs no upgrade.
+- **A failed migration** starts the old listener again from its own plist, with the second try after 1 s that an install
+  has (launchd can answer 5 while it clears the old job). If that fails too, the page keeps trying for about a
+  minute. Each migration is one transaction, so earlier ones stay applied; they are additive. A listener that does not come back after a good migration is not an error: the
+  answer says to press **Bật lại**.
+- `refreshInstalled` at `web` start skips an instance that waits for **Nâng cấp**: the new listener would migrate as it
+  starts.
+- **Rejected**: upgrading by itself at `web` start after stopping the listener (looking would still write, and stop a
+  running listener); opening an old database read-only (every screen would need to know every older schema).
+- **The button is not the only way a database is migrated.** Every other command that opens the database for writing
+  (`mcp` without `--read-only`, `sync`, `daemon`, …) migrates as it starts. Agents start
+  `npx -y github:vinhmdev/zano-relay … mcp`, which follows `main`, so the first agent session after a release usually
+  migrates first, while the installed listener is still the previous release. The page then opens normally, and `web`
+  start moves the listener to the new build (`refreshInstalled`).
+- **An older listener under a newer page.** The rule below keeps such a listener working, but it does not follow what the
+  page changes: v0.1.1 goes on sending to the target `config` after it is turned off. It happens when an agent migrates
+  while `web` is already running, with a `make daemon-install` job, with `web` from a git checkout, or when the refresh
+  failed. `GET /daemon` therefore compares builds (`running_build`): the id of the package copy (ADR-0008) of the job's
+  folder with the page's, then version and number of migrations to tell older from newer. For a folder that is not a
+  runtime copy (a checkout) only the package's own files count: its lock file pins transitive versions that an npx install
+  of the same build does not get, and no command there could make them equal. For a checkout rebuilt under its running listener, the lease's start is compared with the build time. A listener held by another process is
+  `unknown`. **Báo tin** and the listener card then say it, and **Báo tin** stops promising that a change counts at once.
+  - `update_by`: **Bật lại** for a job the page installed. For a job from a checkout, the `make` command to run there: the
+    page leaves a developer's job alone, as `refreshInstalled` does. Only **Nâng cấp** and a QR login replace it.
+  - Limit: two builds with the same version and the same migrations cannot be put in order; a different one is called
+    older. **Bật lại** then brings the listener to the page's build. The `make` command brings it to the newest `main`,
+    which is the page's build only when the page runs the newest `main` too.
+- **Rule for every migration: the previous release's running listener must keep working on the migrated schema.** Its
+  INSERT, UPDATE, SELECT and `ON CONFLICT` targets stay valid, and what it writes means the same to the new build. In
+  practice: add tables, indexes, and columns that are nullable or have a default; keep every UNIQUE key and index the
+  old statements name. Removing anything waits for a later release. Each migration has a test that runs the previous
+  release's statements on the new schema.
+- **Migration 0015 follows it** (audit 2026-12-15; its first draft rebuilt `webhook_deliveries` with
+  UNIQUE (`delivery_id`, `target_id`), which made v0.1.1 lose notifications silently). It only adds `target_id`, default
+  `config`, and an index. `delivery_id` stays the unique row key: the plain id for the target `config`, and
+  `<id>@<target_id>` for every other target. The receiver sees the plain id in the body and the header.
+- **Going back to v0.1.1** with several targets: it sends every waiting row to `notify.webhook_url`, because it knows no
+  other target. Only a listener of the new build queues rows for other targets, so this needs a downgrade.
+
+### Phase A notes closed
+
+- `login.lock`: a holder that releases while another process has the lock moved aside for a stale check now also deletes
+  the moved file, so the lock cannot come back owned by the page's live pid.
+- The CSP no longer allows `blob:` images; the QR is a `data:` URL.
+- `login.scanned_by` is shown while the login waits for the confirmation on the phone.
+- A failed poll of a running sync or phone pull no longer ends the polling. It stops on 401, 403, 404 and on a final state.
 
 ## Consequences
 

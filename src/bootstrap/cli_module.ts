@@ -13,12 +13,13 @@ import { SecretRedactionService } from "../core/logging/secret_redaction_service
 import { TimeService } from "../core/time/time_service.ts";
 import { CliContextAdapter, type CliDeps } from "../shared/cli/cli_context_adapter.ts";
 import { ConnectSessionUseCase, LoginUnavailableError, LoginWithQrUseCase, PersistSessionUseCase, SessionExpiredError, SessionHandler } from "../domains/identity/session/index.ts";
+import { AgentAppHandler, AgentAppLocatorAdapter } from "../domains/integration/agent_apps/index.ts";
 import { ExportHandler } from "../domains/messaging/export/index.ts";
 import { MessageSearchHandler } from "../domains/messaging/messages/index.ts";
 import { AllowlistHandler, ImportAllowlistUseCase, SendSettingsHandler } from "../domains/messaging/outbound/index.ts";
 import { SendPolicyHandler } from "../domains/messaging/send_policies/index.ts";
 import { DiscardBlockedDraftsUseCase } from "../domains/messaging/drafts/index.ts";
-import { RunWebhookUseCase, WebhookHandler } from "../domains/notification/webhook/index.ts";
+import { PingTargetHandler, RunWebhookUseCase, WebhookHandler } from "../domains/notification/webhook/index.ts";
 import { StatsHandler } from "../domains/reporting/stats/index.ts";
 import { AccountSyncHandler, type PhoneSyncByDaemon } from "../domains/sync/account_sync/index.ts";
 import { RunPhoneSyncByDaemonUseCase } from "../domains/sync/phone_sync_requests/index.ts";
@@ -30,7 +31,6 @@ import { NPX_COMMAND, ProductNameConfig } from "../shared/config/product_name_co
 import { DaemonLaunchdModule } from "./daemon_launchd_module.ts";
 import { DaemonModule } from "./daemon_module.ts";
 import { DeleteDataModule } from "./delete_data_module.ts";
-import { AgentAppModule } from "./agent_app_module.ts";
 import { InstanceModule } from "./instance_module.ts";
 import { HttpConfigError, HttpPortInUseError, McpModule } from "./mcp_module.ts";
 import { UiModule } from "./ui_module.ts";
@@ -288,7 +288,7 @@ function buildProgram(deps: CliDeps = defaultDeps): Command {
   });
   AccountSyncHandler.register(program, deps, phoneSyncByDaemon(deps));
   // `listen` runs the webhook beside its listener; wired here so sync never imports notification (ADR-0004)
-  const webhookCompanion: ListenerCompanionFactory = (db, config, log) => RunWebhookUseCase.create(db, config.notify, config.instance.name, log);
+  const webhookCompanion: ListenerCompanionFactory = (db, config, log) => new RunWebhookUseCase(db, config.notify, config.instance.name, log);
   ListenerHandler.register(program, deps, webhookCompanion);
   StatsHandler.register(program, deps);
   ExportHandler.register(program, deps);
@@ -300,9 +300,10 @@ function buildProgram(deps: CliDeps = defaultDeps): Command {
     onBlocked: (db, key) => DiscardBlockedDraftsUseCase.execute(db, key),
   });
   WebhookHandler.register(program, deps);
+  PingTargetHandler.register(program, deps);
   InstanceModule.register(program, deps);
   UiModule.register(program, deps);
-  AgentAppModule.register(program, deps);
+  AgentAppHandler.register(program, deps, AgentAppLocatorAdapter.defaultDeps);
   DaemonLaunchdModule.register(program, deps);
   DeleteDataModule.register(program, deps);
   registerDatabaseCommands(program, deps);

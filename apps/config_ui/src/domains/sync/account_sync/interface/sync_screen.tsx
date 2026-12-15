@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import { ApiRequestError } from "../../../../core/http/api_client_adapter.ts";
 import { DateTimeFormatService } from "../../../../shared/format/date_time_format_service.ts";
 import { PhoneSyncRangeService } from "../services/phone_sync_range_service.ts";
 import { DetailDisclosureScreen } from "../../../../shared/interface/detail_disclosure_screen.tsx";
@@ -164,13 +165,21 @@ function SummaryList({ summary, runLabel }: { summary: Record<string, unknown> |
   );
 }
 
+/** Answers that will not change by asking again: not allowed, or the run is gone. Anything else may be a blip. */
+const FINAL_ERROR_STATUSES: readonly number[] = [401, 403, 404];
+
+const isFinalError = (failure: unknown): boolean => failure instanceof ApiRequestError && FINAL_ERROR_STATUSES.includes(failure.status);
+
 /**
- * Polls `load` every `intervalMs` while `isActive(latest)` holds; stops on a final state and on unmount.
- * Returns the latest value (or the start value).
+ * Polls `load` every `intervalMs` while `isActive(latest)` holds; stops on a final state, on an answer that will not
+ * change (FINAL_ERROR_STATUSES) and on unmount. One failed poll shows its error and the next one is still made; the
+ * error goes away on the next success. Returns the latest value (or the start value).
  */
 function usePolledValue<T>(start: T | null, load: (value: T) => Promise<T>, isActive: (value: T) => boolean, intervalMs: number) {
   const [value, setValue] = useState<T | null>(start);
   const [error, setError] = useState<string | null>(null);
+  /** counts failed polls, so that a failure (the value stays the same) still schedules the next poll */
+  const [failedPolls, setFailedPolls] = useState(0);
   const loadRef = useRef(load);
   loadRef.current = load;
 
@@ -184,15 +193,23 @@ function usePolledValue<T>(start: T | null, load: (value: T) => Promise<T>, isAc
     let isCancelled = false;
     const timer = setTimeout(() => {
       loadRef.current(value).then(
-        (next) => !isCancelled && setValue(next),
-        (failure: unknown) => !isCancelled && setError(messageOf(failure)),
+        (next) => {
+          if (isCancelled) return;
+          setValue(next);
+          setError(null);
+        },
+        (failure: unknown) => {
+          if (isCancelled) return;
+          setError(messageOf(failure));
+          if (!isFinalError(failure)) setFailedPolls((count) => count + 1);
+        },
       );
     }, intervalMs);
     return () => {
       isCancelled = true;
       clearTimeout(timer);
     };
-  }, [value, intervalMs, isActive]);
+  }, [value, failedPolls, intervalMs, isActive]);
 
   return { value, error };
 }

@@ -39,8 +39,14 @@ hợp không báo được: tin nhóm lỡ trong lúc mất kết nối mà đ�
 
 ## Gửi và gửi lại
 
-Listener chỉ ghi tin vào hàng chờ `webhook_deliveries` trong SQLite. Một vòng riêng, mỗi giây một lần, gửi lần lượt, nên
-bên nhận chậm không làm chậm việc nhận tin. Vì hàng chờ nằm trong cơ sở dữ liệu, tắt và mở daemon không làm mất thông
+Listener chỉ ghi tin vào hàng chờ `webhook_deliveries` trong SQLite, mỗi nơi nhận đang bật một dòng. Một vòng riêng xem
+hàng chờ mỗi giây một lần, nên bên nhận chậm không làm chậm việc nhận tin. Các nơi nhận được gửi song song, trong mỗi nơi
+thì lần lượt: một nơi bị treo, lỗi hay từ chối không cản nơi khác. Cùng một thông báo tới mọi nơi nhận với cùng `delivery_id`.
+
+Nơi nhận tắt hoặc bị xoá thì các dòng đang chờ của nó bị huỷ. Khi không có nơi nhận nào đang bật cho tin mới, tin không
+được gom; bật lại sau đó thì chỉ báo tin đến từ lúc đó.
+
+Vì hàng chờ nằm trong cơ sở dữ liệu, tắt và mở daemon không làm mất thông
 báo: thông báo chưa gửi được đi tiếp ở lần chạy sau. Daemon bắt đầu gửi sau lần kết nối đầu tiên của listener.
 
 Khi daemon dừng (SIGTERM), lần gửi đang dở bị ngắt ngay và không tính là một lần thử. Daemon gửi nốt loạt đang gom trong
@@ -92,4 +98,5 @@ Trước khi thoát, nó chỉ gửi `zalo.session_lost`:
    giờ, rồi thoát. Log có dòng `Tiến trình ở lại (không đăng nhập Zalo)`. Đăng nhập lại trên trang cấu hình, hoặc chạy
    `launchctl kickstart -k`, thì tiến trình đang chờ dừng ngay (SIGTERM) và bản mới chạy.
 
-Webhook tắt (`webhook_url: ""`) thì không có sự cố nào được theo dõi; chỉ còn dòng log.
+Không có nơi nhận nào đang bật cho việc mất phiên thì sự cố vẫn được ghi lại và hiện trên trang cấu hình, nhưng không
+được báo đi đâu.

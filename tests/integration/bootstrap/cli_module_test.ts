@@ -728,14 +728,55 @@ test("listen runs the webhook too (it owns the listener); webhook status shows t
     h.out.length = 0;
     await h.run(data, "--config", cfg, "webhook", "status");
     const textOut = h.out.join("\n");
-    assert.match(textOut, new RegExp(`BẬT → http://127\\.0\\.0\\.1:${srv.port}/\\[REDACTED\\]`));
+    assert.match(textOut, new RegExp(`Webhook: BẬT\\n  bật  Webhook trong config\\.yaml → http://127\\.0\\.0\\.1:${srv.port}/…cdef`));
     assert.match(textOut, /0 chờ gửi, 1 đã gửi, 0 bỏ/);
     h.out.length = 0;
     await h.run(data, "--config", cfg, "webhook", "status", "--json");
     const json = JSON.parse(h.out.join("\n")) as { url: string; deliveries: { delivered: number } };
-    assert.equal(json.url, `http://127.0.0.1:${srv.port}/[REDACTED]`);
+    assert.equal(json.url, `http://127.0.0.1:${srv.port}/…cdef`);
     assert.equal(json.deliveries.delivered, 1);
     assert.doesNotMatch(textOut + JSON.stringify(json), /S3CRET|hooks\/automation/);
+  } finally {
+    await srv.close();
+    cleanup();
+  }
+});
+
+test("ping-targets: add, list, edit, off, test, delete; the URL is asked for, never an argument, and only printed masked; Orca needs --yes", async () => {
+  const { dir, cleanup } = tempDir();
+  const srv = await startWebhookServer();
+  try {
+    const h = harness();
+    const cfg = path.join(dir, "config.yaml");
+    writeConfigAt(cfg, "notify:\n  debounce_seconds: 5\n");
+    const answers: string[] = [];
+    h.deps.readSecret = () => Promise.resolve(answers.shift() ?? "");
+    const run = async (...args: string[]): Promise<string> => {
+      const from = h.out.length;
+      await h.run(path.join(dir, "data"), "--config", cfg, "ping-targets", ...args);
+      return h.out.slice(from).join("\n");
+    };
+    assert.equal(await run("list"), "Chưa có nơi nhận nào.");
+    await assert.rejects(run("add", "--label", "Bot"), /Chưa có địa chỉ nhận/);
+    const bad = spawnSync(process.execPath, [path.resolve(import.meta.dirname, "../../../src/cli.ts"), "ping-targets", "add", "--label", "Bot", "--events", "tin-moi,gi-do"], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: dir } });
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /chỉ nhận tin-moi, mat-phien/);
+    answers.push(srv.url);
+    assert.match(await run("add", "--kind", "orca", "--label", "Bot", "--events", "tin-moi"), /\[orca\] Bot → http:\/\/127\.0\.0\.1:\d+\/…cdef\n {4}báo: tin-moi;/);
+    const [added] = JSON.parse(await run("list", "--json")) as Array<{ target_id: string; url_masked: string }>;
+    assert.ok(added);
+    await assert.rejects(run("test", added.target_id), /gửi thử sẽ chạy bot thật một lần.*--yes/);
+    assert.equal(srv.received.length, 0);
+    assert.match(await run("test", added.target_id, "--yes"), /Gửi thử được: HTTP 200/);
+    assert.equal(srv.received[0]?.body.event, "zalo.test");
+    await assert.rejects(run("edit", added.target_id), /Chưa nói đổi gì/);
+    answers.push("https://n8n.example.com/webhook/S3CRET-wxyz");
+    assert.match(await run("edit", added.target_id, "--kind", "n8n", "--label", "Luồng n8n", "--url"), /\[n8n\] Luồng n8n → https:\/\/n8n\.example\.com\/…wxyz/);
+    assert.match(await run("off", added.target_id), /tắt {2}\[n8n\]/);
+    assert.match(await run("on", added.target_id), /bật {2}\[n8n\]/);
+    await run("delete", added.target_id);
+    await assert.rejects(run("on", added.target_id), /Không có nơi nhận/);
+    assert.doesNotMatch(h.out.join("\n"), /S3CRET|hooks\/automation/);
   } finally {
     await srv.close();
     cleanup();

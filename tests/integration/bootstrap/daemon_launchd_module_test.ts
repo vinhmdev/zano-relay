@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { DaemonLaunchdModule, type DaemonLaunchdDeps } from "../../../src/bootstrap/daemon_launchd_module.ts";
+import { DaemonLaunchdModule } from "../../../src/bootstrap/daemon_launchd_module.ts";
 import { UiModule } from "../../../src/bootstrap/ui_module.ts";
 import { DatabaseAdapter } from "../../../src/core/database/database_adapter.ts";
 import { MigrationAdapter } from "../../../src/core/database/migration_adapter.ts";
@@ -20,6 +20,7 @@ import { PhoneSyncRequestRepository } from "../../../src/domains/sync/phone_sync
 import { SyncRunRepository } from "../../../src/domains/sync/sync_runs/index.ts";
 import { isolatedHome, writeConfig } from "../../support/home_fixture.ts";
 import { launchdJob, OWNER_HOME } from "../../support/launchd_fixture.ts";
+import { createLaunchdFake } from "../../support/launchd_fake.ts";
 import { FakeZaloClient } from "../../support/zalo_client_fake.ts";
 
 const { home } = isolatedHome();
@@ -41,44 +42,7 @@ fs.writeFileSync(NODE, "");
 
 const config = (): ResolvedConfig => AppConfig.loadAppConfig({});
 
-/**
- * A fake launchd: never the machine's real launchctl. bootstrap reads the plist it is given and "runs" it; bootout
- * unloads; print shows what a loaded job runs (its arguments and PATH), like `launchctl print`.
- */
-function fakeLaunchd(preloaded: Record<string, LaunchdJobState> = {}) {
-  const jobs = new Map<string, LaunchdJobState>(Object.entries(preloaded));
-  const calls: string[] = [];
-  /** a job launchd does not let go: bootout fails and the job stays loaded (finding 1) */
-  const stuck = { isBootoutStuck: false };
-  let nextPid = 5000;
-  const deps: DaemonLaunchdDeps = {
-    home, userHome: home, packageDir: PACKAGE, nodePath: NODE, sleep: async () => {},
-    jobState: async (label) => {
-      calls.push(`print ${label}`);
-      return jobs.get(label) ?? { loaded: false, running: false, pid: null };
-    },
-    bootstrap: async (file) => {
-      calls.push(`bootstrap ${file}`);
-      const xml = fs.readFileSync(file, "utf8");
-      const label = /<key>Label<\/key>\s*<string>([^<]+)<\/string>/.exec(xml)?.[1] ?? "";
-      const pid = nextPid++;
-      jobs.set(label, {
-        loaded: true, running: true, pid, lastExitCode: null,
-        job: { plistPath: file, arguments: LaunchdPlistService.programArgumentsOf(xml), environment: { PATH: "/usr/bin" }, workingDirectory: null },
-      });
-      return { code: 0 };
-    },
-    bootout: async (label) => {
-      calls.push(`bootout ${label}`);
-      if (stuck.isBootoutStuck) return { code: 5 };
-      jobs.delete(label);
-      return { code: 0 };
-    },
-    env: {},
-  };
-  const writes = (): string[] => calls.filter((c) => !c.startsWith("print "));
-  return { deps, jobs, calls, writes, stuck };
-}
+const fakeLaunchd = (preloaded: Record<string, LaunchdJobState> = {}) => createLaunchdFake({ home, packageDir: PACKAGE, nodePath: NODE }, preloaded);
 
 const resetFiles = (): void => {
   fs.rmSync(PLIST, { force: true });
@@ -173,6 +137,69 @@ test("a job still loaded after bootout: remove says it still runs and keeps the 
   assert.deepEqual(fs.readdirSync(RUNTIME), [installed.copy.id], "its runtime copy stays");
   await assert.rejects(() => DaemonLaunchdModule.install(config(), l.deps), /vẫn chạy/);
   assert.equal(l.writes().filter((w) => w.startsWith("bootstrap")).length, 1, "no second bootstrap over a job still loaded");
+});
+
+test("Bật lại that fails after the stop loads the listener again: a read-only LaunchAgents folder, then a launchd that answers 5 for a while", async () => {
+  resetFiles();
+  const l = fakeLaunchd();
+  await DaemonLaunchdModule.install(config(), l.deps);
+  const oldPlist = fs.readFileSync(PLIST, "utf8");
+  fs.chmodSync(path.dirname(PLIST), 0o500);
+  try {
+    await assert.rejects(() => DaemonLaunchdModule.install(config(), l.deps), (err: Error) => err.name === "DaemonLaunchdError" && /Chưa cài lại: EACCES.*Nghe tin nền đã chạy lại\./.test(err.message));
+    assert.deepEqual(l.writes().slice(1), [`bootout ${LABEL}`, `bootstrap ${PLIST}`]);
+    l.timing.bootstrapErrors = 4;
+    await assert.rejects(() => DaemonLaunchdModule.install(config(), l.deps), /chưa chạy lại được \(mã 5\); trang còn thử lại/);
+    assert.equal(l.jobs.has(LABEL), false);
+    for (let i = 0; i < 500 && !l.jobs.has(LABEL); i++) await new Promise((r) => setTimeout(r, 2));
+    assert.equal(l.jobs.has(LABEL), true);
+  } finally {
+    fs.chmodSync(path.dirname(PLIST), 0o700);
+  }
+  assert.equal(fs.readFileSync(PLIST, "utf8"), oldPlist);
+});
+
+test("Bật lại that fails with the plist already rewritten: a new copy that cannot run is not loaded, the old plist goes back", async () => {
+  resetFiles();
+  const l = fakeLaunchd();
+  const old = await DaemonLaunchdModule.install(config(), l.deps);
+  const oldPlist = fs.readFileSync(PLIST, "utf8");
+  const cli = path.join(PACKAGE, "dist", "cli.js");
+  fs.writeFileSync(cli, "// a newer cli\n");
+  const { chmodSync } = fs;
+  let isBroken = false;
+  // the last step of writing the plist fails, and the new copy is gone
+  const broken = mock.method(fs, "chmodSync", (file: fs.PathLike, mode: fs.Mode) => {
+    if (file !== PLIST || isBroken) return chmodSync(file, mode);
+    isBroken = true;
+    for (const id of fs.readdirSync(RUNTIME)) if (!id.startsWith(".") && id !== old.copy.id) fs.rmSync(path.join(RUNTIME, id), { recursive: true });
+    throw new Error("EIO: i/o error");
+  });
+  try {
+    await assert.rejects(() => DaemonLaunchdModule.install(config(), l.deps), /EIO.*Nghe tin nền đã chạy lại\./);
+  } finally {
+    broken.mock.restore();
+    fs.writeFileSync(cli, "// cli\n");
+  }
+  assert.equal(isBroken, true);
+  assert.equal(fs.readFileSync(PLIST, "utf8"), oldPlist);
+  assert.equal(l.jobs.get(LABEL)?.job?.arguments?.[1], path.join(old.copy.packageDir, "dist", "cli.js"));
+});
+
+test("Bật lại on a job that outlives the wait: refused, then the job is loaded again once it has gone; a logout meanwhile ends that", async () => {
+  resetFiles();
+  const l = fakeLaunchd();
+  await DaemonLaunchdModule.install(config(), l.deps);
+  l.timing.exitMs = 60_000;
+  await assert.rejects(() => DaemonLaunchdModule.install(config(), l.deps), /Chưa cài lại\. .*trang tự chạy lại nó như cũ/);
+  for (let i = 0; i < 500 && l.writes().length < 3; i++) await new Promise((r) => setTimeout(r, 2));
+  assert.deepEqual(l.writes().slice(1), [`bootout ${LABEL}`, `bootstrap ${PLIST}`]);
+
+  await assert.rejects(() => DaemonLaunchdModule.install(config(), l.deps), /Chưa cài lại/);
+  l.timing.exitMs = 1_000;
+  assert.equal((await DaemonLaunchdModule.remove(config(), l.deps)).isRemoved, true);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(l.jobs.has(LABEL), false, "logged out: nothing brings the listener back");
 });
 
 test("web start from a git checkout does not move jobs onto that build unless ZANO_RELAY_DEV_REFRESH=1; install from it still works", async () => {
@@ -280,6 +307,13 @@ test("page: a QR login starts the background listener by itself; the card reads 
     assert.equal(listening.json.pid, pid);
     assert.equal(listening.json.is_autostart, true);
     assert.equal(listening.json.last_message_at, null);
+    assert.deepEqual([listening.json.running_build, listening.json.update_by, listening.json.update_command], ["current", null, null]);
+    // the page is now another build than the one it installed (a refresh that failed, or the page started first)
+    const cli = path.join(PACKAGE, "dist", "cli.js");
+    fs.writeFileSync(cli, "// the page's newer cli\n");
+    const older = await api("GET", "/daemon");
+    assert.deepEqual([older.json.state, older.json.running_build, older.json.update_by], ["listening", "older", "reinstall"]);
+    fs.writeFileSync(cli, "// cli\n");
 
     // killed and not yet restarted by launchd: an error state with Bật lại
     l.jobs.set(LABEL, { ...l.jobs.get(LABEL)!, running: false, pid: null, lastExitCode: 143 });
@@ -322,7 +356,7 @@ test("page: Đăng xuất while launchd will not let the job go is refused (409)
     const out = await call(server.port, "POST", "/instances/default/logout", {});
     assert.equal(out.status, 409);
     assert.equal((out.json.error as { code: string }).code, "busy");
-    assert.match((out.json.error as { message: string }).message, /vẫn chạy/);
+    assert.match((out.json.error as { message: string }).message, /vẫn chạy.*Chưa đăng xuất.*vẫn có thể tự dừng sau đó; nếu không đăng xuất nữa.*bấm Bật lại/);
     assert.equal(fs.existsSync(SESSION), true, "the session stays while the daemon may still use it");
     assert.equal(fs.existsSync(PLIST), true);
     l.stuck.isBootoutStuck = false;

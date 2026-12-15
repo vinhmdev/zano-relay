@@ -25,7 +25,7 @@ const RESERVED_NAMES: Record<string, string> = {
 };
 const LAUNCHD_PREFIX = `local.${MACHINE_NAME}`;
 /** The default instance's launchd label (Makefile LAUNCHD_LABEL, docs/launchd/local.zano-relay.daemon.plist). */
-export const DEFAULT_LAUNCHD_LABEL = `${LAUNCHD_PREFIX}.daemon`;
+const DEFAULT_LAUNCHD_LABEL = `${LAUNCHD_PREFIX}.daemon`;
 
 /** Where one instance lives. Every path is absolute. */
 export interface InstanceLayout {

@@ -41,6 +41,14 @@ export interface SendAttempt extends Omit<SendAttemptInput, "request"> {
   finishedAt: number | null;
 }
 
+/** Which attempts the send log shows; null = any. */
+export interface SendAttemptFilter {
+  action: OutboundAction | null;
+  status: SendAttemptStatus | null;
+  origin: SendOrigin | null;
+  conversationId: number | null;
+}
+
 /** Sends per account across every process; pending, sent and failed attempts count. */
 export interface SendLimits {
   perMinute: number;

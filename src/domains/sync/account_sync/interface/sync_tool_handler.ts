@@ -165,7 +165,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
   server.registerTool("get_sync_status", {
     title: "Sync and listener status",
     description: "Trạng thái đồng bộ và listener. Shows which process holds the listener lease (the single Zalo listener: only the daemon "
-      + "listens; stdio MCP instances never do), each sync state with its checkpoint status, recent runs, dry run and the rate limits, and the webhook outbox (notify.webhook_url masked; pending/delivered/failed, open batches, an open session incident). With `conversation`: what is stored for "
+      + "listens; stdio MCP instances never do), each sync state with its checkpoint status, recent runs, dry run and the rate limits, and the webhook outbox (its targets, URLs masked; pending/delivered/failed, open batches, an open session incident). With `conversation`: what is stored for "
       + "it per source (listen, old_messages, cloud_history, phone_sync, sent) with oldest/newest time, and a group's history sync state.",
     inputSchema: { conversation: z.string().optional().describe("conversation_id, zalo_thread_id or name") },
     annotations: READ_ONLY,

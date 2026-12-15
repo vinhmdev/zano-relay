@@ -10,6 +10,7 @@
 export { OutboundToolHandler } from "./interface/outbound_tool_handler.ts";
 export { AllowlistHandler } from "./interface/allowlist_handler.ts";
 export { SendSettingsHandler } from "./interface/send_settings_handler.ts";
+export { SendAttemptHttpHandler } from "./interface/send_attempt_http_handler.ts";
 export { SendSettingsHttpHandler } from "./interface/send_settings_http_handler.ts";
 export { ExecuteOutboundActionUseCase, type OutboundResult } from "./usecases/execute_outbound_action_usecase.ts";
 export { CheckTextMessageUseCase } from "./usecases/check_text_message_usecase.ts";

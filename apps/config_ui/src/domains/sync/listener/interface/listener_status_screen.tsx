@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { DateTimeFormatService } from "../../../../shared/format/date_time_format_service.ts";
 import type { ListenerApi, ListenerState, ListenerStatus } from "../models/listener_status_model.ts";
+import { ListenerBuildNoticeScreen } from "./listener_build_notice_screen.tsx";
 
 export interface ListenerStatusScreenProps {
   instance: string;
@@ -102,6 +103,9 @@ export function ListenerStatusScreen({ instance, listenerApi, pollIntervalMs = 5
             </p>
           )}
           {status.state === "listening" && <p class="muted small">{status.message}</p>}
+          <ListenerBuildNoticeScreen status={status} isRestarting={isRestarting} onRestart={restart}>
+            Tin mới vẫn được lưu, nhưng vài thay đổi trên trang có thể chưa có tác dụng với nó.
+          </ListenerBuildNoticeScreen>
           {NEEDS_RESTART.includes(status.state) && status.can_reinstall && (
             <div class="actions">
               <button type="button" class="button button--primary" disabled={isRestarting} onClick={restart}>
