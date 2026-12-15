@@ -54,6 +54,7 @@ const BOOTOUT_POLL_MS = 250;
 const COMEBACK_POLL_MS = 5_000;
 /** Loads refused in a row before the page stops trying to bring a listener back (about a minute). */
 const COMEBACK_TRIES = 10;
+const STILL_TRYING = "trang còn thử lại trong khoảng một phút, hãy để trang mở.";
 
 export interface DaemonLaunchdDeps {
   /** the user's home: ~/Library/LaunchAgents and the runtime copies live under it */
@@ -254,6 +255,12 @@ const stillStoppingText = (label: string, stuck: { code: number | null }, nothin
   + "Nó có thể dừng bất cứ lúc nào; khi đó trang tự chạy lại nó như cũ, nên hãy để trang mở và thử lại sau ít phút. "
   + `(${label}, launchctl bootout: mã ${stuck.code ?? "?"}; xem: ${launchdPrint(label)})`;
 
+/** Node and cli.js of a plist are both there: launchd can run what it names. */
+function isRunnable(plistFile: string): boolean {
+  const args = plistArguments(plistFile);
+  return args !== null && args.length >= 2 && args.slice(0, 2).every((file) => fs.existsSync(file));
+}
+
 /** One install or removal per label at a time in this process (a double click on Bật lại, a login during a refresh). */
 const busyLabels = new Map<string, Promise<unknown>>();
 function oneAtATime<T>(label: string, work: () => Promise<T>): Promise<T> {
@@ -319,7 +326,8 @@ export interface DaemonInstallResult {
  * Install (or reinstall) the instance's daemon as a LaunchAgent and start it: refresh the runtime copy, write the plist
  * (0600) to ~/Library/LaunchAgents, boot out the instance's own loaded job if any, bootstrap the new one (RunAtLoad
  * starts it), then drop runtime copies no plist runs any more. Throws DaemonLaunchdError when the label is not this
- * instance's own, a file sits where launchd cannot read it, or launchctl fails.
+ * instance's own, a file sits where launchd cannot read it, or launchctl fails. When a step after the stop fails, the
+ * listener is loaded again (ADR-0007, "Upgrade on request": once stopped, starting it again is our duty).
  */
 function install(config: ResolvedConfig, d: DaemonLaunchdDeps): Promise<DaemonInstallResult> {
   const label = labelFor(config, d);
@@ -348,6 +356,23 @@ function install(config: ResolvedConfig, d: DaemonLaunchdDeps): Promise<DaemonIn
       return copy;
     });
     const isReplaced = own.state?.loaded === true;
+    /** The old job is stopped and the new one could not be prepared: load what ran before, and say what is true now. */
+    const recover = async (err: unknown, oldPlistFile: string, oldPlist: string | null): Promise<DaemonLaunchdError> => {
+      const why = SecretRedactionService.redactText((err as Error).message);
+      try {
+        // the plist may already name the new copy: that one is fine too when it can run, else the old text goes back
+        if (!isRunnable(oldPlistFile) && oldPlist !== null) PrivateFileAdapter.writePrivateFile(oldPlistFile, oldPlist);
+      } catch (restoreErr) {
+        d.log?.warn(`Không ghi lại được ${oldPlistFile}: ${SecretRedactionService.redactText((restoreErr as Error).message)}`);
+      }
+      const again = await bootstrapWithRetry(oldPlistFile, d);
+      if (again?.code === 0) {
+        comebacks.delete(label);
+        return new DaemonLaunchdError("refused", `Chưa cài lại: ${why}. Nghe tin nền đã chạy lại.`);
+      }
+      bringBackOnceGone(label, raw, d);
+      return new DaemonLaunchdError("refused", `Chưa cài lại: ${why}. Nghe tin nền đang dừng và chưa chạy lại được (mã ${again?.code ?? "?"}); ${STILL_TRYING}`);
+    };
     let copy: PackageCopy;
     if (isReplaced) {
       // the copy first (the old job keeps listening meanwhile), then stop the old job, then point the plist at the copy;
@@ -358,7 +383,13 @@ function install(config: ResolvedConfig, d: DaemonLaunchdDeps): Promise<DaemonIn
         bringBackOnceGone(label, raw, d);
         throw new DaemonLaunchdError("refused", stillStoppingText(label, stuck, "Chưa cài lại."));
       }
-      copy = await prepare(true);
+      const oldPlistFile = raw.job?.plistPath ?? plistFile;
+      const oldPlist = fs.existsSync(oldPlistFile) ? fs.readFileSync(oldPlistFile, "utf8") : null;
+      try {
+        copy = await prepare(true);
+      } catch (err) {
+        throw await recover(err, oldPlistFile, oldPlist);
+      }
     } else {
       copy = await prepare(true);
     }
@@ -366,7 +397,8 @@ function install(config: ResolvedConfig, d: DaemonLaunchdDeps): Promise<DaemonIn
     comebacks.delete(label);
     const loaded = await bootstrapWithRetry(plistFile, d);
     if (!loaded || loaded.code !== 0) {
-      throw new DaemonLaunchdError("refused", `launchctl bootstrap ${plistFile} không thành công (mã ${loaded?.code ?? "?"}). Xem log: ${logFile}`);
+      if (isReplaced) bringBackOnceGone(label, raw, d);
+      throw new DaemonLaunchdError("refused", `launchctl bootstrap ${plistFile} không thành công (mã ${loaded?.code ?? "?"}). Xem log: ${logFile}${isReplaced ? `. Nghe tin nền đang dừng; ${STILL_TRYING}` : ""}`);
     }
     await pruneUnused(d, copy.id);
     return { label, plistFile, copy, isReplaced };
@@ -468,7 +500,7 @@ function withListenerStopped<T>(
         throw new DaemonLaunchdError("refused", `Chưa nâng cấp xong: ${why} Nghe tin nền đã chạy lại như cũ.`);
       }
       bringBackOnceGone(label, raw, d);
-      throw new DaemonLaunchdError("refused", `Chưa nâng cấp xong: ${why} Nghe tin nền đang dừng và chưa chạy lại được (mã ${again?.code ?? "?"}); trang còn thử lại trong khoảng một phút, hãy để trang mở.`);
+      throw new DaemonLaunchdError("refused", `Chưa nâng cấp xong: ${why} Nghe tin nền đang dừng và chưa chạy lại được (mã ${again?.code ?? "?"}); ${STILL_TRYING}`);
     }
   });
 }

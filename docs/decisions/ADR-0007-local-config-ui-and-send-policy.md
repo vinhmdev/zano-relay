@@ -1133,6 +1133,8 @@ page could migrate it under an older installed listener that went on writing.
   - Still there after 30 s: 409 `refused`, the data is not touched, and the message says the listener still runs and may
     stop at any moment. The page then looks every 5 s and loads the old job from its own plist once it has gone. Another
     install, upgrade or logout of that label ends this watch; so does a deleted plist.
+  - **Bật lại** fails after the stop (plist or log not writable, disk full, a lock held too long, `bootstrap` refused): the
+    plist is loaded again. If it was already rewritten and names a copy that is not there, the old text goes back first.
   - The page process ends during the wait or the watch: the job may be unloaded with nobody to load it. The plist, its
     runtime copy and the data stay as they were, so launchd starts the old listener at the next macOS login. To get it
     back sooner, the owner opens the page and presses **Nâng cấp**, or **Bật lại** when the data needs no upgrade.

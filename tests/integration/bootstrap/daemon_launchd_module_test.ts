@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -137,6 +137,53 @@ test("a job still loaded after bootout: remove says it still runs and keeps the 
   assert.deepEqual(fs.readdirSync(RUNTIME), [installed.copy.id], "its runtime copy stays");
   await assert.rejects(() => DaemonLaunchdModule.install(config(), l.deps), /vẫn chạy/);
   assert.equal(l.writes().filter((w) => w.startsWith("bootstrap")).length, 1, "no second bootstrap over a job still loaded");
+});
+
+test("Bật lại that fails after the stop loads the listener again: a read-only LaunchAgents folder, then a launchd that answers 5 for a while", async () => {
+  resetFiles();
+  const l = fakeLaunchd();
+  await DaemonLaunchdModule.install(config(), l.deps);
+  const oldPlist = fs.readFileSync(PLIST, "utf8");
+  fs.chmodSync(path.dirname(PLIST), 0o500);
+  try {
+    await assert.rejects(() => DaemonLaunchdModule.install(config(), l.deps), (err: Error) => err.name === "DaemonLaunchdError" && /Chưa cài lại: EACCES.*Nghe tin nền đã chạy lại\./.test(err.message));
+    assert.deepEqual(l.writes().slice(1), [`bootout ${LABEL}`, `bootstrap ${PLIST}`]);
+    l.timing.bootstrapErrors = 4;
+    await assert.rejects(() => DaemonLaunchdModule.install(config(), l.deps), /chưa chạy lại được \(mã 5\); trang còn thử lại/);
+    assert.equal(l.jobs.has(LABEL), false);
+    for (let i = 0; i < 500 && !l.jobs.has(LABEL); i++) await new Promise((r) => setTimeout(r, 2));
+    assert.equal(l.jobs.has(LABEL), true);
+  } finally {
+    fs.chmodSync(path.dirname(PLIST), 0o700);
+  }
+  assert.equal(fs.readFileSync(PLIST, "utf8"), oldPlist);
+});
+
+test("Bật lại that fails with the plist already rewritten: a new copy that cannot run is not loaded, the old plist goes back", async () => {
+  resetFiles();
+  const l = fakeLaunchd();
+  const old = await DaemonLaunchdModule.install(config(), l.deps);
+  const oldPlist = fs.readFileSync(PLIST, "utf8");
+  const cli = path.join(PACKAGE, "dist", "cli.js");
+  fs.writeFileSync(cli, "// a newer cli\n");
+  const { chmodSync } = fs;
+  let isBroken = false;
+  // the last step of writing the plist fails, and the new copy is gone
+  const broken = mock.method(fs, "chmodSync", (file: fs.PathLike, mode: fs.Mode) => {
+    if (file !== PLIST || isBroken) return chmodSync(file, mode);
+    isBroken = true;
+    for (const id of fs.readdirSync(RUNTIME)) if (!id.startsWith(".") && id !== old.copy.id) fs.rmSync(path.join(RUNTIME, id), { recursive: true });
+    throw new Error("EIO: i/o error");
+  });
+  try {
+    await assert.rejects(() => DaemonLaunchdModule.install(config(), l.deps), /EIO.*Nghe tin nền đã chạy lại\./);
+  } finally {
+    broken.mock.restore();
+    fs.writeFileSync(cli, "// cli\n");
+  }
+  assert.equal(isBroken, true);
+  assert.equal(fs.readFileSync(PLIST, "utf8"), oldPlist);
+  assert.equal(l.jobs.get(LABEL)?.job?.arguments?.[1], path.join(old.copy.packageDir, "dist", "cli.js"));
 });
 
 test("Bật lại on a job that outlives the wait: refused, then the job is loaded again once it has gone; a logout meanwhile ends that", async () => {
