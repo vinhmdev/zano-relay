@@ -991,6 +991,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/instances/{instance}/upgrade": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                instance: components["parameters"]["Instance"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bring an instance's database to this build, and its background listener with it
+         * @description Opening the page never migrates an existing database. This stops the instance's own background listener (an older build would go on writing to the newer tables), applies the missing migrations and installs the listener again from the running build. Refused (409 `refused`) while another process holds the listener, and when the listener cannot be stopped; a failed migration starts the old listener again. Nothing to do: 200 with `applied_migration_count` 0.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    instance: components["parameters"]["Instance"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The database is at this build */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UpgradeResult"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/instances/{instance}/send-attempts": {
         parameters: {
             query?: never;
@@ -1000,10 +1047,11 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** The send log (send_attempts) */
+        /** The send log (send_attempts), every write Zano-relay tried, whoever asked */
         get: {
             parameters: {
                 query?: {
+                    action?: components["schemas"]["SendAttemptAction"];
                     status?: components["schemas"]["SendAttemptStatus"];
                     origin?: components["schemas"]["SendOrigin"];
                     conversation_id?: number;
@@ -1031,6 +1079,7 @@ export interface paths {
                     };
                 };
                 403: components["responses"]["Error"];
+                422: components["responses"]["Error"];
             };
         };
         put?: never;
@@ -1494,7 +1543,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Compute a change to the app's config and return a masked diff; nothing is written */
+        /**
+         * Compute a change to the app's config and return a masked diff; nothing is written
+         * @description The server builds the entry from its own template: no field carries a command, a path or file content. 409 `managed_elsewhere` (Orca's entry), `entry_conflict` (a same-named entry that is not Zano-relay's, or an add where one exists), `unparseable_file`, `path_outside_home` (a symlink out of $HOME), `refused` (this app or transport is copy and paste only, or there is nothing to change).
+         */
         post: {
             parameters: {
                 query?: never;
@@ -1512,6 +1564,7 @@ export interface paths {
                         /** @description required for add, update, remove */
                         instance?: string;
                         /**
+                         * @description add and update; must be one of the app's writable_transports
                          * @default stdio
                          * @enum {string}
                          */
@@ -1554,7 +1607,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Back up, write atomically, re-read and verify; 409 if the file changed since the plan */
+        /**
+         * Back up, write atomically, re-read and verify; 409 if the file changed since the plan
+         * @description A plan is applied at most once. 404 `plan_expired` when it is unknown, used or older than 5 minutes; 409 `file_changed` when the file's SHA-256 is no longer the plan's; 409 `refused` when the app's CLI failed or the entry read back is not the planned one.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -1574,11 +1630,12 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            /** @description the file was read again and holds the planned entry (or no longer holds it) */
                             is_verified: boolean;
-                            /** @description null when the app's own CLI did the write */
+                            /** @description null when the app's own CLI did the write, or there was no file before */
                             backup_path: string | null;
-                            restart_note?: string;
-                            app?: components["schemas"]["AgentApp"];
+                            restart_note: string;
+                            app: components["schemas"]["AgentApp"];
                         };
                     };
                 };
@@ -1620,11 +1677,7 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            items: {
-                                backup_id?: string;
-                                path?: string;
-                                created_at?: components["schemas"]["EpochMs"];
-                            }[];
+                            items: components["schemas"]["AgentAppBackup"][];
                         };
                     };
                 };
@@ -1715,10 +1768,8 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            /** @description phase A addition: true until targets are editable here (phase B) */
-                            is_read_only?: boolean;
-                            /** @description phase A addition: where notify.webhook_url is set today */
-                            config_file?: string;
+                            /** @description true: the one target shown is still `notify.webhook_url` of config.yaml (target_id `config`); the first change here, or the next start of the listener, moves it to webhook_targets.json */
+                            is_import_pending: boolean;
                             items: components["schemas"]["PingTarget"][];
                             /** @description shown as disabled cards */
                             upcoming_kinds: ("claude_code_channel" | "api_key_runner")[];
@@ -1729,6 +1780,7 @@ export interface paths {
             };
         };
         put?: never;
+        /** Add a target (at most 20 per instance); the URL is stored only in webhook_targets.json (0600) */
         post: {
             parameters: {
                 query?: never;
@@ -1790,7 +1842,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Saved */
+                /** @description Saved; turned off, its pending deliveries are cancelled */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -1800,6 +1852,7 @@ export interface paths {
                     };
                 };
                 403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
                 409: components["responses"]["Error"];
                 422: components["responses"]["Error"];
             };
@@ -1827,6 +1880,7 @@ export interface paths {
                     content?: never;
                 };
                 403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
                 409: components["responses"]["Error"];
             };
         };
@@ -1886,7 +1940,7 @@ export interface components {
         Error: {
             error: {
                 /** @enum {string} */
-                code: "forbidden_host" | "forbidden_origin" | "not_found" | "instance_unavailable" | "version_conflict" | "busy" | "refused" | "invalid_request" | "payload_too_large" | "unsupported_media_type" | "login_in_progress" | "session_valid_use_force" | "daemon_not_installed" | "daemon_unknown" | "session_refused" | "file_changed" | "unparseable_file" | "managed_elsewhere" | "entry_conflict" | "path_outside_home" | "plan_expired" | "url_not_allowed" | "draft_stale";
+                code: "forbidden_host" | "forbidden_origin" | "not_found" | "instance_unavailable" | "version_conflict" | "busy" | "refused" | "invalid_request" | "payload_too_large" | "unsupported_media_type" | "login_in_progress" | "session_valid_use_force" | "daemon_not_installed" | "daemon_unknown" | "session_refused" | "file_changed" | "unparseable_file" | "managed_elsewhere" | "entry_conflict" | "path_outside_home" | "plan_expired" | "url_not_allowed" | "draft_stale" | "upgrade_needed";
                 message: string;
             };
         };
@@ -1899,7 +1953,9 @@ export interface components {
         /** @enum {string} */
         SendOrigin: "mcp" | "owner_ui" | "owner_zalo" | "system";
         /** @enum {string} */
-        SendAttemptStatus: "pending" | "sent" | "dry_run" | "refused" | "failed" | "drafted";
+        SendAttemptAction: "send_message" | "send_image" | "send_file" | "react_to_message" | "undo_message" | "mark_conversation_read";
+        /** @enum {string} */
+        SendAttemptStatus: "pending" | "sent" | "dry_run" | "refused" | "failed";
         /** @enum {string} */
         DraftStatus: "pending" | "approved" | "sending" | "sent" | "failed" | "discarded" | "expired";
         /**
@@ -1934,6 +1990,8 @@ export interface components {
             is_openable: boolean;
             /** @description config or clash error when not openable */
             error?: string | null;
+            /** @description an older build made this database: every other route of the instance answers 409 upgrade_needed until POST …/upgrade */
+            is_upgrade_needed?: boolean;
             account?: components["schemas"]["Account"];
             session_state?: components["schemas"]["SessionFileState"];
             session_check_state?: components["schemas"]["SessionCheckState"];
@@ -1943,6 +2001,13 @@ export interface components {
             /** @enum {string} */
             daemon_state?: "running" | "waiting" | "stopped" | "not_installed" | "unknown";
             pending_draft_count?: number;
+        };
+        UpgradeResult: {
+            applied_migration_count: number;
+            /** @description the background listener now runs this build */
+            is_listener_reinstalled: boolean;
+            /** @description Vietnamese, for the owner; says what to press when the listener did not come back */
+            message: string;
         };
         InstanceStatus: {
             name: string;
@@ -1997,8 +2062,10 @@ export interface components {
             last_sync_finished_at?: components["schemas"]["EpochMs"] | null;
             webhook?: {
                 is_configured?: boolean;
-                /** @description phase A addition: https://<host>/…<last 4> */
+                /** @description phase A addition: https://<host>/…<last 4> of the first enabled target */
                 url_masked?: string | null;
+                /** @description 0.10.0: enabled targets */
+                target_count?: number;
                 pending_delivery_count?: number;
                 failed_delivery_count?: number;
                 /** @description phase A addition */
@@ -2224,21 +2291,25 @@ export interface components {
             changed_at?: components["schemas"]["EpochMs"];
         };
         SendAttempt: {
-            id?: number;
-            /** @enum {string} */
-            action?: "send_message" | "send_image" | "send_file" | "react_to_message" | "undo_message" | "mark_conversation_read";
-            status?: components["schemas"]["SendAttemptStatus"];
-            origin?: components["schemas"]["SendOrigin"];
-            conversation_id?: number | null;
-            target_label?: string | null;
-            draft_id?: number | null;
-            reason?: string | null;
+            id: number;
+            action: components["schemas"]["SendAttemptAction"];
+            status: components["schemas"]["SendAttemptStatus"];
+            origin: components["schemas"]["SendOrigin"];
+            /** @description null when the attempt was refused before its conversation was known */
+            conversation_id: number | null;
+            thread_type: components["schemas"]["ThreadType"] | null;
+            /** @description the conversation's name when the attempt was made */
+            target_label: string | null;
+            /** @description the draft it sent, or (origin system) the draft its notice is about */
+            draft_id: number | null;
+            /** @description why it was refused or failed */
+            reason: string | null;
             /** @description redacted tool arguments */
-            request?: {
+            request: {
                 [key: string]: unknown;
             };
-            created_at?: components["schemas"]["EpochMs"];
-            finished_at?: components["schemas"]["EpochMs"] | null;
+            created_at: components["schemas"]["EpochMs"];
+            finished_at: components["schemas"]["EpochMs"] | null;
         };
         Draft: {
             id: number;
@@ -2333,6 +2404,8 @@ export interface components {
             config_path?: string | null;
             /** @enum {string} */
             write_method: "app_cli" | "file_edit" | "snippet_only";
+            /** @description what the page can write itself (POST plans); empty: copy and paste only */
+            writable_transports: ("stdio" | "http")[];
             restart_note?: string;
             /** @enum {string|null} */
             problem?: "unparseable_file" | "unknown_format" | null;
@@ -2348,18 +2421,32 @@ export interface components {
                 detail?: string | null;
             }[];
         };
+        AgentAppBackup: {
+            backup_id: string;
+            path: string;
+            created_at: components["schemas"]["EpochMs"];
+        };
         AgentAppPlan: {
             plan_id: string;
+            /** @enum {string} */
+            action: "add" | "update" | "remove" | "restore";
+            /** @description null for restore */
+            instance: string | null;
+            /** @description null for restore */
+            entry_name: string | null;
+            /** @description the file that changes */
+            file_path: string;
             /** @description unified diff, tokens masked */
             diff: string;
             /** @description null when the file does not exist yet */
             file_sha256: string | null;
-            backup_path?: string | null;
+            /** @description where the old file is kept; null when there is none yet or the app's own CLI writes */
+            backup_path: string | null;
             /** @enum {string} */
-            write_method?: "app_cli" | "file_edit";
-            /** @description the app CLI call that will run, token masked */
-            cli_command?: string | null;
-            restart_note?: string;
+            write_method: "app_cli" | "file_edit";
+            /** @description the app CLI call that will run; null for a file edit */
+            cli_command: string | null;
+            restart_note: string;
             expires_at: components["schemas"]["EpochMs"];
         };
         AgentAppSnippet: {
@@ -2387,7 +2474,7 @@ export interface components {
             is_list_available: boolean;
         };
         /** @enum {string} */
-        PingEvent: "zalo.messages" | "zalo.session_lost" | "zalo.drafts_pending";
+        PingEvent: "zalo.messages" | "zalo.session_lost";
         PingTarget: {
             target_id: string;
             version: number;
@@ -2398,16 +2485,9 @@ export interface components {
             url_masked: string;
             events: components["schemas"]["PingEvent"][];
             is_enabled: boolean;
-            last_test?: components["schemas"]["PingTestResult"] | null;
-            pending_delivery_count?: number;
-            failed_delivery_count?: number;
-            /**
-             * @description phase A addition: config = notify.webhook_url (target_id `config`, read-only)
-             * @enum {string}
-             */
-            source?: "config" | "file";
-            /** @description phase A addition, source config only */
-            config_file?: string;
+            last_test: components["schemas"]["PingTestResult"] | null;
+            pending_delivery_count: number;
+            failed_delivery_count: number;
         };
         PingTargetCreate: {
             /** @enum {string} */

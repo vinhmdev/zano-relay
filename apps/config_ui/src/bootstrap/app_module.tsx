@@ -20,6 +20,7 @@ import { AgentAppApiAdapter, AgentAppScreen } from "../domains/integration/agent
 import { PingTargetApiAdapter, PingTargetScreen } from "../domains/notification/ping_targets/index.ts";
 import { DraftApiAdapter, DraftScreen } from "../domains/messaging/drafts/index.ts";
 import { DetailDisclosureScreen } from "../shared/interface/detail_disclosure_screen.tsx";
+import { SendAttemptApiAdapter, SendAttemptScreen } from "../domains/messaging/send_attempts/index.ts";
 import { SendPolicyApiAdapter, SendPolicyScreen } from "../domains/messaging/send_policies/index.ts";
 
 /** `on`: the `web` process answers. `stopped`: Tắt trang was pressed here. `gone`: it stopped answering (Ctrl+C). */
@@ -165,6 +166,7 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
       agentAppApi: new AgentAppApiAdapter(apiClient),
       pingTargetApi: new PingTargetApiAdapter(apiClient),
       draftApi: new DraftApiAdapter(apiClient),
+      sendAttemptApi: new SendAttemptApiAdapter(apiClient),
       sendPolicyApi: new SendPolicyApiAdapter(apiClient),
     };
     // built once per mount: the props are fixed for the page's lifetime
@@ -246,7 +248,13 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
         )}
         {instance !== null && tab === "sync" && <SyncScreen key={instance} instance={instance} syncApi={wiring.syncApi} />}
         {instance !== null && tab === "drafts" && (
-          <DraftScreen key={instance} instance={instance} draftApi={wiring.draftApi} onChanged={wiring.loadInstances} />
+          <DraftScreen
+            key={instance}
+            instance={instance}
+            draftApi={wiring.draftApi}
+            onChanged={wiring.loadInstances}
+            renderSendLog={(onOpenDraft) => <SendAttemptScreen instance={instance} sendAttemptApi={wiring.sendAttemptApi} onOpenDraft={onOpenDraft} />}
+          />
         )}
         {instance !== null && tab === "policies" && (
           <SendPolicyScreen key={instance} instance={instance} sendPolicyApi={wiring.sendPolicyApi} />

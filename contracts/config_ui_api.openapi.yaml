@@ -1,12 +1,12 @@
 openapi: 3.1.0
 info:
   title: Zano-relay config UI API
-  version: 0.9.0
+  version: 0.10.0
   description: |
     Local HTTP API served by `zano-relay web` on 127.0.0.1 for the on-demand config page. ADR-0007. Phase A is built
     (x-phase: a): instances, status, login, daemon restart, sync, phone sync, agent-app detection and snippets, ping
-    targets read-only, and shutdown. Routes marked x-phase: b are design only. Fields marked "phase A addition" were
-    added while building; they are additive.
+    targets read-only, and shutdown. Since 0.10.0 every route is built (x-phase: a). Fields marked "phase A addition"
+    were added while building; they are additive.
 
     0.3.0 (owner decision 2026-12-10, ADR-0007 §3 as amended): no launch ticket, no session token, no `ui link`;
     the command is `web` (it was `ui`; no alias).
@@ -82,6 +82,18 @@ info:
     `DELETE /instances/{instance}/cloud-review/link` undoes the link. `is_dry_run` is `send.dry_run` as the file says now. A draft the owner sends with "ok" in Cloud goes straight to `sending` with `decided_via` `owner_zalo`;
     "huỷ" discards it the same way. No grace period: status `approved` and `send_after` stay in the schema but are
     never set. The notices and replies run in the daemon, not in this API.
+
+    0.10.0 (the rest of phase B, 2026-12-15, ADR-0007 "Rest of phase B, as built"): every x-phase: b route is built.
+    GET /send-attempts gains the filter `action`; SendAttemptStatus loses `drafted` (a draft is never an attempt).
+    Ping targets live in the instance's `webhook_targets.json` and can be added, changed, turned off, deleted and
+    tested; PingTarget loses `source` and `config_file`, the list loses `is_read_only` and `config_file` and gains
+    `is_import_pending`; PingEvent loses `zalo.drafts_pending` (not built). Turning a target off cancels its pending
+    deliveries, as deleting it does. Agent apps: plans, apply and backups are built; AgentApp gains
+    `writable_transports` (empty: copy and paste only) and AgentAppPlan `action`, `entry_name` and `instance`;
+    a plan may be applied once.
+    An instance whose database an older build made is never migrated by opening the page: InstanceSummary gains
+    `is_upgrade_needed`, every /instances/{instance}/… route answers 409 `upgrade_needed` until the owner presses
+    Nâng cấp, `POST /instances/{instance}/upgrade`.
 servers:
   - url: http://127.0.0.1:{port}/api/v1
     variables:
@@ -575,13 +587,37 @@ paths:
                   next_cursor: { type: [string, "null"] }
         "403": { $ref: "#/components/responses/Error" }
 
+  /instances/{instance}/upgrade:
+    x-phase: a
+    parameters: [{ $ref: "#/components/parameters/Instance" }]
+    post:
+      tags: [instances]
+      summary: Bring an instance's database to this build, and its background listener with it
+      description: >-
+        Opening the page never migrates an existing database. This stops the instance's own background listener (an
+        older build would go on writing to the newer tables), applies the missing migrations and installs the listener
+        again from the running build. Refused (409 `refused`) while another process holds the listener, and when the
+        listener cannot be stopped; a failed migration starts the old listener again. Nothing to do: 200 with
+        `applied_migration_count` 0.
+      responses:
+        "200":
+          description: The database is at this build
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpgradeResult" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
   /instances/{instance}/send-attempts:
-    x-phase: b
+    x-phase: a
     parameters: [{ $ref: "#/components/parameters/Instance" }]
     get:
       tags: [send-log]
-      summary: The send log (send_attempts)
+      summary: The send log (send_attempts), every write Zano-relay tried, whoever asked
       parameters:
+        - { name: action, in: query, schema: { $ref: "#/components/schemas/SendAttemptAction" } }
         - { name: status, in: query, schema: { $ref: "#/components/schemas/SendAttemptStatus" } }
         - { name: origin, in: query, schema: { $ref: "#/components/schemas/SendOrigin" } }
         - { name: conversation_id, in: query, schema: { type: integer } }
@@ -601,6 +637,7 @@ paths:
                     items: { $ref: "#/components/schemas/SendAttempt" }
                   next_cursor: { type: [string, "null"] }
         "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
 
   /instances/{instance}/drafts:
     x-phase: a
@@ -819,11 +856,16 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
 
   /agent-apps/{app_id}/plans:
-    x-phase: b
+    x-phase: a
     parameters: [{ $ref: "#/components/parameters/AppId" }]
     post:
       tags: [agent-apps]
       summary: Compute a change to the app's config and return a masked diff; nothing is written
+      description: >-
+        The server builds the entry from its own template: no field carries a command, a path or file content. 409
+        `managed_elsewhere` (Orca's entry), `entry_conflict` (a same-named entry that is not Zano-relay's, or an add
+        where one exists), `unparseable_file`, `path_outside_home` (a symlink out of $HOME), `refused` (this app or
+        transport is copy and paste only, or there is nothing to change).
       requestBody:
         required: true
         content:
@@ -835,7 +877,7 @@ paths:
               properties:
                 action: { type: string, enum: [add, update, remove, restore] }
                 instance: { type: string, pattern: "^(default|[a-z0-9][a-z0-9-]{0,30})$", description: "required for add, update, remove" }
-                transport: { type: string, enum: [stdio, http], default: stdio }
+                transport: { type: string, enum: [stdio, http], default: stdio, description: "add and update; must be one of the app's writable_transports" }
                 backup_id: { type: string, description: "required for restore; from GET backups" }
       responses:
         "201":
@@ -848,13 +890,17 @@ paths:
         "422": { $ref: "#/components/responses/Error" }
 
   /agent-apps/{app_id}/plans/{plan_id}/apply:
-    x-phase: b
+    x-phase: a
     parameters:
       - { $ref: "#/components/parameters/AppId" }
       - { name: plan_id, in: path, required: true, schema: { type: string } }
     post:
       tags: [agent-apps]
       summary: Back up, write atomically, re-read and verify; 409 if the file changed since the plan
+      description: >-
+        A plan is applied at most once. 404 `plan_expired` when it is unknown, used or older than 5 minutes; 409
+        `file_changed` when the file's SHA-256 is no longer the plan's; 409 `refused` when the app's CLI failed or the
+        entry read back is not the planned one.
       responses:
         "200":
           description: Written and verified
@@ -862,10 +908,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [is_verified, backup_path]
+                required: [is_verified, backup_path, restart_note, app]
                 properties:
-                  is_verified: { type: boolean }
-                  backup_path: { type: [string, "null"], description: "null when the app's own CLI did the write" }
+                  is_verified: { type: boolean, description: "the file was read again and holds the planned entry (or no longer holds it)" }
+                  backup_path: { type: [string, "null"], description: "null when the app's own CLI did the write, or there was no file before" }
                   restart_note: { type: string }
                   app: { $ref: "#/components/schemas/AgentApp" }
         "403": { $ref: "#/components/responses/Error" }
@@ -873,7 +919,7 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
 
   /agent-apps/{app_id}/backups:
-    x-phase: b
+    x-phase: a
     parameters: [{ $ref: "#/components/parameters/AppId" }]
     get:
       tags: [agent-apps]
@@ -888,12 +934,7 @@ paths:
                 properties:
                   items:
                     type: array
-                    items:
-                      type: object
-                      properties:
-                        backup_id: { type: string }
-                        path: { type: string }
-                        created_at: { $ref: "#/components/schemas/EpochMs" }
+                    items: { $ref: "#/components/schemas/AgentAppBackup" }
         "403": { $ref: "#/components/responses/Error" }
 
   /agent-apps/{app_id}/snippet:
@@ -923,7 +964,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
 
   /instances/{instance}/ping-targets:
-    x-phase: a  # GET only; POST is phase b
+    x-phase: a
     parameters: [{ $ref: "#/components/parameters/Instance" }]
     get:
       tags: [ping-targets]
@@ -934,10 +975,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items, upcoming_kinds]
+                required: [items, upcoming_kinds, is_import_pending]
                 properties:
-                  is_read_only: { type: boolean, description: "phase A addition: true until targets are editable here (phase B)" }
-                  config_file: { type: string, description: "phase A addition: where notify.webhook_url is set today" }
+                  is_import_pending:
+                    type: boolean
+                    description: >-
+                      true: the one target shown is still `notify.webhook_url` of config.yaml (target_id `config`); the
+                      first change here, or the next start of the listener, moves it to webhook_targets.json
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/PingTarget" }
@@ -948,6 +992,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
     post:
       tags: [ping-targets]
+      summary: Add a target (at most 20 per instance); the URL is stored only in webhook_targets.json (0600)
       requestBody:
         required: true
         content:
@@ -963,7 +1008,7 @@ paths:
         "422": { $ref: "#/components/responses/Error" }
 
   /instances/{instance}/ping-targets/{target_id}:
-    x-phase: b
+    x-phase: a
     parameters:
       - { $ref: "#/components/parameters/Instance" }
       - { $ref: "#/components/parameters/TargetId" }
@@ -976,11 +1021,12 @@ paths:
             schema: { $ref: "#/components/schemas/PingTargetUpdate" }
       responses:
         "200":
-          description: Saved
+          description: Saved; turned off, its pending deliveries are cancelled
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PingTarget" }
         "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
     delete:
@@ -990,10 +1036,11 @@ paths:
       responses:
         "204": { description: Removed; its pending deliveries are cancelled }
         "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
   /instances/{instance}/ping-targets/{target_id}/test:
-    x-phase: b
+    x-phase: a
     parameters:
       - { $ref: "#/components/parameters/Instance" }
       - { $ref: "#/components/parameters/TargetId" }
@@ -1061,14 +1108,15 @@ components:
               enum: [forbidden_host, forbidden_origin, not_found, instance_unavailable, version_conflict,
                      busy, refused, invalid_request, payload_too_large, unsupported_media_type, login_in_progress,
                      session_valid_use_force, daemon_not_installed, daemon_unknown, session_refused, file_changed, unparseable_file,
-                     managed_elsewhere, entry_conflict, path_outside_home, plan_expired, url_not_allowed, draft_stale]
+                     managed_elsewhere, entry_conflict, path_outside_home, plan_expired, url_not_allowed, draft_stale, upgrade_needed]
             message: { type: string }
 
     ThreadType: { type: string, enum: [user, group] }
     SendMode: { type: string, enum: [auto_send, draft_only, blocked] }
     GroupTrigger: { type: string, enum: [mention_only, needs_answer] }
     SendOrigin: { type: string, enum: [mcp, owner_ui, owner_zalo, system] }
-    SendAttemptStatus: { type: string, enum: [pending, sent, dry_run, refused, failed, drafted] }
+    SendAttemptAction: { type: string, enum: [send_message, send_image, send_file, react_to_message, undo_message, mark_conversation_read] }
+    SendAttemptStatus: { type: string, enum: [pending, sent, dry_run, refused, failed] }
     DraftStatus: { type: string, enum: [pending, approved, sending, sent, failed, discarded, expired] }
     SessionFileState:
       type: string
@@ -1111,6 +1159,9 @@ components:
         is_default: { type: boolean }
         is_openable: { type: boolean }
         error: { type: [string, "null"], description: "config or clash error when not openable" }
+        is_upgrade_needed:
+          type: boolean
+          description: "an older build made this database: every other route of the instance answers 409 upgrade_needed until POST …/upgrade"
         account: { $ref: "#/components/schemas/Account" }
         session_state: { $ref: "#/components/schemas/SessionFileState" }
         session_check_state: { $ref: "#/components/schemas/SessionCheckState" }
@@ -1118,6 +1169,14 @@ components:
         login_state: { $ref: "#/components/schemas/LoginStateView" }
         daemon_state: { type: string, enum: [running, waiting, stopped, not_installed, unknown] }
         pending_draft_count: { type: integer }
+
+    UpgradeResult:
+      type: object
+      required: [applied_migration_count, is_listener_reinstalled, message]
+      properties:
+        applied_migration_count: { type: integer }
+        is_listener_reinstalled: { type: boolean, description: "the background listener now runs this build" }
+        message: { type: string, description: "Vietnamese, for the owner; says what to press when the listener did not come back" }
 
     InstanceStatus:
       type: object
@@ -1180,7 +1239,8 @@ components:
           type: object
           properties:
             is_configured: { type: boolean }
-            url_masked: { type: [string, "null"], description: "phase A addition: https://<host>/…<last 4>" }
+            url_masked: { type: [string, "null"], description: "phase A addition: https://<host>/…<last 4> of the first enabled target" }
+            target_count: { type: integer, description: "0.10.0: enabled targets" }
             pending_delivery_count: { type: integer }
             failed_delivery_count: { type: integer }
             last_delivered_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }], description: "phase A addition" }
@@ -1429,15 +1489,17 @@ components:
 
     SendAttempt:
       type: object
+      required: [id, action, status, origin, conversation_id, thread_type, target_label, draft_id, reason, request, created_at, finished_at]
       properties:
         id: { type: integer }
-        action: { type: string, enum: [send_message, send_image, send_file, react_to_message, undo_message, mark_conversation_read] }
+        action: { $ref: "#/components/schemas/SendAttemptAction" }
         status: { $ref: "#/components/schemas/SendAttemptStatus" }
         origin: { $ref: "#/components/schemas/SendOrigin" }
-        conversation_id: { type: [integer, "null"] }
-        target_label: { type: [string, "null"] }
-        draft_id: { type: [integer, "null"] }
-        reason: { type: [string, "null"] }
+        conversation_id: { type: [integer, "null"], description: "null when the attempt was refused before its conversation was known" }
+        thread_type: { oneOf: [{ $ref: "#/components/schemas/ThreadType" }, { type: "null" }] }
+        target_label: { type: [string, "null"], description: "the conversation's name when the attempt was made" }
+        draft_id: { type: [integer, "null"], description: "the draft it sent, or (origin system) the draft its notice is about" }
+        reason: { type: [string, "null"], description: "why it was refused or failed" }
         request: { type: object, additionalProperties: true, description: "redacted tool arguments" }
         created_at: { $ref: "#/components/schemas/EpochMs" }
         finished_at: { oneOf: [{ $ref: "#/components/schemas/EpochMs" }, { type: "null" }] }
@@ -1546,7 +1608,7 @@ components:
 
     AgentApp:
       type: object
-      required: [app_id, name, is_installed, write_method, entries]
+      required: [app_id, name, is_installed, write_method, writable_transports, entries]
       properties:
         app_id: { type: string }
         name: { type: string }
@@ -1554,6 +1616,10 @@ components:
         install_url: { type: [string, "null"], description: "the app's download or setup page" }
         config_path: { type: [string, "null"], description: "shown with ~ for $HOME" }
         write_method: { type: string, enum: [app_cli, file_edit, snippet_only] }
+        writable_transports:
+          type: array
+          items: { type: string, enum: [stdio, http] }
+          description: "what the page can write itself (POST plans); empty: copy and paste only"
         restart_note: { type: string }
         problem: { type: [string, "null"], enum: [unparseable_file, unknown_format, null] }
         entries:
@@ -1569,16 +1635,28 @@ components:
               status: { type: string, enum: [missing, current, outdated, conflict, managed_elsewhere, unreadable] }
               detail: { type: [string, "null"], description: "e.g. which path is stale; never a token" }
 
+    AgentAppBackup:
+      type: object
+      required: [backup_id, path, created_at]
+      properties:
+        backup_id: { type: string }
+        path: { type: string }
+        created_at: { $ref: "#/components/schemas/EpochMs" }
+
     AgentAppPlan:
       type: object
-      required: [plan_id, diff, file_sha256, expires_at]
+      required: [plan_id, action, instance, entry_name, file_path, diff, file_sha256, backup_path, write_method, cli_command, restart_note, expires_at]
       properties:
         plan_id: { type: string }
+        action: { type: string, enum: [add, update, remove, restore] }
+        instance: { type: [string, "null"], description: "null for restore" }
+        entry_name: { type: [string, "null"], description: "null for restore" }
+        file_path: { type: string, description: "the file that changes" }
         diff: { type: string, description: "unified diff, tokens masked" }
         file_sha256: { type: [string, "null"], description: "null when the file does not exist yet" }
-        backup_path: { type: [string, "null"] }
+        backup_path: { type: [string, "null"], description: "where the old file is kept; null when there is none yet or the app's own CLI writes" }
         write_method: { type: string, enum: [app_cli, file_edit] }
-        cli_command: { type: [string, "null"], description: "the app CLI call that will run, token masked" }
+        cli_command: { type: [string, "null"], description: "the app CLI call that will run; null for a file edit" }
         restart_note: { type: string }
         expires_at: { $ref: "#/components/schemas/EpochMs" }
 
@@ -1609,11 +1687,11 @@ components:
         bot_names: { type: array, items: { type: string } }
         is_list_available: { type: boolean }
 
-    PingEvent: { type: string, enum: [zalo.messages, zalo.session_lost, zalo.drafts_pending] }
+    PingEvent: { type: string, enum: [zalo.messages, zalo.session_lost] }
 
     PingTarget:
       type: object
-      required: [target_id, version, kind, label, url_masked, events, is_enabled]
+      required: [target_id, version, kind, label, url_masked, events, is_enabled, last_test, pending_delivery_count, failed_delivery_count]
       properties:
         target_id: { type: string }
         version: { type: integer }
@@ -1625,8 +1703,6 @@ components:
         last_test: { oneOf: [{ $ref: "#/components/schemas/PingTestResult" }, { type: "null" }] }
         pending_delivery_count: { type: integer }
         failed_delivery_count: { type: integer }
-        source: { type: string, enum: [config, file], description: "phase A addition: config = notify.webhook_url (target_id `config`, read-only)" }
-        config_file: { type: string, description: "phase A addition, source config only" }
 
     PingTargetCreate:
       type: object
@@ -1636,7 +1712,7 @@ components:
         kind: { type: string, enum: [orca, n8n, custom] }
         label: { type: string, minLength: 1, maxLength: 60 }
         url: { type: string, format: uri, maxLength: 2048, description: "https, or http to 127.0.0.1 / [::1] / localhost only" }
-        events: { type: array, items: { $ref: "#/components/schemas/PingEvent" }, default: [zalo.messages, zalo.session_lost] }
+        events: { type: array, minItems: 1, items: { $ref: "#/components/schemas/PingEvent" }, default: [zalo.messages, zalo.session_lost] }
         is_enabled: { type: boolean, default: true }
 
     PingTargetUpdate:
@@ -1647,7 +1723,7 @@ components:
         version: { type: integer }
         label: { type: string, minLength: 1, maxLength: 60 }
         url: { type: string, format: uri, maxLength: 2048, description: "only when replacing the URL" }
-        events: { type: array, items: { $ref: "#/components/schemas/PingEvent" } }
+        events: { type: array, minItems: 1, items: { $ref: "#/components/schemas/PingEvent" } }
         is_enabled: { type: boolean }
 
     PingTestResult:

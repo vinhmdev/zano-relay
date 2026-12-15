@@ -5,6 +5,11 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 
 ## [Chưa phát hành]
 
+### Thêm
+
+- **Nhật ký gửi** trong mục **Nháp** của trang cấu hình: mọi lần gửi với giờ, hội thoại, việc đã làm, ai gửi, kết quả và
+  lý do, mới nhất trước; lọc theo việc, kết quả, người gửi và hội thoại; mở được nháp của lần gửi đó.
+
 ## [0.1.1] - 2026-12-14
 
 Bản này đổi cách agent gửi tin: đọc mục **Đổi** trước khi nâng cấp. Agent đang chạy bản cũ cần khởi động lại một lần.

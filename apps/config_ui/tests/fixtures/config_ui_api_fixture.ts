@@ -27,6 +27,8 @@ export interface MockInstanceFixture {
   pingTargets: { items: Schemas["PingTarget"][]; upcoming_kinds: Array<"claude_code_channel" | "api_key_runner"> };
   /** the Nháp screen's drafts (ADR-0007 §7.5), open and closed */
   drafts?: Schemas["Draft"][];
+  /** Nhật ký gửi, newest first (ADR-0007 §12 item 6) */
+  sendAttempts?: Schemas["SendAttempt"][];
   /** the Quyền gửi screen's conversations (ADR-0007 §6, §12 item 5) and its history, newest first */
   policies?: Schemas["ConversationPolicyRow"][];
   policyChanges?: Schemas["PolicyChange"][];
@@ -42,6 +44,30 @@ function draft(nowMs: number, d: Pick<Schemas["Draft"], "id" | "text"> & Partial
     decided_via: null, discard_reason: null, discard_note: null, short_code: "K7M", cloud_notice_status: "none", send_after: null, send_attempt_id: null,
     ...d,
   };
+}
+
+/** One attempt as the server returns it; the fields a test changes are given. */
+function attempt(a: Pick<Schemas["SendAttempt"], "id" | "created_at"> & Partial<Schemas["SendAttempt"]>): Schemas["SendAttempt"] {
+  return {
+    action: "send_message", status: "sent", origin: "mcp", conversation_id: 11, thread_type: "user", target_label: "Trần Thị Bích", draft_id: null, reason: null,
+    request: { text: "Dạ vâng ạ." }, finished_at: a.created_at + 900, ...a,
+  };
+}
+
+/** The send log, newest first: one attempt per origin and outcome, then 60 older ones so the list has a second page. */
+export function createSendAttemptFixtures(nowMs: number): Schemas["SendAttempt"][] {
+  const minute = 60_000;
+  return [
+    attempt({ id: 108, created_at: nowMs - 2 * minute, origin: "system", target_label: "Cloud của tôi", conversation_id: 90, draft_id: 32, request: { text: "Nháp M3X · Gia đình: Dạ con về trước 8h ạ." } }),
+    attempt({ id: 107, created_at: nowMs - 6 * minute, status: "refused", conversation_id: 13, target_label: "Nhóm bán hàng", thread_type: "group", reason: "hội thoại này đang Chặn: agent không gửi được" }),
+    attempt({ id: 106, created_at: nowMs - 31 * minute, origin: "owner_ui", draft_id: 30, request: { text: "Ok, em gửi báo giá chiều nay." } }),
+    attempt({ id: 105, created_at: nowMs - 55 * minute, origin: "owner_zalo", draft_id: 28, target_label: "Anh Tuấn", conversation_id: 16, request: { text: "Ok anh." } }),
+    attempt({ id: 104, created_at: nowMs - 70 * minute, action: "send_image", status: "failed", reason: "Zalo không trả lời sau 30 giây", request: { path: "/Users/u/Pictures/bao-gia.png", caption: "Báo giá" } }),
+    attempt({ id: 103, created_at: nowMs - 90 * minute, status: "dry_run" }),
+    attempt({ id: 102, created_at: nowMs - 120 * minute, action: "react_to_message", request: { message_id: 812, reaction: "heart" } }),
+    attempt({ id: 101, created_at: nowMs - 150 * minute, status: "pending", finished_at: null }),
+    ...Array.from({ length: 60 }, (_, index) => attempt({ id: 100 - index, created_at: nowMs - (200 + index) * minute, target_label: "Chị Mai", conversation_id: 15 })),
+  ];
 }
 
 /**
@@ -256,6 +282,7 @@ export function createInstanceFixtures(nowMs: number): Record<string, MockInstan
         },
       ],
       drafts: createDraftFixtures(nowMs),
+      sendAttempts: createSendAttemptFixtures(nowMs),
       ...createPolicyFixtures(nowMs),
       pingTargets: {
         items: [
@@ -382,6 +409,7 @@ export const AGENT_APPS_FIXTURE: Schemas["AgentApp"][] = [
     install_url: "https://code.claude.com/docs/en/setup",
     config_path: "~/.claude.json",
     write_method: "app_cli",
+    writable_transports: ["stdio"],
     restart_note: "Phiên mới thấy ngay; phiên đang mở cần /mcp kết nối lại.",
     problem: null,
     entries: [
@@ -396,6 +424,7 @@ export const AGENT_APPS_FIXTURE: Schemas["AgentApp"][] = [
     install_url: "https://antigravity.google/download",
     config_path: "~/.gemini/config/mcp_config.json",
     write_method: "file_edit",
+    writable_transports: ["stdio", "http"],
     restart_note: "Mở phiên Antigravity mới, hoặc làm mới trong bảng MCP của ứng dụng.",
     problem: null,
     entries: [
@@ -410,6 +439,7 @@ export const AGENT_APPS_FIXTURE: Schemas["AgentApp"][] = [
     install_url: "https://code.visualstudio.com/download",
     config_path: "~/Library/Application Support/Code/User/mcp.json",
     write_method: "file_edit",
+    writable_transports: ["stdio", "http"],
     restart_note: "Reload Window.",
     problem: null,
     entries: [{ instance: "default", entry_name: "zano-relay", transport: null, status: "missing", detail: "file chưa có" }],
@@ -421,6 +451,7 @@ export const AGENT_APPS_FIXTURE: Schemas["AgentApp"][] = [
     install_url: "https://github.com/stablyai/orca",
     config_path: null,
     write_method: "snippet_only",
+    writable_transports: [],
     restart_note: "Bot nhận công cụ ngay, không cần mở lại.",
     problem: null,
     entries: [],
@@ -432,6 +463,7 @@ export const AGENT_APPS_FIXTURE: Schemas["AgentApp"][] = [
     install_url: "https://claude.com/download",
     config_path: "~/Library/Application Support/Claude/claude_desktop_config.json",
     write_method: "file_edit",
+    writable_transports: ["stdio", "http"],
     restart_note: "Thoát hẳn rồi mở lại app.",
     problem: null,
     entries: [],
@@ -443,6 +475,7 @@ export const AGENT_APPS_FIXTURE: Schemas["AgentApp"][] = [
     install_url: "https://cursor.com/download",
     config_path: "~/.cursor/mcp.json",
     write_method: "file_edit",
+    writable_transports: ["stdio", "http"],
     restart_note: "Bật lại server trong Cursor Settings.",
     problem: null,
     entries: [],
@@ -454,6 +487,7 @@ export const AGENT_APPS_FIXTURE: Schemas["AgentApp"][] = [
     install_url: "https://developers.openai.com/codex/cli",
     config_path: "~/.codex/config.toml",
     write_method: "snippet_only",
+    writable_transports: [],
     restart_note: "Phiên mới.",
     problem: null,
     entries: [],

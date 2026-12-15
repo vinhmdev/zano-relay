@@ -408,6 +408,18 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
     return error(404, "not_found", "Không có đường dẫn này trong bản giả lập.");
   }
 
+  /** GET …/send-attempts in the fake: the fixture's log with the server's filters and paging. */
+  function handleSendAttempts(state: InstanceState, url: URL): FakeResponse {
+    const matches = (key: string, value: string | number | null): boolean => (url.searchParams.get(key) ?? String(value)) === String(value);
+    const cursor = Number(url.searchParams.get("cursor") ?? "0");
+    const limit = Number(url.searchParams.get("limit") ?? "50");
+    const matching = (state.fixture.sendAttempts ?? []).filter((row) =>
+      matches("action", row.action) && matches("status", row.status) && matches("origin", row.origin) && matches("conversation_id", row.conversation_id) &&
+      (cursor === 0 || row.id < cursor));
+    const items = matching.slice(0, limit);
+    return json(200, { items, next_cursor: matching.length > limit ? String(items.at(-1)?.id) : null });
+  }
+
   function handleInstance(method: string, state: InstanceState, rest: string[], body: unknown, url: URL): FakeResponse {
     const { fixture } = state;
     const name = fixture.summary.name;
@@ -570,6 +582,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       return json(200, { ...loginState(state), had_session: hadSession, is_daemon_removed: hadSession, daemon_message: "Đã dừng và gỡ tiến trình nghe tin nền." });
     }
     if (route === "GET ping-targets") return json(200, fixture.pingTargets);
+    if (route === "GET send-attempts") return handleSendAttempts(state, url);
     if (rest[0] === "drafts") return handleDrafts(method, state, rest, body, url);
     if (rest[0] === "conversations" || rest[0] === "policy-changes") return handlePolicies(method, state, rest, body, url);
     return error(404, "not_found", "Không có đường dẫn này trong bản giả lập.");

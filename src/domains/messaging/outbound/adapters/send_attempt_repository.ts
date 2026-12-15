@@ -1,7 +1,7 @@
 import { DatabaseAdapter, type Db } from "../../../../core/database/database_adapter.ts";
 import { SqlValueService } from "../../../../core/database/sql_value_service.ts";
 import type { ThreadType } from "../../../../shared/zalo/thread_type_model.ts";
-import type { OutboundAction, ReserveResult, SendAttempt, SendAttemptInput, SendAttemptStatus, SendLimits, SendOrigin } from "../models/send_attempt_model.ts";
+import type { OutboundAction, ReserveResult, SendAttempt, SendAttemptFilter, SendAttemptInput, SendAttemptStatus, SendLimits, SendOrigin } from "../models/send_attempt_model.ts";
 
 type Row = Record<string, unknown>;
 const { textOrNull, intOrNull } = SqlValueService;
@@ -80,6 +80,24 @@ export class SendAttemptRepository {
   get(id: number): SendAttempt | null {
     const r = this.db.prepare("SELECT * FROM send_attempts WHERE id = ?").get(id) as Row | undefined;
     return r ? toAttempt(r) : null;
+  }
+
+  /** Attempts matching every given filter, newest first; `beforeId`: only older ones (the page before ended there). */
+  list(f: SendAttemptFilter, beforeId: number | null, limit: number): SendAttempt[] {
+    const conditions: string[] = [];
+    const values: Array<string | number> = [];
+    const add = (sql: string, value: string | number | null): void => {
+      if (value === null) return;
+      conditions.push(sql);
+      values.push(value);
+    };
+    add("action = ?", f.action);
+    add("status = ?", f.status);
+    add("origin = ?", f.origin);
+    add("conversation_id = ?", f.conversationId);
+    add("id < ?", beforeId);
+    const where = conditions.length === 0 ? "" : `WHERE ${conditions.join(" AND ")}`;
+    return (this.db.prepare(`SELECT * FROM send_attempts ${where} ORDER BY id DESC LIMIT ?`).all(...values, limit) as Row[]).map(toAttempt);
   }
 
   recent(limit: number): SendAttempt[] {

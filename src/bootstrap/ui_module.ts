@@ -32,7 +32,7 @@ import type { UiInstanceContext, UiRequest, UiResponse, UiRoute } from "../share
 import type { ZaloClient } from "../shared/zalo/zalo_client_model.ts";
 import { ListAccountsUseCase } from "../domains/identity/account/index.ts";
 import { CheckSessionUseCase, LoginHttpHandler, TrackLoginStreakUseCase, type LoginStateView, type QrLoginDriver, type SessionCheck } from "../domains/identity/session/index.ts";
-import { ImportAllowlistUseCase, SendSettingsHttpHandler } from "../domains/messaging/outbound/index.ts";
+import { ImportAllowlistUseCase, SendAttemptHttpHandler, SendSettingsHttpHandler } from "../domains/messaging/outbound/index.ts";
 import { ConversationPolicyHttpHandler } from "../domains/messaging/send_policies/index.ts";
 import { GetWebhookStatusUseCase, PingTargetHttpHandler } from "../domains/notification/webhook/index.ts";
 import { CloudReviewHttpHandler, DiscardBlockedDraftsUseCase, DraftHttpHandler, ListDraftsUseCase } from "../domains/messaging/drafts/index.ts";
@@ -374,6 +374,7 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
     ...PhoneSyncRequestHttpHandler.routes(),
     ...PingTargetHttpHandler.routes(),
     ...SendSettingsHttpHandler.routes(),
+    ...SendAttemptHttpHandler.routes(),
     ...ConversationPolicyHttpHandler.routes({
       ensureImported: (ctx) => new ImportAllowlistUseCase(ctx.db, ctx.log, ctx.config.send.allowlist, ctx.now).executeAll(),
       onBlocked: (ctx, key) => DiscardBlockedDraftsUseCase.execute(ctx.db, key, ctx.now),

@@ -1134,3 +1134,23 @@ a.button {
   align-items: center;
   gap: var(--space-1) var(--space-2);
 }
+
+/* ---------- Nhật ký gửi (ADR-0007 §12 item 6) ---------- */
+.send-log__item {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.send-log__links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+}
+
+/* an open Chi tiết takes the row below the links, not a narrow column beside them */
+.send-log__links .disclosure--open {
+  flex-basis: 100%;
+}

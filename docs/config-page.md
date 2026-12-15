@@ -95,6 +95,19 @@ nháp vẫn chờ. Lần gửi bị từ chối (vượt giới hạn, mất phi
 
 Trang bị tắt giữa lúc đang gửi thì sau 10 phút nháp hiện **Gửi lỗi**. Nháp đang chờ quá 24 giờ thì hết hạn. Hai tab cùng gửi một nháp thì nháp chỉ được gửi một lần; tab sau báo nháp đã đổi.
 
+### Nhật ký gửi
+
+Thẻ **Nhật ký gửi** trong mục **Nháp** liệt kê mọi lần gửi qua Zano-relay, mới nhất trước, kể cả lần bị từ chối và lần
+chạy thử. Mỗi dòng có giờ, hội thoại, việc đã làm, ai gửi, kết quả và lý do.
+
+- Chọn **Việc**, **Kết quả** hay **Ai gửi** để lọc. Bấm **Chỉ xem hội thoại này** ở một dòng để xem riêng hội thoại đó.
+  Bấm **Bỏ lọc** để xem lại tất cả.
+- Bấm **Xem nháp** để mở nháp của lần gửi đó, rồi **Về nhật ký gửi** để quay lại.
+- Nội dung đã gửi và đường dẫn ảnh, tệp nằm sau nút **Chi tiết**.
+- Bấm **Làm mới nhật ký** để lấy các lần gửi vừa xong, **Xem thêm** để xem các lần cũ hơn.
+
+Dòng ghi **Chưa rõ kết quả** là lần gửi bị ngắt giữa chừng: xem hội thoại trong Zalo trước khi gửi lại.
+
 ### Duyệt nháp trong "Cloud của tôi"
 
 Bật công tắc này thì không cần mở trang mới duyệt được nháp: tiến trình nghe tin nền đăng mỗi nháp mới vào "Cloud của
