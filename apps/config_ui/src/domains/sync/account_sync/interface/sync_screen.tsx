@@ -313,13 +313,16 @@ function showsStoppedSentence(status: string, notes: PhonePullNotes | null, isPh
 
 /**
  * What a stopped pull says in plain words: how far the storing got, and that a re-run fills in the rest. Counts are of
- * conversations that have messages stored; those that arrived with nothing storable are said apart.
+ * conversations that have messages stored; those that arrived with nothing storable are said apart. A pull whose save ran to
+ * the end and only had too many messages not stored (no failed history part) is not called stopped midway.
  */
 function stoppedSentence(notes: PhonePullNotes): string {
   const n = (value: number): string => value.toLocaleString("vi-VN");
+  // the save ran to the end and the only problem is messages not stored: it did not stop midway, and it says so
+  const isSavedButNotStored = notes.tooManyNotStored && notes.partsFailed === 0;
   const stored = notes.received > 0 ? `${n(notes.stored)}/${n(notes.received)}` : n(notes.stored);
   const parts = [
-    "Lượt kéo từ điện thoại dừng giữa chừng.",
+    isSavedButNotStored ? "Lượt kéo từ điện thoại đã lưu xong nhưng quá nhiều tin không lưu được." : "Lượt kéo từ điện thoại dừng giữa chừng.",
     notes.received > 0 || notes.stored > 0 ? `Đã lưu tin của ${stored} hội thoại` : "",
     notes.withoutMessages > 0 ? `${notes.received > 0 || notes.stored > 0 ? "; " : ""}${n(notes.withoutMessages)} hội thoại không có tin nào lưu được` : "",
   ].filter((part) => part !== "");

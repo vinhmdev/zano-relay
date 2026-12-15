@@ -502,6 +502,38 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     // a re-run gives the same result for those messages, so the page does not tell the owner to pull again for them
     expect(card?.querySelector(".notice--warn")?.textContent).not.toContain("Chạy lại để bổ sung");
     expect(card?.querySelector(".notice--warn")?.textContent).toContain("Tin không lưu được sẽ vẫn không lưu được khi chạy lại");
+    // the save ran to the end: the page says that, never "stopped midway" (QA 49cf253 F2)
+    expect(card?.querySelector(".notice--warn")?.textContent).toContain(
+      "Lượt kéo từ điện thoại đã lưu xong nhưng quá nhiều tin không lưu được. Đã lưu tin của 480/640 hội thoại; 160 hội thoại không có tin nào lưu được.",
+    );
+    expect(visibleText(card as Element)).not.toContain("dừng giữa chừng");
+    expect(card?.querySelector(".pill")?.textContent).toBe("Lỗi");
+  });
+
+  it("too many messages not stored AND failed history parts is still a pull that stopped midway (QA 49cf253 F2)", async () => {
+    const fixture = setUp();
+    fixture.fake.setPhoneSyncOutcome(MOCK_INSTANCE.primary, {
+      status: "error",
+      reason: "điện thoại không gửi được 1 phần lịch sử; quá nhiều tin không lưu được (9/9 tin): CHECK constraint failed ×9",
+      result: {
+        phone_conversations: 4,
+        phone_conversations_received: 5,
+        phone_messages_skipped: 9,
+        phone_parts_failed: 1,
+        phone_stopped_because: "điện thoại không gửi được 1 phần lịch sử; quá nhiều tin không lưu được (9/9 tin): CHECK constraint failed ×9",
+        phone_too_many_not_stored: true,
+        messages_new: 20,
+        messages_updated: 0,
+        api_calls: 3,
+        errors: ["phone sync partition p1: code 500"],
+      },
+    });
+    await advanceFakeClock(0);
+    fireEvent.click(screen.getByRole("button", { name: "Kéo lịch sử từ điện thoại" }));
+    await advanceFakeClock(2 * PHONE_STEP_MS + POLL_MS);
+    const card = screen.getByRole("heading", { name: "Kéo lịch sử từ điện thoại" }).closest(".card");
+    expect(card?.querySelector(".notice--warn")?.textContent).toContain("Lượt kéo từ điện thoại dừng giữa chừng. Đã lưu tin của 4/5 hội thoại.");
+    expect(card?.querySelector(".notice--warn")?.textContent).not.toContain("đã lưu xong");
   });
 
   it("shows failed history parts as Lỗi (never Xong) while completed pulls with skipped messages stay Xong, with Vietnamese detail labels (F2)", async () => {

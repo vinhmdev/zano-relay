@@ -54,7 +54,7 @@ function register(program: Command, deps: CliDeps, phoneByDaemon?: PhoneSyncByDa
         }, { limiter, ...(deps.sleep ? { sleep: deps.sleep } : {}) });
         const s = await sync.run();
         deps.out([
-          s.phoneStoppedBecause === null ? "Đồng bộ xong:" : "Đồng bộ CHƯA xong (kéo từ điện thoại dừng giữa chừng):",
+          s.phoneStoppedBecause === null ? "Đồng bộ xong:" : `Đồng bộ CHƯA xong (${DescribePhoneSyncUseCase.unfinished(s)}):`,
           `  bạn bè ${s.friends}, nhóm ${s.groups}, lượt thành viên ${s.members}, trang lịch sử nhóm ${s.groupHistoryPages}`,
           `  tin mới ${s.ingest.messagesInserted}, tin cập nhật ${s.ingest.messagesUpdated}, sửa ${s.ingest.edits}`,
           `  hội thoại từ điện thoại ${s.phoneConversations}${s.phoneUnresolved ? ` (không xác định id: ${s.phoneUnresolved})` : ""}`,

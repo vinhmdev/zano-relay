@@ -1071,6 +1071,66 @@ test("sync --phone-sync that the phone declined, or a request that never ran, is
   }
 });
 
+test("sync --phone-sync whose save ran to the end but could not store too many messages says that, not \"dừng giữa chừng\" (QA 49cf253 F2)", async () => {
+  const { dir, cleanup } = tempDir();
+  try {
+    // direct: three messages, all with a time beyond what a JavaScript Date holds (F4): none is stored, all are counted
+    const h1 = harness();
+    const d1 = path.join(dir, "direct");
+    await h1.run(d1, "login");
+    const beyondDate = 8.64e15 + 1;
+    h1.client.phone = {
+      errors: [],
+      conversations: [{
+        threadId: FRIEND_A, type: 0, lastTs: T0, lastMsgId: "m-c", lastCliMsgId: "cli-m-c", respondedByMe: false, partition: "p1",
+        messages: ["m-a", "m-b", "m-c"].map((id) => ({ msgId: id, cliMsgId: `cli-${id}`, uidFrom: FRIEND_A, ts: beyondDate, msgType: 1, status: 4, content: "late" })),
+      }],
+    };
+    await assert.rejects(
+      () => h1.run(d1, "sync", "--phone-sync", "--since", "all"),
+      (err: unknown) => err instanceof Error && /^Kéo từ điện thoại đã lưu xong nhưng quá nhiều tin không lưu được \(3\/3 tin\)/.test(err.message)
+        && /Tin không lưu được sẽ vẫn không lưu được khi chạy lại/.test(err.message)
+        && !/dừng giữa chừng|bổ sung phần còn thiếu/.test(err.message) && CliModule.exitCodeFor(err) === 1,
+    );
+    const out1 = h1.out.join("\n");
+    assert.match(out1, /Đồng bộ CHƯA xong \(kéo từ điện thoại đã lưu xong nhưng quá nhiều tin không lưu được\)/);
+    assert.match(out1, /Đồng bộ từ điện thoại đã lưu xong nhưng quá nhiều tin không lưu được \(3\/3 tin/);
+    assert.match(out1, /Đã lưu: hội thoại 0\/1, 1 hội thoại không có tin nào lưu được, tin mới \d+/);
+    assert.doesNotMatch(out1, /DỪNG GIỮA CHỪNG|dừng giữa chừng/);
+
+    // through the daemon: the same words, with the daemon marked
+    const h2 = harness();
+    const d2 = path.join(dir, "daemon");
+    await h2.run(d2, "login");
+    const db = openDatabase(pathsFor(d2).dbFile);
+    try {
+      const acc = new SaveAccountUseCase(db).ensureAccount(h2.client.ownId);
+      const leases = new ListenerLeaseRepository(db);
+      assert.equal(leases.acquire(acc, leases.newHolder("daemon")).acquired, true);
+      const daemon = new ServePhoneSyncRequestsUseCase(db, async () => ({
+        status: "error",
+        result: {
+          phone_conversations: 4, phone_conversations_received: 5, phone_conversations_without_messages: 1, phone_messages_skipped: 9, phone_parts_failed: 0,
+          phone_too_many_not_stored: true, messages_new: 30, messages_updated: 0,
+        },
+        stoppedBecause: "quá nhiều tin không lưu được (9/39 tin; các tin còn lại đã lưu): 9 tin không có thời gian dùng được (đã lưu tin của 4/5 hội thoại điện thoại đã gửi)",
+      }), silentLogger);
+      h2.deps.sleep = async () => { await daemon.serveOnce(); };
+      await assert.rejects(
+        () => h2.run(d2, "sync", "--phone-sync", "--since", "all"),
+        (err: unknown) => err instanceof Error
+          && /^Đồng bộ từ điện thoại \(tiến trình nền\) đã lưu xong nhưng quá nhiều tin không lưu được \(9\/39 tin/.test(err.message)
+          && /hội thoại 4\/5/.test(err.message) && /Tin không lưu được sẽ vẫn không lưu được khi chạy lại/.test(err.message)
+          && !/DỪNG GIỮA CHỪNG|dừng giữa chừng|bổ sung phần còn thiếu/.test(err.message) && CliModule.exitCodeFor(err) === 1,
+      );
+    } finally {
+      db.close();
+    }
+  } finally {
+    cleanup();
+  }
+});
+
 test("sync --phone-sync (direct, daemon-error, and legacy v0.1.1 daemon row) never exits 0 or says xong when stopped early", async () => {
   const { dir, cleanup } = tempDir();
   try {

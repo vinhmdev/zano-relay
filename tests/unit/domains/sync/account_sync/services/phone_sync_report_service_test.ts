@@ -134,4 +134,26 @@ describe("PhoneSyncReportService", () => {
     assert.equal(PhoneSyncReportService.hasProgress(PhoneSyncReportService.toResult(summary({ phoneConversations: 0, phoneConversationsReceived: 0, phonePartsFailed: 1 }))), true);
     assert.equal(PhoneSyncReportService.hasProgress(PhoneSyncReportService.toResult(summary({ phoneConversations: 0, phoneConversationsReceived: 0, phoneTooManyNotStored: true }))), true);
   });
+
+  test("a pull whose save ran to the end and only had too many messages not stored is not called stopped midway; a failed part or a stop keeps its words (QA 49cf253 F2)", () => {
+    const reason = "quá nhiều tin không lưu được (9/39 tin; các tin còn lại đã lưu): 9 tin không có thời gian dùng được (đã lưu tin của 4/5 hội thoại điện thoại đã gửi)";
+    const only = PhoneSyncReportService.toResult(summary({ phoneTooManyNotStored: true, phoneMessagesSkipped: 9, phoneStoppedBecause: reason }));
+    assert.equal(PhoneSyncReportService.isSavedButNotStored(only), true);
+    const text = PhoneSyncReportService.describeEnd(only, reason);
+    assert.match(text, /^Đồng bộ từ điện thoại đã lưu xong nhưng quá nhiều tin không lưu được \(9\/39 tin/);
+    assert.match(text, /Đã lưu: hội thoại 12\/623/);
+    assert.match(text, /Tin không lưu được sẽ vẫn không lưu được khi chạy lại/);
+    assert.doesNotMatch(text, /DỪNG GIỮA CHỪNG|dừng giữa chừng|bổ sung phần còn thiếu/);
+    assert.match(PhoneSyncReportService.describeEnd(only, reason, " (tiến trình nền)"), /^Đồng bộ từ điện thoại \(tiến trình nền\) đã lưu xong nhưng /);
+    // a reason that does not open with the phrase still gets it once
+    assert.equal(PhoneSyncReportService.describeSavedButNotStored("lạ."), "đã lưu xong nhưng quá nhiều tin không lưu được: lạ");
+
+    const withFailedPart = PhoneSyncReportService.toResult(summary({ phoneTooManyNotStored: true, phoneMessagesSkipped: 9, phonePartsFailed: 1, phoneStoppedBecause: reason }));
+    assert.equal(PhoneSyncReportService.isSavedButNotStored(withFailedPart), false);
+    assert.match(PhoneSyncReportService.describeEnd(withFailedPart, reason), /^Đồng bộ từ điện thoại DỪNG GIỮA CHỪNG: /);
+    const stopped = PhoneSyncReportService.toResult(summary({ phoneStoppedBecause: "lỗi kết nối" }));
+    assert.equal(PhoneSyncReportService.isSavedButNotStored(stopped), false);
+    assert.match(PhoneSyncReportService.describeEnd(stopped, "lỗi kết nối"), /^Đồng bộ từ điện thoại DỪNG GIỮA CHỪNG: /);
+    assert.equal(PhoneSyncReportService.isSavedButNotStored(null), false);
+  });
 });

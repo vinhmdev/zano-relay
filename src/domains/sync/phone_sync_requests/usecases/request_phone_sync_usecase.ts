@@ -3,7 +3,7 @@ import type { Logger } from "../../../../core/logging/logger_adapter.ts";
 import { SecretRedactionService } from "../../../../core/logging/secret_redaction_service.ts";
 import { TimeService } from "../../../../core/time/time_service.ts";
 import { ListAccountsUseCase } from "../../../identity/account/index.ts";
-import { AccountSyncBusyError, type PhoneSyncProgress } from "../../account_sync/index.ts";
+import { AccountSyncBusyError, PhoneSyncReportService, type PhoneSyncProgress } from "../../account_sync/index.ts";
 import { ListenerLeaseRepository } from "../../listener_leases/index.ts";
 import { SyncRunRepository } from "../../sync_runs/index.ts";
 import { PhoneSyncRequestRepository } from "../adapters/phone_sync_request_repository.ts";
@@ -79,7 +79,9 @@ export class RequestPhoneSyncUseCase {
           return;
         }
         const reason = SecretRedactionService.redactText(end.stoppedBecause);
-        this.log.warn(`Đồng bộ từ điện thoại (giao diện cấu hình) dừng giữa chừng: ${reason}`);
+        this.log.warn(PhoneSyncReportService.isSavedButNotStored(end.result)
+          ? `Đồng bộ từ điện thoại (giao diện cấu hình) ${PhoneSyncReportService.describeSavedButNotStored(reason)}`
+          : `Đồng bộ từ điện thoại (giao diện cấu hình) dừng giữa chừng: ${reason}`);
         this.requests.finish(request.id, "error", end.result, reason);
       },
       (err: unknown) => {

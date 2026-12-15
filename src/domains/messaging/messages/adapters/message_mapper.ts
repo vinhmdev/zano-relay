@@ -14,6 +14,9 @@ import type { Attachment } from "../../../media/attachments/index.ts";
 import type { Mention, Message, MessageKind, MessageSource, Quote } from "../models/message_model.ts";
 
 const toInt = TimeService.toInt;
+
+/** The latest instant a JavaScript Date can hold (ECMA-262): a time beyond it is stored as an integer but breaks every date built from it. */
+const MAX_DATE_MS = 8.64e15;
 const nonEmptyText = ValueTextService.nonEmptyText;
 
 /**
@@ -203,14 +206,16 @@ function fromZaloMessage(msg: ZaloMessage, source: MessageSource, ownId?: string
 
 /**
  * Map one message from `api.syncMessages()` (phone sync). Returns null when the message cannot be stored: the thread id
- * is unresolved, or the timestamp is not a safe integer (messages.sent_at is NOT NULL; zca-js decodes a varint beyond
- * 2^53 as an imprecise double). Every number written to an INTEGER column goes through TimeService.toInt, so no value
- * the phone sends can reach SQLite as a REAL or an unsafe integer.
+ * is unresolved, or the timestamp is not a usable time (messages.sent_at is NOT NULL; zca-js decodes a varint beyond
+ * 2^53 as an imprecise double, and a time above 8.64e15 ms is outside what a JavaScript Date holds: stored, it would give
+ * NaN dates in MCP and break the CLI's stats). A time of 0 or below is left as it is. Every number written to an INTEGER
+ * column goes through TimeService.toInt, so no value the phone sends can reach SQLite as a REAL or an unsafe integer.
+ * Only the phone-sync mapper judges the time: `fromZaloMessage` (live, cloud history, old messages) never drops a message.
  */
 function fromSyncedMessage(conv: SyncedConversation, m: SyncedMessage, ownId: string): Message | null {
   if (!conv.threadId) return null;
   const sentAt = toInt(m.ts);
-  if (sentAt === null) return null;
+  if (sentAt === null || sentAt > MAX_DATE_MS) return null;
   const known = SYNC_KINDS[m.msgType];
   const parsed = parseJsonObject(m.content);
   const kind: MessageKind = known ?? (parsed ? "other" : "text");

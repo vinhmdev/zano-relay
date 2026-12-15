@@ -360,6 +360,36 @@ describe("daemon", () => {
       assert.equal(doneWithSkipped.data.phone_messages_skipped, 1);
       assert.match(doneWithSkipped.data.note as string, /bỏ qua 1 tin không lưu được/);
 
+      // 3. The save ran to the end and the only problem is that too many messages could not be stored (here: times above 8.64e15 ms, what a
+      // JavaScript Date cannot hold): still an error with status "stopped_early", but it does not say the pull stopped midway (QA 49cf253 F2, F4)
+      const beyondDate = 8.64e15 + 1;
+      const threeBeyondDate = [9101, 9102, 9103].map((id) => ({ msgId: String(id), cliMsgId: String(id), uidFrom: FRIEND_A, ts: beyondDate, msgType: 1, status: 4, content: "late" }));
+      d.zalo.phone = {
+        errors: [],
+        conversations: [{ threadId: FRIEND_A, type: 0, lastTs: T0, lastMsgId: "9103", lastCliMsgId: "9103", respondedByMe: false, partition: "p1", messages: threeBeyondDate }],
+      };
+      const notStored = await callTool(c, "sync_from_phone", { since: "all" });
+      assert.equal(notStored.isError, true);
+      assert.equal(notStored.data.status, "stopped_early");
+      assert.equal(notStored.data.phone_too_many_not_stored, true);
+      assert.equal(notStored.data.phone_messages_skipped, 3);
+      assert.equal(notStored.data.phone_parts_failed, 0);
+      assert.match(notStored.data.error as string, /^Kéo từ điện thoại đã lưu xong nhưng quá nhiều tin không lưu được \(3\/3 tin\)/);
+      assert.match(notStored.data.error as string, /Tin không lưu được sẽ vẫn không lưu được khi chạy lại/);
+      assert.doesNotMatch(notStored.data.error as string, /dừng giữa chừng|bổ sung phần còn thiếu/);
+
+      // the same, with a history part the phone failed to send: that really is a pull with something missing, and keeps its words
+      d.zalo.phone = {
+        errors: [{ partition: "p9", code: 500 }],
+        conversations: [{ threadId: FRIEND_A, type: 0, lastTs: T0, lastMsgId: "9103", lastCliMsgId: "9103", respondedByMe: false, partition: "p1", messages: threeBeyondDate }],
+      };
+      const notStoredAndFailed = await callTool(c, "sync_from_phone", { since: "all" });
+      assert.equal(notStoredAndFailed.isError, true);
+      assert.equal(notStoredAndFailed.data.status, "stopped_early");
+      assert.equal(notStoredAndFailed.data.phone_too_many_not_stored, true);
+      assert.equal(notStoredAndFailed.data.phone_parts_failed, 1);
+      assert.match(notStoredAndFailed.data.error as string, /^Kéo từ điện thoại dừng giữa chừng: /);
+
       await c.close();
       d.stop();
       await d.outcome;

@@ -533,7 +533,9 @@ export class RunAccountSyncUseCase {
       if (isStop) throw new AccountSyncStoppedError(`${summary.phoneStoppedBecause}.`);
       // the pull ended before it was whole: what was stored stays (a re-run fills in the rest), and it is reported as stopped, never as done
       summary.errors.push(`phone_sync: ${message}`);
-      this.log.warn(`Đồng bộ từ điện thoại dừng giữa chừng: ${summary.phoneStoppedBecause}`);
+      this.log.warn(summary.phoneTooManyNotStored && summary.phonePartsFailed === 0
+        ? `Đồng bộ từ điện thoại ${PhoneSyncReportService.describeSavedButNotStored(summary.phoneStoppedBecause)}`
+        : `Đồng bộ từ điện thoại dừng giữa chừng: ${summary.phoneStoppedBecause}`);
     }
   }
 }

@@ -235,7 +235,7 @@ vị trí và độ dài nhắc tên, kích thước, chiều rộng, chiều ca
 vô cùng hay số nguyên quá lớn. Nguyên nhân lỗi cũ: zca-js đọc trường `number` của protobuf bằng
 `Number(varint 64 bit không dấu)`, nên một `ttl` điện thoại ghi là -1 (2^64−1) thành `1.8446744073709552e19`;
 node:sqlite lưu nó như REAL và cột `messages.ttl` (STRICT INTEGER) từ chối, làm dừng cả lần kéo sau vài hội thoại.
-Giờ tin có thời gian không dùng được bị bỏ qua và đếm; tin mà cơ sở dữ liệu từ chối từng dòng (STRICT, NOT NULL,
+Giờ tin có thời gian không dùng được (không phải số nguyên an toàn, hoặc lớn hơn 8,64e15 ms, ngoài khoảng `Date` của JavaScript chứa được: lưu vào thì `stats` lỗi và MCP ra ngày `NaN`) bị bỏ qua và đếm; giờ bằng 0 hay nhỏ hơn giữ nguyên, và chỉ bộ chuyển tin của lần kéo điện thoại xét giờ, tin nghe trực tiếp thì không bao giờ bị bỏ; tin mà cơ sở dữ liệu từ chối từng dòng (STRICT, NOT NULL,
 CHECK, hoặc giá trị node:sqlite không ghi/đọc được: `DatabaseAdapter.isRowFault`) cũng bị bỏ qua và đếm,
 các tin còn lại và các hội thoại sau vẫn được lưu. Lỗi của chính cơ sở dữ liệu (đĩa đầy, bị khoá, hỏng, I/O) hay lỗi
 trong mã của ta thì **không** bị bỏ qua: lần kéo dừng với lỗi. Log chỉ ghi lý do (SQLite nêu bảng và cột, không nêu
@@ -254,18 +254,28 @@ và chỉ khuyên chạy lại cho phần đó. Một tin lạ trong lần kéo 
 (3) **mọi lỗi khác** (khóa
 ngoại, trùng khoá, trigger, đĩa đầy, bị khoá, hỏng) dừng ngay. Lý do dừng được che bí mật như nhau ở trang, CLI và MCP.
 Sau mỗi hội thoại, việc lưu nhường vòng lặp sự kiện một lượt rồi mới kiểm tra tín hiệu dừng và mất quyền giữ listener,
-nên SIGTERM, hủy từ trang hay mất lease có tác dụng giữa lúc đang lưu; mỗi hội thoại là một giao dịch đã xong, nên một
-tiến trình ghi khác chen vào giữa không làm hỏng việc lưu.
+nên với lần kéo do `web` chạy (không có daemon giữ listener) thì Ctrl+C, Tắt trang hay mất lease có tác dụng giữa lúc
+đang lưu; lần kéo chạy trong daemon (yêu cầu của trang, MCP `sync_from_phone`) không nhận tín hiệu dừng của daemon, nên
+lưu xong rồi mới tắt. Mỗi hội thoại là một giao dịch đã xong, nên một tiến trình ghi khác chen vào giữa không làm hỏng
+việc lưu.
 
 **Kết quả báo đúng.** Lần kéo dừng giữa chừng (lỗi khi điện thoại gửi, lỗi cơ sở dữ liệu khi lưu, điện thoại không gửi
 được gì) không bao giờ báo xong: trang ghi yêu cầu `error` kèm `reason` và số đã lưu (`đã lưu 12/623 hội thoại`);
 CLI in `DỪNG GIỮA CHỪNG` và thoát mã 1 (cả khi daemon báo `error` hay `cancelled`); MCP `sync_from_phone` trả lỗi
 `status: "stopped_early"`. Điện thoại không gửi được một số phần lịch sử cũng là dừng giữa chừng
-(`điện thoại không gửi được N phần lịch sử`), sau khi mọi thứ đã nhận được đều đã lưu. Số `đã lưu X/Y hội thoại` chỉ
+(`điện thoại không gửi được N phần lịch sử`), sau khi mọi thứ đã nhận được đều đã lưu. Lần kéo chỉ có chuyện **quá nhiều tin
+không lưu được** (lưu đã chạy hết, không phần lịch sử nào lỗi) không phải dừng giữa chừng: trang, CLI (`Đồng bộ CHƯA xong
+(kéo từ điện thoại đã lưu xong nhưng quá nhiều tin không lưu được)`, mã thoát 1) và MCP (vẫn `status: "stopped_early"`,
+`isError: true`) nói "đã lưu xong nhưng quá nhiều tin không lưu được" kèm số tin, số hội thoại và lời khuyên cũ; nếu còn
+phần lịch sử lỗi thì giữ lời "dừng giữa chừng". Số `đã lưu X/Y hội thoại` chỉ
 đếm hội thoại thật sự có tin trong kho; hội thoại đến nhưng không có tin nào lưu được (điện thoại không gửi tin, hay
-mọi tin đều không dùng được) đếm riêng (`phone_conversations_without_messages`). **Sau khi cập nhật bản này, khởi động
-lại tiến trình nền (nút ở trang cấu hình; hoặc `launchctl kickstart -k gui/$(id -u)/local.zano-relay.daemon` cho instance
-mặc định, còn instance đặt tên `<tên>` thì nhãn là `local.zano-relay.<tên>`) trước khi kéo lại**: lượt kéo chạy trong tiến trình giữ listener, và tiến trình cũ vẫn chạy mã cũ. Một lần kéo lỗi mà chưa nhận hay lưu được hội thoại nào (không ai nhận yêu cầu trong 60 giây, điện thoại từ chối) không được
+mọi tin đều không dùng được) đếm riêng (`phone_conversations_without_messages`). **Sau khi cập nhật bản này, tiến trình nền phải chạy bản mới trước khi kéo lại**: lượt kéo chạy trong
+tiến trình giữ listener, và tiến trình cũ vẫn chạy mã cũ. Mở trang bằng `npx` là trang tự chuyển tiến trình nền do trang cài
+sang bản mới trong vài giây (`refreshInstalled`), không cần bấm gì; chỉ bấm **Bật lại** khi thẻ **Nghe tin mới** báo bản cũ
+hơn hoặc đã dừng. Tiến trình cài bằng `make daemon-install`, hay `web` chạy từ bản clone (trừ khi đặt
+`ZANO_RELAY_DEV_REFRESH=1`), trang không đụng tới: chạy `make daemon-install` trong bản clone, hoặc
+`launchctl kickstart -k gui/$(id -u)/local.zano-relay.daemon` (instance đặt tên `<tên>` thì nhãn là
+`local.zano-relay.<tên>`) sau khi build. Một lần kéo lỗi mà chưa nhận hay lưu được hội thoại nào (không ai nhận yêu cầu trong 60 giây, điện thoại từ chối) không được
 gọi là "dừng giữa chừng": trang, CLI và MCP chỉ nêu lý do. Lần kéo đi hết nhưng
 bỏ qua vài tin vẫn là xong, kèm số tin bỏ qua (`phone_messages_skipped`) ở trang (mục Chi tiết lần chạy), CLI và MCP
 (`note`). Không cần migration: `phone_sync_requests.result_json` và `reason` đã có. Yêu cầu cũ do v0.1.1 ghi `done`

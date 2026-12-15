@@ -7,18 +7,26 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 
 ## [0.2.1] - 2026-12-15
 
-**Khởi động lại tiến trình nghe tin nền trước khi kéo lại lịch sử từ điện thoại.** Mở trang cấu hình của bản mới, vào
-**Tổng quan** và bấm **Bật lại** ở thẻ **Nghe tin mới**. Nếu cài bằng `make` thì chạy `make daemon-install`. Lần kéo chạy
-trong tiến trình đó, nên tiến trình chưa khởi động lại vẫn chạy mã cũ. Sau đó bấm **Kéo lịch sử từ điện thoại**. Tin đã lưu
-không bị trùng.
+**Tiến trình nghe tin nền phải chạy bản mới trước khi kéo lại lịch sử từ điện thoại.** Mở trang cấu hình của bản mới bằng
+`npx`: trang tự chuyển tiến trình nền sang bản mới trong vài giây, không cần bấm gì. Chỉ bấm **Bật lại** ở thẻ **Nghe tin
+mới** (mục **Tổng quan**) khi thẻ báo bản cũ hơn hoặc báo tiến trình đã dừng. Nếu cài bằng `make` thì chạy
+`make daemon-install`: trang không đụng tới tiến trình cài kiểu đó. Lần kéo chạy trong tiến trình nền, nên tiến trình còn
+chạy bản cũ vẫn chạy mã cũ. Sau đó bấm **Kéo lịch sử từ điện thoại**. Tin đã lưu không bị trùng.
 
 ### Sửa
 
 - Kéo lịch sử từ điện thoại không còn dừng sớm vì vài tin lạ. Ở bản 0.2.0, hai tin không có giờ trong hội thoại đầu có thể
   làm dừng cả lần kéo, và kéo lại vẫn dừng ở đúng chỗ đó. Nay trang lưu hết các tin lưu được rồi mới xét kết quả.
 - Lần kéo báo **Lỗi** khi không lưu được từ 5 tin trở lên và số đó chiếm từ 10% số tin nhận được, hoặc khi nhận từ 3 tin mà
-  không lưu được tin nào. Trang nói rõ lúc nào kéo lại cũng không thêm được tin.
-- Dừng giữa lúc đang lưu nay có tác dụng ngay sau hội thoại đang lưu. Phần đã lưu được giữ lại.
+  không lưu được tin nào. Trang nói rõ lúc nào kéo lại cũng không thêm được tin. Khi chỉ có chuyện đó (lưu đã chạy hết,
+  không có phần lịch sử nào lỗi), trang, lệnh và công cụ MCP nói là đã lưu xong nhưng quá nhiều tin không lưu được, kèm số
+  tin và số hội thoại, không còn nói là dừng giữa chừng. Trạng thái `stopped_early` và các trường kết quả của MCP giữ nguyên.
+- Tin có giờ lớn hơn 8,64e15 ms (ngoài khoảng một ngày giờ JavaScript chứa được) coi như không có giờ dùng được: bị bỏ qua và
+  được đếm, thay vì lưu rồi làm `stats` lỗi và ngày hiện `NaN` trong MCP. Giờ bằng 0 hay nhỏ hơn giữ nguyên. Chỉ áp dụng cho
+  tin kéo từ điện thoại; tin nghe trực tiếp không bao giờ bị bỏ.
+- Lần kéo do trang chạy (bấm **Tắt trang** hoặc Ctrl+C khi không có nghe tin nền nào giữ tài khoản) nay dừng được giữa lúc
+  đang lưu, ngay sau hội thoại đang lưu; phần đã lưu được giữ lại. Lần kéo chạy trong tiến trình nghe tin nền thì lưu
+  xong rồi mới dừng.
 - Số hội thoại đã lưu chỉ tính hội thoại có tin trong kho. Hội thoại không có tin nào lưu được thì đếm riêng.
 - Điện thoại từ chối, hoặc không ai nhận yêu cầu kéo, thì trang chỉ nêu lý do và không còn báo là dừng giữa chừng.
 - macOS chưa nhận nghe tin nền thì trang tự thử lại khoảng một phút sau mỗi lần bấm **Bật lại** hoặc **Nâng cấp**. Trang chỉ

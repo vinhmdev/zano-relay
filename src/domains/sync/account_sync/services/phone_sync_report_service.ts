@@ -100,6 +100,23 @@ function describeRerun(isNotStored: boolean, hasFailedParts: boolean): string {
     : "Tin không lưu được sẽ vẫn không lưu được khi chạy lại: cần sửa nguyên nhân trước (xem lý do).";
 }
 
+/**
+ * True when the pull's save ran to the end and its only problem is that too many messages could not be stored: not a pull that
+ * "stopped midway" (nothing is left to fill in). A failed history part, or a stop, is a different story and keeps its own words.
+ * Takes the result record (page, daemon, MCP) or the summary's two fields.
+ */
+function isSavedButNotStored(result: Record<string, unknown> | null): boolean {
+  return result?.phone_too_many_not_stored === true && num(result, "phone_parts_failed") === 0;
+}
+
+const NOT_STORED_PHRASE = "quá nhiều tin không lưu được";
+
+/** "đã lưu xong nhưng quá nhiều tin không lưu được (5/20 tin; …): …": the reason of such a pull, led by what did happen. */
+function describeSavedButNotStored(reason: string): string {
+  const why = withoutFinalStop(reason);
+  return `đã lưu xong nhưng ${why.startsWith(NOT_STORED_PHRASE) ? why : `${NOT_STORED_PHRASE}: ${why}`}`;
+}
+
 /** A reason that already ends in a full stop ("Điện thoại đã từ chối yêu cầu.") does not get a second one. */
 const withoutFinalStop = (text: string): string => text.replace(/[.\s]+$/, "");
 
@@ -118,10 +135,13 @@ function hasProgress(result: Record<string, unknown> | null): boolean {
 function describeEnd(result: Record<string, unknown> | null, stoppedBecause: string | null, via = ""): string {
   if (stoppedBecause === null) return `Đồng bộ từ điện thoại xong${via}: ${describeCounts(result)}.`;
   if (!hasProgress(result)) return `Đồng bộ từ điện thoại KHÔNG XONG${via}: ${withoutFinalStop(stoppedBecause)}. Chưa nhận hay lưu được hội thoại nào; chạy lại khi đã sửa nguyên nhân.`;
+  if (isSavedButNotStored(result)) {
+    return `Đồng bộ từ điện thoại${via} ${describeSavedButNotStored(stoppedBecause)}. Đã lưu: ${describeCounts(result)}. ${describeRerun(true, false)}`;
+  }
   return `Đồng bộ từ điện thoại DỪNG GIỮA CHỪNG${via}: ${stoppedBecause}. Đã lưu: ${describeCounts(result)}. ${describeRerun(result?.phone_too_many_not_stored === true, num(result, "phone_parts_failed") > 0)}`;
 }
 
 /** Words for the end of a phone pull, shared by the CLI, the daemon's outcome, the config page's request and MCP. */
 export const PhoneSyncReportService = {
-  isTooManyNotStored, describeNotStored, hasProgress, withoutFinalStop, describeRerun, describeSkipped, describeStop, toResult, describeCounts, describeEnd,
+  isTooManyNotStored, describeNotStored, isSavedButNotStored, describeSavedButNotStored, hasProgress, withoutFinalStop, describeRerun, describeSkipped, describeStop, toResult, describeCounts, describeEnd,
 } as const;

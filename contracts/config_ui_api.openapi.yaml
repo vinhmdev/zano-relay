@@ -104,7 +104,10 @@ info:
     after 20 messages) and left the rest unstored. The phone sync `result` gains `phone_too_many_not_stored` (true then: a
     re-run gives the same result for those messages) and `phone_conversations_without_messages`; `phone_conversations` now
     counts only conversations with at least one message stored and no failed part. Both keys are missing from rows v0.2.0
-    wrote. A stop takes effect after the conversation being saved. An error that never got anywhere (nobody picked the
+    wrote. A stop (Tắt trang, Ctrl+C) takes effect after the conversation being saved when the page runs the pull, that is when no
+    background listener holds the account; a pull in the background listener finishes saving first. A pull whose save ran
+    to the end and only had too many messages not stored (`phone_too_many_not_stored` true, `phone_parts_failed` 0) is not
+    called stopped midway; the request is still `error`. A message time above 8.64e15 ms counts as no usable time. An error that never got anywhere (nobody picked the
     request up, the phone declined) is not called stopped midway. `reason` and `errors` are redacted of secrets. Rows a
     v0.1.1 listener stored as `done` are still returned as `error`, as in v0.2.0.
 servers:

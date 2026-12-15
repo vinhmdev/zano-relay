@@ -163,9 +163,11 @@ An independent review and QA of the amendment above led to these changes; none n
   v0.2.0 already shows them.
 - **Counts say what is stored.** `phone_conversations` counts conversations with at least one message stored and no
   failed part; `phone_conversations_without_messages` counts those that arrived with nothing storable.
-- **A stop is heard while saving.** The save loop yields to the event loop after each conversation, then checks the stop
-  signal and the lease-loss signal: a cancelled pull ends cancelled/stopped, a lost lease ends `error`, and what is stored
-  stays, with the stored count in the stop's text. Each conversation is an independent committed transaction, so a writer or a second process in between breaks
+- **A stop is heard while saving, in a pull the page runs.** The save loop yields to the event loop after each conversation,
+  then checks the stop signal and the lease-loss signal: a cancelled pull ends cancelled/stopped, a lost lease ends
+  `error`, and what is stored stays, with the stored count in the stop's text. The stop signal is the `web` process's
+  (Ctrl+C, Tắt trang); the daemon passes none to its pulls, so a pull in the background listener saves to the end before
+  the daemon's shutdown goes on. Each conversation is an independent committed transaction, so a writer or a second process in between breaks
   nothing; the lease still excludes a second pull.
 - **A locked database at the end.** `sync_runs` closing is retried on busy errors (4 retries with backoff); if the
   database stays locked, the pull's own outcome is still returned and the row stays `running` until the next start closes
@@ -173,8 +175,20 @@ An independent review and QA of the amendment above led to these changes; none n
   failure path is guarded the same way.
 - **The reason is redacted at its source** (`SecretRedactionService.redactText`), so the page, CLI and MCP print the same
   text. The page says the plain sentence first and keeps the technical reason under "Chi tiết lý do dừng".
-- **After updating, restart the background listener before pulling again**: the pull runs in the process that holds the
-  listener, and an old process runs the old code (see CHANGELOG and development.md).
+- **After updating, the background listener must run the new build before pulling again**: the pull runs in the process
+  that holds the listener, and an old process runs the old code. Opening the page with `npx` moves a listener the page
+  installed to the new build by itself (`refreshInstalled`); **Bật lại** is only for a card that says the build is older or
+  that the listener is stopped, and a `make daemon-install` job is restarted with that command (see CHANGELOG and development.md).
+- **A pull that saved everything is not "stopped midway" either.** When the only problem is that too many messages could
+  not be stored (`phone_too_many_not_stored`, no failed history part) the save ran to the end: the page, CLI and MCP say
+  "đã lưu xong nhưng quá nhiều tin không lưu được", with the counts and the advice not to re-run for those messages
+  (`PhoneSyncReportService.isSavedButNotStored`). The request stays `error`, the CLI exits 1 and MCP keeps
+  `status: "stopped_early"` and its result fields. A pull with failed history parts, or one that was stopped, keeps
+  "dừng giữa chừng".
+- **A time a JavaScript Date cannot hold is no usable time.** `fromSyncedMessage` treats a `ts` above 8.64e15 ms as none: the
+  message is skipped and counted with the others. Stored, it gave NaN dates in MCP and broke the CLI's stats. Times of 0
+  and below are left as they are. Live, cloud-history and old messages go through `fromZaloMessage`, which never drops a
+  message and does not judge the time.
 - **An error that never got anywhere is not "stopped midway".** A request nobody picked up in 60 seconds, or that the phone
   declined, has no conversations received or stored, no failed part and no refusals: the page shows its real reason as the
   plain error text, and the CLI and MCP say "không xong: <reason>" without "dừng giữa chừng" or "chạy lại để bổ sung phần

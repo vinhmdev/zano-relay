@@ -167,4 +167,25 @@ describe("phone sync mapper (api.syncMessages)", () => {
     assert.equal(mapSyncedMessage(conv, { ...baseMsg, ts: Number.NaN }, OWN_ID), null);
     assert.equal(mapSyncedMessage(conv, { ...baseMsg, ts: Number.POSITIVE_INFINITY }, OWN_ID), null);
   });
+
+  test("phone sync: a time beyond what a JavaScript Date holds (8.64e15 ms) is no usable time; 8.64e15 itself, 0 and below stay", () => {
+    const conv = phoneSync().conversations[0];
+    assert.ok(conv);
+    const baseMsg = { msgId: "9002", cliMsgId: "9002", uidFrom: FRIEND_B, ts: T0, msgType: 1, status: 4, content: "hi" };
+    const at = (ts: number) => mapSyncedMessage(conv, { ...baseMsg, ts }, OWN_ID);
+
+    assert.equal(at(8.64e15 + 1), null, "one ms above the largest Date: skipped");
+    assert.equal(at(Number.MAX_SAFE_INTEGER), null);
+    assert.equal(at(-8.64e15 - 1)?.sentAt, -8.64e15 - 1, "below the lowest Date: left as it was (only the upper bound is judged)");
+    assert.equal(at(8.64e15)?.sentAt, 8.64e15, "exactly the largest Date: kept");
+    assert.ok(Number.isFinite(new Date(at(8.64e15)?.sentAt ?? Number.NaN).getTime()));
+    assert.equal(at(0)?.sentAt, 0);
+    assert.equal(at(-1)?.sentAt, -1);
+  });
+
+  test("a live message is never dropped by the time bound: the live mapper keeps it, with a time of 0 when there is none", () => {
+    const live = MSG.text();
+    assert.equal(mapZaloMessage({ ...live, data: { ...live.data, ts: "not a time" } }, "listen").sentAt, 0);
+    assert.equal(mapZaloMessage({ ...live, data: { ...live.data, ts: "9000000000000000" } }, "listen").msgId, live.data.msgId);
+  });
 });
