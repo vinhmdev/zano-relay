@@ -7,9 +7,6 @@ import { MessageRepository, type Mention, type StoredMessage } from "../../messa
 import { OutboundRefusedError } from "../models/send_attempt_model.ts";
 import { RawMessageService } from "../services/raw_message_service.ts";
 
-/** How old the message a group write answers may be (ADR-0007 §6 step 5). */
-const GROUP_ANCHOR_MAX_AGE_MS = 24 * 3_600_000;
-
 /**
  * The checks a text message's mentions and quote must pass before it can go to Zalo: used by every send
  * (ExecuteOutboundActionUseCase) and ahead of time by messaging/drafts, so a draft the owner cannot send is refused
@@ -18,24 +15,19 @@ const GROUP_ANCHOR_MAX_AGE_MS = 24 * 3_600_000;
 export class CheckTextMessageUseCase {
   private readonly db: Db;
   private readonly messages: MessageRepository;
-  private readonly now: () => number;
 
   constructor(db: Db, now: () => number = Date.now) {
     this.db = db;
-    this.now = now;
     this.messages = new MessageRepository(db, now);
   }
 
   /**
-   * The incoming message a write answers (`in_response_to`): another person's message of this conversation, in a group
-   * one from the last 24 h. `mentionsOwner`: it tags the owner by uid; @All does not count (owner decision, ADR-0007 Q5).
+   * The incoming message a write answers (`in_response_to`): another person's message of this conversation.
+   * `mentionsOwner`: it tags the owner by uid; @All does not count (owner decision, ADR-0007 Q5).
    */
   anchor(conv: Conversation, m: StoredMessage, ownerUid: string | null): { messageId: number; mentionsOwner: boolean } {
     if (m.conversationId !== conv.id) throw new OutboundRefusedError("in_response_to thuộc hội thoại khác");
     if (m.isSelf) throw new OutboundRefusedError("in_response_to phải là tin nhắn người khác gửi đến");
-    if (conv.threadType === "group" && this.now() - m.sentAt > GROUP_ANCHOR_MAX_AGE_MS) {
-      throw new OutboundRefusedError(`in_response_to (tin ${m.id}) cũ hơn 24 giờ; trong nhóm chỉ trả lời tin nhắn của 24 giờ qua`);
-    }
     return { messageId: m.id, mentionsOwner: ownerUid !== null && m.mentions.some((x) => !x.isAll && x.zaloUid === ownerUid) };
   }
 

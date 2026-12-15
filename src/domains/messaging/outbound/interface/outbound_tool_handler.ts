@@ -76,7 +76,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
     title: "Send a Zalo message",
     description: "Gửi tin nhắn Zalo. Sends a text message to a conversation as the logged-in account. `mentions` (groups only): each entry is a "
       + "member's name or Zalo uid, and the text must contain \"@<entry>\" where the mention goes. `quote`: reply to a message (message_id). "
-      + "In a group `in_response_to` is required: the message_id of the incoming message (last 24 h) this answers. Where the owner reviews "
+      + "In a group `in_response_to` is required: the message_id of the incoming message this answers. Where the owner reviews "
       + "messages first, the result is status \"drafted\" with a draft_id: the message was saved for the owner to send, edit or discard, "
       + "nothing to retry; list_drafts shows what became of it. This happens whatever the send switch says." + SAFETY,
     inputSchema: {
@@ -84,7 +84,7 @@ function register(server: McpServer, ctx: McpToolContext): void {
       text: z.string().min(1).max(4000).describe("message text; put \"@<entry>\" where each mention goes"),
       mentions: z.array(z.string().min(1)).max(20).default([]).describe("group members to mention: name or Zalo uid; repeat an entry to mention its token twice"),
       quote: z.string().optional().describe("message_id to reply to"),
-      in_response_to: z.string().optional().describe("groups (required): message_id of the incoming message this answers, from the last 24 h"),
+      in_response_to: z.string().optional().describe("groups (required): message_id of the incoming message this answers"),
       dry_run: dryRun,
     },
     annotations: SEND,

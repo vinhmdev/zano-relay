@@ -26,7 +26,7 @@ export interface CreateDraftInput {
  * Saves an agent's send_message as a draft (ADR-0007 §7.1, "Send modes, as built"): the conversation is Chỉ nháp, or a
  * needs_answer group and the message answered does not tag the owner. Nothing reaches Zalo: the draft waits for the
  * owner, who sends, edits or discards it. Allowed whatever the send switch says (the owner approves each draft); refused
- * in Chặn. In a group it must answer an incoming message of the last 24 h (`in_response_to`), and a `mention_only` group
+ * in Chặn. In a group it must answer an incoming message (`in_response_to`), and a `mention_only` group
  * only one that tags the owner (ADR-0007 §6). Composed in bootstrap, because outbound, which decides, must not import drafts.
  */
 export class CreateDraftUseCase {
@@ -72,7 +72,7 @@ export class CreateDraftUseCase {
     });
   }
 
-  /** The incoming message the draft answers, checked like a send's (another person's, same conversation, 24 h in a group). */
+  /** The incoming message the draft answers, checked like a send's (another person's, same conversation). */
   private anchorOf(input: CreateDraftInput): AgentWriteContext["anchor"] {
     if (!input.inResponseTo) return null;
     const ownerUid = ListAccountsUseCase.execute(this.db).find((a) => a.id === input.conversation.accountId)?.zaloUid ?? null;

@@ -48,7 +48,7 @@ async function setup(yaml = "", extraMessages: Parameters<typeof seedArchive>[1]
   return { ...t, db, accountId, config, mcp: client, dir: tmp.dir, done: async () => { await client.close(); db.close(); tmp.cleanup(); } };
 }
 
-/** A group message from Lê Khách a minute ago: a group write may answer only a message of the last 24 h (in_response_to). */
+/** A group message from Lê Khách: a group write must answer an incoming message (in_response_to). */
 const recentGroupMessage = () => groupMsg("8000000000198", { uidFrom: STRANGER, dName: "Lê Khách", content: "Tối nay mấy giờ họp?", ts: String(Date.now() - 60_000) });
 
 /** A group message from a minute ago that tags the owner: the default group trigger (mention_only) lets agents answer it. */

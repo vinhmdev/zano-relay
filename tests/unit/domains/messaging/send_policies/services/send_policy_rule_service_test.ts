@@ -53,13 +53,17 @@ test("groups: a send needs in_response_to; mention_only needs a tag of the owner
   const group = (action: AgentWriteContext["action"], anchor: AgentWriteContext["anchor"]) => ctx({ action, threadType: "group", anchor });
   const mentionOnly = policy({ mode: "auto_send", groupTrigger: "mention_only" });
   const needsAnswer = policy({ mode: "auto_send", groupTrigger: "needs_answer" });
-  assert.match(reason(decide(mentionOnly, group("send_message", null))), /cần in_response_to/);
+  const missingDirect = reason(decide(mentionOnly, group("send_message", null)));
+  assert.match(missingDirect, /cần in_response_to/);
+  assert.doesNotMatch(missingDirect, /24 giờ/);
   assert.match(reason(decide(mentionOnly, group("send_message", untagged))), /chỉ cho agent trả lời tin nhắn có tag chủ tài khoản \(@All không tính\)/);
   assert.deepEqual(decide(mentionOnly, group("send_message", tagged)), { kind: "send" });
   assert.deepEqual(decide(needsAnswer, group("send_message", untagged)), { kind: "draft" });
   assert.deepEqual(decide(needsAnswer, group("send_message", tagged)), { kind: "send" });
   // draft_only group: the anchor rules still apply, then the send becomes a draft
-  assert.match(reason(decide(policy({ groupTrigger: "mention_only" }), group("send_message", null))), /cần in_response_to/);
+  const missingDraft = reason(decide(policy({ groupTrigger: "mention_only" }), group("send_message", null)));
+  assert.match(missingDraft, /cần in_response_to/);
+  assert.doesNotMatch(missingDraft, /24 giờ/);
   assert.match(reason(decide(policy({ groupTrigger: "mention_only" }), group("send_message", untagged))), /@All không tính/);
   assert.deepEqual(decide(policy({ groupTrigger: "mention_only" }), group("send_message", tagged)), { kind: "draft" });
   assert.deepEqual(decide(policy({ groupTrigger: "needs_answer" }), group("send_message", untagged)), { kind: "draft" });

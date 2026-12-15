@@ -25,7 +25,7 @@ Trong nhóm còn một điều kiện riêng, **Agent làm việc trong nhóm**:
 - **Khi cần trả lời** (`needs_answer`): agent được gọi dậy với mọi tin trong nhóm. Câu trả lời tin không tag chủ tài
   khoản thành nháp, kể cả ở chế độ **Cho phép**.
 
-Trong nhóm, mỗi tin agent gửi phải trả lời một tin của người khác gửi trong 24 giờ qua (tham số `in_response_to` của
+Trong nhóm, mỗi tin agent gửi phải trả lời một tin của người khác gửi trong nhóm đó (tham số `in_response_to` của
 công cụ MCP).
 
 Nháp chủ tài khoản duyệt thì gửi đi ở mọi chế độ trừ **Chặn**, kể cả khi công tắc gửi tin đang tắt. Tin đó vẫn tính vào

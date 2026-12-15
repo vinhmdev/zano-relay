@@ -91,10 +91,12 @@ test("send modes (ADR-0007 §6): a group needs in_response_to; mention_only take
   refusedWith({ ...s.base, conversation: group, text: "x", inResponseTo: message(s.db, "8000000000102") }, /chỉ cho agent trả lời tin nhắn có tag chủ tài khoản/, "no tag");
   refusedWith({ ...s.base, conversation: group, text: "x", inResponseTo: message(s.db, "8000000000104") }, /@All không tính/, "@All is not a tag of the owner");
   assert.equal(s.create.execute({ ...s.base, conversation: group, text: "7h", inResponseTo: message(s.db, "8000000000103") }).triggerKind, "mention");
-  // an anchor older than 24 h is refused in a group
-  s.clock.advance(24 * 3_600_000);
-  refusedWith({ ...s.base, conversation: group, text: "x", inResponseTo: message(s.db, "8000000000103") }, /cũ hơn 24 giờ/, "stale anchor");
-  s.clock.advance(-24 * 3_600_000);
+  // an anchor older than 24 h is allowed in a group (the former 24 h age limit was removed)
+  s.clock.advance(48 * 3_600_000);
+  const oldAnchor = s.create.execute({ ...s.base, conversation: group, text: "trả lời tin cũ", inResponseTo: message(s.db, "8000000000103") });
+  assert.equal(oldAnchor.status, "pending");
+  assert.equal(oldAnchor.triggerKind, "mention");
+  s.clock.advance(-48 * 3_600_000);
   // needs_answer: any other person's message anchors a draft
   setPolicy(s.db, group, { groupTrigger: "needs_answer" });
   assert.equal(s.create.execute({ ...s.base, conversation: group, text: "dạ", inResponseTo: message(s.db, "8000000000102") }).triggerKind, "needs_answer");
@@ -104,7 +106,7 @@ test("send modes (ADR-0007 §6): a group needs in_response_to; mention_only take
   // Cho phép still allows a draft
   setPolicy(s.db, friend, { mode: "auto_send" });
   assert.equal(s.create.execute({ ...s.base, conversation: friend, text: "ok" }).status, "pending");
-  assert.deepEqual(s.db.prepare("SELECT trigger_kind FROM drafts ORDER BY id").all().map((r) => (r as { trigger_kind: string }).trigger_kind), ["direct", "mention", "needs_answer", "direct"]);
+  assert.deepEqual(s.db.prepare("SELECT trigger_kind FROM drafts ORDER BY id").all().map((r) => (r as { trigger_kind: string }).trigger_kind), ["direct", "mention", "mention", "needs_answer", "direct"]);
 });
 
 test("at most 3 pending drafts per conversation and 60 new drafts per hour; an expired draft frees its place and reads as expired", async () => {
