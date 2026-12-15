@@ -37,6 +37,8 @@ export interface InstanceStatus {
   last_sync_finished_at?: number | null;
   webhook?: {
     is_configured?: boolean;
+    /** targets that are on */
+    target_count?: number;
     pending_delivery_count?: number;
     failed_delivery_count?: number;
   };

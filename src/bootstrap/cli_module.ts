@@ -18,7 +18,7 @@ import { MessageSearchHandler } from "../domains/messaging/messages/index.ts";
 import { AllowlistHandler, ImportAllowlistUseCase, SendSettingsHandler } from "../domains/messaging/outbound/index.ts";
 import { SendPolicyHandler } from "../domains/messaging/send_policies/index.ts";
 import { DiscardBlockedDraftsUseCase } from "../domains/messaging/drafts/index.ts";
-import { RunWebhookUseCase, WebhookHandler } from "../domains/notification/webhook/index.ts";
+import { PingTargetHandler, RunWebhookUseCase, WebhookHandler } from "../domains/notification/webhook/index.ts";
 import { StatsHandler } from "../domains/reporting/stats/index.ts";
 import { AccountSyncHandler, type PhoneSyncByDaemon } from "../domains/sync/account_sync/index.ts";
 import { RunPhoneSyncByDaemonUseCase } from "../domains/sync/phone_sync_requests/index.ts";
@@ -288,7 +288,7 @@ function buildProgram(deps: CliDeps = defaultDeps): Command {
   });
   AccountSyncHandler.register(program, deps, phoneSyncByDaemon(deps));
   // `listen` runs the webhook beside its listener; wired here so sync never imports notification (ADR-0004)
-  const webhookCompanion: ListenerCompanionFactory = (db, config, log) => RunWebhookUseCase.create(db, config.notify, config.instance.name, log);
+  const webhookCompanion: ListenerCompanionFactory = (db, config, log) => new RunWebhookUseCase(db, config.notify, config.instance.name, log);
   ListenerHandler.register(program, deps, webhookCompanion);
   StatsHandler.register(program, deps);
   ExportHandler.register(program, deps);
@@ -300,6 +300,7 @@ function buildProgram(deps: CliDeps = defaultDeps): Command {
     onBlocked: (db, key) => DiscardBlockedDraftsUseCase.execute(db, key),
   });
   WebhookHandler.register(program, deps);
+  PingTargetHandler.register(program, deps);
   InstanceModule.register(program, deps);
   UiModule.register(program, deps);
   AgentAppModule.register(program, deps);

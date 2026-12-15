@@ -72,8 +72,8 @@ export interface ListenerCompanion {
   stop(opts: { hold?: AbortSignal }): Promise<void>;
 }
 
-/** Builds the companion for one run; null when it is turned off (e.g. no notify.webhook_url). */
-export type ListenerCompanionFactory = (db: Db, config: ResolvedConfig, log: Logger) => ListenerCompanion | null;
+/** Builds the companion for one run. */
+export type ListenerCompanionFactory = (db: Db, config: ResolvedConfig, log: Logger) => ListenerCompanion;
 
 /** `lease_lost`: another process took the lease over after ours went stale (e.g. the Mac slept). */
 export type ListenerStopReason = "signal" | "duplicate_connection" | "gave_up" | "manual" | "lease_lost";

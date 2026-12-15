@@ -56,5 +56,16 @@ export interface NotificationSource {
   account_zalo_uid: string | null;
 }
 
+/** `zalo.test`: "Gửi thử" on the page or `ping-targets test`; sent at once, never queued. */
+export interface TestNotification extends NotificationSource {
+  event: "zalo.test";
+  subject: "zalo:test";
+  is_test: true;
+  /** says in words that nothing happened on Zalo, for a bot that reads the body */
+  message: string;
+  sent_at: string;
+  delivery_id: string;
+}
+
 /** The JSON body POSTed to the webhook. */
 export type SentWebhookNotification = WebhookNotification & NotificationSource;

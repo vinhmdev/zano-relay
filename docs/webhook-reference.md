@@ -6,7 +6,7 @@ Khoá cấu hình, header và body của webhook. Cách bật: [Báo tin mới q
 
 | Khoá | Mặc định | Ý nghĩa |
 |---|---|---|
-| `notify.webhook_url` | `""` (tắt) | URL nhận POST. Chỉ đặt trong `config.yaml` |
+| `notify.webhook_url` | `""` | Cách đặt cũ, chỉ được đọc khi chưa có `webhook_targets.json`. Nơi nhận nay đặt ở [phần Báo tin](webhook.md#thêm-nơi-nhận) |
 | `notify.include_self` | `false` | Báo cả tin do chính tài khoản gửi từ thiết bị khác (điện thoại, Zalo PC) |
 | `notify.debounce_seconds` | `20` (5 đến 600) | Hội thoại yên bấy nhiêu giây thì gửi; chờ tối đa gấp đôi kể từ tin đầu |
 | `notify.conversations` | `all` | `all`, hoặc danh sách `zalo_thread_id` (chỉ chữ số, lấy từ `list_conversations`; không nhận tên) |
@@ -20,7 +20,7 @@ Mỗi lần gửi là một `POST` với `content-type: application/json`. Bên 
 
 | Header | Giá trị |
 |---|---|
-| `x-zano-relay-event` | Tên sự kiện: `zalo.messages` hoặc `zalo.session_lost` |
+| `x-zano-relay-event` | Tên sự kiện: `zalo.messages`, `zalo.session_lost` hoặc `zalo.test` |
 | `x-zano-relay-delivery` | Bằng `delivery_id` trong body |
 | `X-Zano-Relay-Instance` | Tên instance gửi |
 | `X-Zano-Relay-Account` | Zalo uid của tài khoản. Không có khi chưa biết |
@@ -62,6 +62,24 @@ Sự kiện `zalo.session_lost`:
   "reason": "kicked",
   "at": { "iso": "2026-12-09T17:16:32.534+07:00", "epoch_ms": 1796811392534 },
   "delivery_id": "zalo.session_lost:1",
+  "instance": "default",
+  "account_zalo_uid": "7001000000000000001"
+}
+```
+
+## Body tin thử
+
+Sự kiện `zalo.test`, gửi khi bấm **Gửi thử** hoặc chạy `ping-targets test`. Tin thử gửi ngay một lần, không qua hàng chờ,
+không gửi lại:
+
+```json
+{
+  "event": "zalo.test",
+  "subject": "zalo:test",
+  "is_test": true,
+  "message": "Tin thử từ Zano-relay: không có tin nhắn Zalo nào, không cần làm gì.",
+  "sent_at": "2026-12-15T09:30:00.000+07:00",
+  "delivery_id": "zalo.test:t-1a2b3c4d:1797301800000",
   "instance": "default",
   "account_zalo_uid": "7001000000000000001"
 }

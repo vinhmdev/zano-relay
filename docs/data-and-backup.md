@@ -14,7 +14,8 @@ Zano-relay chỉ lưu dữ liệu trên máy này. Trang này liệt kê các t�
 | `THƯ-MỤC-DỮ-LIỆU/qr.png` | Mã QR lần đăng nhập gần nhất | 0600 |
 | `THƯ-MỤC-DỮ-LIỆU/media/` | Tệp đính kèm đã tải. Đổi chỗ bằng `media.dir` | Thư mục 0700, tệp 0600 |
 | `THƯ-MỤC-DỮ-LIỆU/instance.json` | Chỉ có ở instance có tên: tên instance sở hữu thư mục | 0600 |
-| `~/.config/zano-relay/config.yaml` | Cấu hình: gửi tin, token HTTP, URL webhook. Zano-relay từ chối đọc nếu người khác đọc được tệp | 0600 |
+| `~/.config/zano-relay/config.yaml` | Cấu hình: gửi tin, token HTTP. Zano-relay từ chối đọc nếu người khác đọc được tệp | 0600 |
+| `~/.config/zano-relay/webhook_targets.json` | Nơi nhận báo tin, kèm địa chỉ bí mật. Zano-relay không tạo bản sao của tệp này | 0600 |
 | `~/Library/LaunchAgents/local.zano-relay.daemon.plist` | Tiến trình nghe tin nền | 0600 |
 | `~/Library/Application Support/zano-relay/runtime/` | Bản chép Zano-relay mà tiến trình nghe tin nền chạy | Như gói cài |
 | `~/Library/Logs/zano-relay/daemon.log` | Log của tiến trình nghe tin nền, đã che cookie, token, URL webhook | 0600, thư mục 0700 |

@@ -242,7 +242,7 @@ export function InstanceStatusScreen({ instance, instanceApi, onOpenLogin, onOpe
         <div class="card">
           <h3 class="card__title">Báo tin (webhook)</h3>
           <dl class="facts">
-            <Fact label="Nơi nhận">{webhook?.is_configured === true ? "Đã có" : "Chưa có"}</Fact>
+            <Fact label="Nơi nhận đang bật">{webhook?.target_count ?? 0}</Fact>
             <Fact label="Đang chờ gửi">{webhook?.pending_delivery_count ?? 0}</Fact>
             <Fact label="Gửi lỗi">
               <span class={(webhook?.failed_delivery_count ?? 0) > 0 ? "text-bad" : ""}>{webhook?.failed_delivery_count ?? 0}</span>

@@ -6,17 +6,31 @@ import { SessionIncidentRepository } from "../adapters/session_incident_reposito
 import { WebhookDeliveryRepository } from "../adapters/webhook_delivery_repository.ts";
 import type { WebhookStatus } from "../models/webhook_status_model.ts";
 import type { NotifySettings } from "../models/notify_settings_model.ts";
+import { PingTargetError, type PingTargetView } from "../models/ping_target_model.ts";
 import type { SessionLostReason } from "../../../identity/session/index.ts";
 import { NotificationRuleService } from "../services/notification_rule_service.ts";
+import { ManagePingTargetsUseCase } from "./manage_ping_targets_usecase.ts";
 
-/** The outbox, open batches and any open session incident. Read-only: any process may call it. */
+/** The targets for a status view: a broken file is reported, never thrown. */
+function readTargets(db: Db, settings: NotifySettings): { targets: PingTargetView[]; targetsProblem: string | null } {
+  try {
+    return { targets: new ManagePingTargetsUseCase(db, settings).list().items, targetsProblem: null };
+  } catch (err) {
+    if (!(err instanceof PingTargetError)) throw err;
+    return { targets: [], targetsProblem: err.message };
+  }
+}
+
+/** The targets, the outbox, open batches and any open session incident. Read-only: any process may call it. */
 function execute(db: Db, settings: NotifySettings): WebhookStatus {
   const deliveries = new WebhookDeliveryRepository(db);
   const pending = deliveries.pendingTimes();
   const problem = deliveries.lastProblem();
+  const { targets, targetsProblem } = readTargets(db, settings);
   return {
-    enabled: settings.webhookUrl !== null,
-    maskedUrl: settings.webhookUrl ? SecretRedactionService.maskUrl(settings.webhookUrl) : null,
+    enabled: targets.some((t) => t.isEnabled),
+    targets,
+    targetsProblem,
     deliveries: deliveries.countByStatus(),
     oldestPendingAt: pending.oldestCreatedAt,
     nextAttemptAt: pending.nextAttemptAt,
@@ -40,7 +54,12 @@ function describe(s: WebhookStatus, settings: NotifySettings, instance: string):
   const { timestamp } = ToolResultService;
   return {
     enabled: s.enabled,
-    url: s.maskedUrl,
+    /** the first target that is on; every target is in `targets` */
+    url: s.targets.find((t) => t.isEnabled)?.urlMasked ?? null,
+    targets: s.targets.map((t) => ({
+      id: t.targetId, kind: t.kind, label: t.label, url: t.urlMasked, events: t.events, enabled: t.isEnabled, pending: t.pendingDeliveryCount, failed: t.failedDeliveryCount,
+    })),
+    ...(s.targetsProblem ? { targets_problem: s.targetsProblem } : {}),
     include_self: settings.includeSelf,
     debounce_seconds: settings.debounceMs / 1000,
     max_wait_seconds: settings.maxWaitMs / 1000,

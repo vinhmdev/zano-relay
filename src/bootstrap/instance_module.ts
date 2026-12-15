@@ -340,7 +340,7 @@ function register(program: Command, cli: CliDeps): void {
         "Tiếp theo:",
         `  ${ProductNameConfig.cliCommand("web", named)}   # đăng nhập: quét QR bằng điện thoại của tài khoản này`,
         "  Trên macOS, đăng nhập xong thì trang tự cài và bật tiến trình nghe tin nền cho instance này.",
-        `  (webhook: sửa notify.webhook_url trong ${res.layout.configFile})`,
+        `  ${ProductNameConfig.cliCommand("ping-targets add --label TÊN", named)}   # thêm nơi nhận báo tin (hoặc thêm trên trang)`,
         `  ${ProductNameConfig.cliCommand("instance status", named)}   # kiểm trạng thái`,
       ].join("\n"));
     });

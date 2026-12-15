@@ -990,6 +990,9 @@ paths:
                     description: shown as disabled cards
                     items: { type: string, enum: [claude_code_channel, api_key_runner] }
         "403": { $ref: "#/components/responses/Error" }
+        "409":
+          $ref: "#/components/responses/Error"
+          description: "`unparseable_file`: webhook_targets.json is broken or readable by others; nothing is overwritten"
     post:
       tags: [ping-targets]
       summary: Add a target (at most 20 per instance); the URL is stored only in webhook_targets.json (0600)
@@ -1005,6 +1008,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PingTarget" }
         "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
 
   /instances/{instance}/ping-targets/{target_id}:
@@ -1721,6 +1725,7 @@ components:
       additionalProperties: false
       properties:
         version: { type: integer }
+        kind: { type: string, enum: [orca, n8n, custom] }
         label: { type: string, minLength: 1, maxLength: 60 }
         url: { type: string, format: uri, maxLength: 2048, description: "only when replacing the URL" }
         events: { type: array, minItems: 1, items: { $ref: "#/components/schemas/PingEvent" } }

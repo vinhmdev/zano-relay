@@ -9,6 +9,18 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 
 - **Nhật ký gửi** trong mục **Nháp** của trang cấu hình: mọi lần gửi với giờ, hội thoại, việc đã làm, ai gửi, kết quả và
   lý do, mới nhất trước; lọc theo việc, kết quả, người gửi và hội thoại; mở được nháp của lần gửi đó.
+- Phần **Báo tin** trong mục **Kết nối**: thêm, sửa, bật, tắt, xoá và gửi thử nhiều nơi nhận báo tin (Orca, n8n, nơi khác)
+  ngay trên trang, có hiệu lực ngay. Nơi nhận bị lỗi hay chậm không cản nơi khác. Lệnh tương ứng:
+  `npx github:vinhmdev/zano-relay ping-targets list|add|edit|on|off|delete|test`. Xem
+  [Báo tin mới qua webhook](docs/webhook.md).
+
+### Đổi
+
+- `notify.webhook_url` trong `config.yaml` tự chuyển thành một nơi nhận ở lần nghe tin kế tiếp, lưu ở
+  `webhook_targets.json` (quyền 0600). Từ đó khoá này không còn được đọc; sửa nơi nhận trên trang hoặc bằng lệnh.
+- `webhook status` và công cụ MCP `get_sync_status` liệt kê từng nơi nhận; địa chỉ che thành `https://HOST/…` kèm bốn ký
+  tự cuối.
+- Mất phiên Zalo được ghi lại và hiện trên trang cả khi chưa đặt nơi nhận báo tin nào.
 
 ## [0.1.1] - 2026-12-14
 

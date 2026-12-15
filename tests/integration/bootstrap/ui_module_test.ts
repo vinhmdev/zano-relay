@@ -812,7 +812,7 @@ test("status, sync runs, phone sync queued for the daemon, ping targets and agen
 
     const pings = await s.api("GET", "/instances/default/ping-targets", undefined);
     assert.equal(pings.json?.items?.[0]?.url_masked, "https://hooks.example.com/…abcd");
-    assert.equal(pings.json?.is_read_only, true);
+    assert.equal(pings.json?.is_import_pending, true);
 
     fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ mcpServers: { "zano-relay": { type: "stdio", command: "npx", args: ["-y", "github:vinhmdev/zano-relay", "--instance", "default", "mcp"], env: {} } } }));
     const apps = await s.api("GET", "/agent-apps", undefined);

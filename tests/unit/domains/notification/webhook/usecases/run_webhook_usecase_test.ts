@@ -1,5 +1,6 @@
 import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { DatabaseAdapter, type Db } from "../../../../../../src/core/database/database_adapter.ts";
 import { MigrationAdapter } from "../../../../../../src/core/database/migration_adapter.ts";
@@ -9,6 +10,7 @@ import { SaveAccountUseCase } from "../../../../../../src/domains/identity/accou
 import { MessageMapper } from "../../../../../../src/domains/messaging/messages/index.ts";
 import { CloudThreadRepository } from "../../../../../../src/domains/messaging/outbound/index.ts";
 import type { NotifySettings } from "../../../../../../src/domains/notification/webhook/models/notify_settings_model.ts";
+import { ManagePingTargetsUseCase } from "../../../../../../src/domains/notification/webhook/usecases/manage_ping_targets_usecase.ts";
 import { GetWebhookStatusUseCase } from "../../../../../../src/domains/notification/webhook/usecases/get_webhook_status_usecase.ts";
 import { RunWebhookUseCase, type WebhookRunDeps } from "../../../../../../src/domains/notification/webhook/usecases/run_webhook_usecase.ts";
 import type { FetchLike } from "../../../../../../src/domains/notification/webhook/adapters/webhook_http_adapter.ts";
@@ -26,6 +28,11 @@ after(() => {
 });
 
 type ZaloMsg = Parameters<typeof MessageMapper.fromZaloMessage>[0];
+
+/** Each setup gets its own webhook_targets.json; the first start imports `url` into it. */
+const targetsDir = tempDir();
+let setups = 0;
+after(() => targetsDir.cleanup());
 
 function setup(url: string, over: Partial<NotifySettings> = {}, dbIn?: Db, deps: WebhookRunDeps = {}, instance = "default") {
   const db = dbIn ?? memoryDb();
@@ -45,11 +52,10 @@ function setup(url: string, over: Partial<NotifySettings> = {}, dbIn?: Db, deps:
     allLogs.push(l);
   });
   const settings: NotifySettings = {
-    webhookUrl: url, includeSelf: false, debounceMs: 20_000, maxWaitMs: 40_000, conversations: "all",
+    targetsFile: path.join(targetsDir.dir, `targets-${++setups}.json`), webhookUrl: url, includeSelf: false, debounceMs: 20_000, maxWaitMs: 40_000, conversations: "all",
     timeoutMs: 2_000, maxAttempts: 20, maxAgeMs: 24 * 3_600_000, ...over,
   };
-  const webhook = RunWebhookUseCase.create(db, settings, instance, log, { now, random: () => 0.999999, pollMs: 5, sleep, ...deps });
-  assert.ok(webhook);
+  const webhook = new RunWebhookUseCase(db, settings, instance, log, { now, random: () => 0.999999, pollMs: 5, sleep, ...deps });
   const ingest = new IngestPayloadUseCase(db, accountId, now, { onNewMessages: webhook.hooks.onNewMessages });
   const feed = (m: ZaloMsg, source: "listen" | "old_messages" | "cloud_history" = "listen") => ingest.message(MessageMapper.fromZaloMessage(m, source, OWN_ID));
   const feedBatch = (ms: ZaloMsg[], source: "listen" | "old_messages") => ingest.messagesBatch(ms.map((m) => MessageMapper.fromZaloMessage(m, source, OWN_ID)));
@@ -61,8 +67,8 @@ function setup(url: string, over: Partial<NotifySettings> = {}, dbIn?: Db, deps:
 
 /** A pending zalo.messages row, as an earlier run would leave it. */
 function pendingMessagesRow(db: Db, n: number, at: number): void {
-  db.prepare(`INSERT INTO webhook_deliveries (delivery_id, event, payload_json, status, next_attempt_at, created_at, updated_at)
-    VALUES (?, 'zalo.messages', '{}', 'pending', 0, ?, ?)`).run(`zalo.messages:0:${n}-${n}`, at, at);
+  db.prepare(`INSERT INTO webhook_deliveries (delivery_id, target_id, event, payload_json, status, next_attempt_at, created_at, updated_at)
+    VALUES (?, 'config', 'zalo.messages', '{}', 'pending', 0, ?, ?)`).run(`zalo.messages:0:${n}-${n}`, at, at);
 }
 
 /** fetch that fails like a down network `failures` times, then answers 200. */
@@ -818,8 +824,8 @@ describe("fix round 1", () => {
       assert.equal(second.delivery().status, "cancelled");
 
       // belt and braces: a session_lost row whose incident is not the open one is cancelled when claimed
-      db.prepare(`INSERT INTO webhook_deliveries (delivery_id, event, payload_json, status, next_attempt_at, created_at, updated_at)
-        VALUES ('zalo.session_lost:77', 'zalo.session_lost', '{}', 'pending', 0, ?, ?)`).run(second.clock.t, second.clock.t);
+      db.prepare(`INSERT INTO webhook_deliveries (delivery_id, target_id, event, payload_json, status, next_attempt_at, created_at, updated_at)
+        VALUES ('zalo.session_lost:77', 'config', 'zalo.session_lost', '{}', 'pending', 0, ?, ?)`).run(second.clock.t, second.clock.t);
       await waitUntil("stale row cancelled", () => count(db, "webhook_deliveries", "delivery_id = 'zalo.session_lost:77' AND status = 'cancelled'") === 1);
       assert.equal(srv.received.length, 0);
       await second.webhook.stop();
@@ -882,7 +888,7 @@ test("status shows the outbox with the URL masked to scheme and host", async () 
     s.advance(21_000);
     await s.webhook.tick();
     const st = GetWebhookStatusUseCase.execute(s.db, s.settings);
-    assert.equal(st.maskedUrl, `http://127.0.0.1:${srv.port}/[REDACTED]`);
+    assert.deepEqual(st.targets.map((t) => [t.targetId, t.urlMasked, t.pendingDeliveryCount]), [["config", `http://127.0.0.1:${srv.port}/…cdef`, 1]]);
     assert.deepEqual(st.deliveries, { pending: 1, delivered: 0, failed: 0, cancelled: 0 });
     assert.equal(st.lastProblem?.lastHttpStatus, 503);
     const json = JSON.stringify(GetWebhookStatusUseCase.describe(st, s.settings, "default"));
@@ -909,8 +915,8 @@ describe("source instance and account (ADR-0005)", () => {
       assert.equal(msgs?.headers["x-zano-relay-account"], OWN_ID);
       // queued before instances existed (or by a database that could not tell the account): the fields are added on send
       const t = s.now();
-      s.db.prepare(`INSERT INTO webhook_deliveries (delivery_id, event, account_id, payload_json, status, next_attempt_at, created_at, updated_at)
-        VALUES ('zalo.messages:9:1-1', 'zalo.messages', NULL, '{"event":"zalo.messages","delivery_id":"zalo.messages:9:1-1"}', 'pending', 0, ?, ?)`).run(t, t);
+      s.db.prepare(`INSERT INTO webhook_deliveries (delivery_id, target_id, event, account_id, payload_json, status, next_attempt_at, created_at, updated_at)
+        VALUES ('zalo.messages:9:1-1', 'config', 'zalo.messages', NULL, '{"event":"zalo.messages","delivery_id":"zalo.messages:9:1-1"}', 'pending', 0, ?, ?)`).run(t, t);
       await s.webhook.tick();
       const old = srv.received.find((r) => r.body.delivery_id === "zalo.messages:9:1-1");
       assert.deepEqual(old?.body, { event: "zalo.messages", delivery_id: "zalo.messages:9:1-1", instance: "work", account_zalo_uid: null });
@@ -920,6 +926,137 @@ describe("source instance and account (ADR-0005)", () => {
       assert.equal(s.delivery("delivery_id = 'zalo.messages:9:1-1'").payload_json, '{"event":"zalo.messages","delivery_id":"zalo.messages:9:1-1"}');
     } finally {
       await s.webhook.stop();
+      await srv.close();
+    }
+  });
+});
+
+describe("several targets (ADR-0007 §10)", () => {
+  const add = (s: ReturnType<typeof setup>, label: string, url: string, events: Array<"zalo.messages" | "zalo.session_lost"> = ["zalo.messages", "zalo.session_lost"]) =>
+    new ManagePingTargetsUseCase(s.db, s.settings, s.now).add({ kind: "custom", label, url, events, isEnabled: true });
+  const rows = (db: Db) => db.prepare("SELECT target_id, status FROM webhook_deliveries ORDER BY id").all().map((r) => `${String(r.target_id)} ${String(r.status)}`);
+
+  test("each enabled target gets the same notification once; one that is down, refuses or hangs never holds the others", async () => {
+    const good = await startWebhookServer();
+    const slow = await startWebhookServer();
+    const refusing = await startWebhookServer();
+    const s = setup(good.url, { timeoutMs: 400 });
+    try {
+      const hanging = add(s, "Treo", slow.url.replace("cdef", "0002"));
+      const gone = add(s, "Từ chối", refusing.url.replace("cdef", "0003"));
+      const down = add(s, "Tắt máy", `http://127.0.0.1:${await closedPort()}/hooks/whk_S3CRETdown`);
+      slow.replies.push({ delayMs: 5_000 });
+      refusing.replies.push({ status: 404 });
+      s.feed(text(1, 1000));
+      s.advance(21_000);
+      const pass = s.webhook.tick();
+      await waitUntil("the good target", () => good.received.length === 1);
+      assert.equal(s.delivery(`target_id = '${hanging.targetId}'`).status, "pending", "the hanging one is still in flight");
+      await pass;
+      assert.deepEqual(rows(s.db), ["config delivered", `${hanging.targetId} pending`, `${gone.targetId} failed`, `${down.targetId} pending`]);
+      assert.equal(good.received[0]?.body.delivery_id, refusing.received[0]?.body.delivery_id, "receivers see one delivery_id");
+      assert.ok(s.logs.some((l) => /Webhook bỏ zalo\.messages:\S+ tới «Từ chối»: HTTP 404/.test(l)));
+
+      // while one target hangs, the next passes keep delivering to the others
+      slow.replies.push({ delayMs: 5_000 });
+      s.advance(60_000);
+      const hung = s.webhook.tick();
+      s.feed(text(2, 2000));
+      s.advance(21_000);
+      void s.webhook.tick();
+      await waitUntil("the second message at the good target", () => good.received.length === 2);
+      await hung;
+      await s.webhook.tick();
+    } finally {
+      await s.webhook.stop({ drainMs: 0 });
+      await Promise.all([good.close(), slow.close(), refusing.close()]);
+    }
+  });
+
+  test("a target gets only the events it asks for; one turned off or deleted has its waiting rows cancelled, and one added later is used at once", async () => {
+    const srv = await startWebhookServer();
+    const late = await startWebhookServer();
+    const s = setup(srv.url);
+    const manage = new ManagePingTargetsUseCase(s.db, s.settings, s.now);
+    try {
+      manage.update("config", 1, { events: ["zalo.session_lost"] });
+      s.feed(text(1, 1000));
+      s.advance(21_000);
+      await s.webhook.tick();
+      assert.equal(count(s.db, "webhook_deliveries"), 0, "no target wants new messages");
+      assert.equal(count(s.db, "notification_batches"), 0, "nothing is collected for nobody");
+
+      const second = add(s, "Thêm sau", late.url, ["zalo.messages"]);
+      s.feed(text(2, 2000));
+      s.advance(21_000);
+      late.replies.push({ status: 503 });
+      await s.webhook.tick();
+      assert.deepEqual(rows(s.db), [`${second.targetId} pending`]);
+      manage.update(second.targetId, second.version, { isEnabled: false });
+      assert.deepEqual(rows(s.db), [`${second.targetId} cancelled`]);
+
+      // a row left behind for a target that is gone is cancelled when claimed, never sent elsewhere
+      manage.remove(second.targetId, null);
+      const t = s.now();
+      s.db.prepare(`INSERT INTO webhook_deliveries (delivery_id, target_id, event, payload_json, status, next_attempt_at, created_at, updated_at)
+        VALUES ('zalo.messages:1:9-9', ?, 'zalo.messages', '{}', 'pending', 0, ?, ?)`).run(second.targetId, t, t);
+      await s.webhook.tick();
+      assert.deepEqual(rows(s.db), [`${second.targetId} cancelled`, `${second.targetId} cancelled`]);
+      assert.equal(srv.received.length, 0);
+      assert.equal(late.received.length, 1);
+    } finally {
+      await Promise.all([srv.close(), late.close()]);
+    }
+  });
+
+  test("a broken webhook_targets.json stops nothing that is queued: rows and batches wait, the log says why once, and they go out once it is fixed", async () => {
+    const srv = await startWebhookServer();
+    const s = setup(srv.url);
+    try {
+      new ManagePingTargetsUseCase(s.db, s.settings, s.now).importConfigUrl();
+      const good = fs.readFileSync(s.settings.targetsFile, "utf8");
+      fs.writeFileSync(s.settings.targetsFile, good.slice(0, 40), { mode: 0o600 });
+      s.feed(text(1, 1000));
+      s.advance(21_000);
+      await s.webhook.tick();
+      await s.webhook.tick();
+      assert.equal(srv.received.length, 0);
+      assert.equal(s.logs.filter((l) => /webhook_targets|targets-\d+\.json bị hỏng/.test(l)).length, 1);
+      fs.writeFileSync(s.settings.targetsFile, good, { mode: 0o600 });
+      await s.webhook.tick();
+      assert.equal(srv.received.length, 1);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  test("start() moves notify.webhook_url into the file once; a different URL in config.yaml later is ignored with a warning", async () => {
+    const srv = await startWebhookServer();
+    const s = setup(srv.url);
+    try {
+      s.webhook.start();
+      assert.equal(fs.statSync(s.settings.targetsFile).mode & 0o777, 0o600);
+      assert.ok(s.logs.some((l) => /đã chuyển notify\.webhook_url sang webhook_targets\.json/.test(l)));
+      const again = setup("https://hooks.example.com/whk_S3CRETother", { targetsFile: s.settings.targetsFile }, s.db);
+      again.webhook.start();
+      assert.ok(again.logs.some((l) => /WARN.*notify\.webhook_url trong config\.yaml không còn được đọc/.test(l)));
+      assert.deepEqual(new ManagePingTargetsUseCase(s.db, again.settings).list().items.map((t) => t.targetId), ["config"]);
+      await again.webhook.stop();
+      await s.webhook.stop();
+    } finally {
+      await srv.close();
+    }
+  });
+
+  test("a session loss is pushed to every target side by side; the one that is down keeps the process, the other is not held", async () => {
+    const srv = await startWebhookServer();
+    const s = setup(srv.url, { maxAttempts: 4 });
+    try {
+      const down = add(s, "Tắt máy", `http://127.0.0.1:${await closedPort()}/hooks/whk_S3CRETdown`);
+      await s.webhook.reportSessionLost("login_failed", { hold: new AbortController().signal });
+      assert.deepEqual(rows(s.db), ["config delivered", `${down.targetId} failed`]);
+      assert.equal(srv.received.length, 1);
+    } finally {
       await srv.close();
     }
   });

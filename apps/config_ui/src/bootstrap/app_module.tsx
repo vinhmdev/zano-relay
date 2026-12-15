@@ -1,5 +1,6 @@
 import { render } from "preact";
-import { useEffect, useMemo } from "preact/hooks";
+import type { ComponentChildren } from "preact";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import { signal } from "@preact/signals";
 import type { Signal } from "@preact/signals";
 import "./app_module.css";
@@ -80,6 +81,35 @@ interface AppState {
   instancesError: Signal<string | null>;
   selectedInstance: Signal<string | null>;
   selectedTab: Signal<ScreenTab>;
+}
+
+const CONNECTION_VIEWS = [
+  { view: "apps", label: "Ứng dụng agent" },
+  { view: "targets", label: "Báo tin" },
+] as const;
+
+/** The two halves of Kết nối, one at a time: a second row of choices instead of a seventh tab (360 px phones). */
+function ConnectionViews({ renderApps, renderTargets }: { renderApps: () => ComponentChildren; renderTargets: () => ComponentChildren }) {
+  const [view, setView] = useState<(typeof CONNECTION_VIEWS)[number]["view"]>("apps");
+  return (
+    <>
+      <div class="segmented" role="tablist" aria-label="Ứng dụng agent và báo tin">
+        {CONNECTION_VIEWS.map((item) => (
+          <button
+            key={item.view}
+            type="button"
+            role="tab"
+            aria-selected={view === item.view}
+            class={`segmented__item${view === item.view ? " segmented__item--on" : ""}`}
+            onClick={() => setView(item.view)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {view === "apps" ? renderApps() : renderTargets()}
+    </>
+  );
 }
 
 /**
@@ -261,8 +291,10 @@ export function AppModule({ fetchFn, storage }: AppModuleProps) {
         )}
         {instance !== null && tab === "connections" && (
           <div key={instance} class="screen">
-            <AgentAppScreen instance={instance} agentAppApi={wiring.agentAppApi} />
-            <PingTargetScreen instance={instance} pingTargetApi={wiring.pingTargetApi} />
+            <ConnectionViews
+              renderApps={() => <AgentAppScreen instance={instance} agentAppApi={wiring.agentAppApi} />}
+              renderTargets={() => <PingTargetScreen instance={instance} pingTargetApi={wiring.pingTargetApi} />}
+            />
           </div>
         )}
       </main>

@@ -1777,6 +1777,8 @@ export interface paths {
                     };
                 };
                 403: components["responses"]["Error"];
+                /** @description `unparseable_file`: webhook_targets.json is broken or readable by others; nothing is overwritten */
+                409: components["responses"]["Error"];
             };
         };
         put?: never;
@@ -1806,6 +1808,7 @@ export interface paths {
                     };
                 };
                 403: components["responses"]["Error"];
+                409: components["responses"]["Error"];
                 422: components["responses"]["Error"];
             };
         };
@@ -2510,6 +2513,8 @@ export interface components {
         };
         PingTargetUpdate: {
             version: number;
+            /** @enum {string} */
+            kind?: "orca" | "n8n" | "custom";
             label?: string;
             /**
              * Format: uri

@@ -45,7 +45,7 @@ src/
 | | `ingest` | Writing one mapped payload across the owning repositories | — | — |
 | | `account_sync` | Cloud pull (contacts, groups, members, group history), phone sync (any range, progress, paced id lookups: [ADR-0009](decisions/ADR-0009-phone-sync-range.md)), `sync_now`, the daemon's periodic sync | — | `sync`; MCP `get_sync_status`, `get_archive_coverage`, `sync_now`, `catch_up_messages`, `sync_from_phone` |
 | | `listener` | Realtime websocket, catch-up on every (re)connect, reconnects; run by `listen` or the daemon. `CheckListenerFreeUseCase` checks the lease before any login, so a busy listener exits 4 (or makes `daemon --launchd` wait) | — | `listen` |
-| **notification**: telling the owner's systems | `webhook` | Debounced per-conversation notifications of new messages and one notification per session loss, through a durable outbox, delivered only by the listener owner; every POST names its instance and account ([ADR-0004](decisions/ADR-0004-webhook-notifications.md), [ADR-0005](decisions/ADR-0005-named-instances-one-account-each.md)) | `notification_batches`, `webhook_deliveries`, `session_incidents` | `webhook status`; part of MCP `get_sync_status` |
+| **notification**: telling the owner's systems | `webhook` | Debounced per-conversation notifications of new messages and one notification per session loss, through a durable outbox, one row per ping target, delivered only by the listener owner; every POST names its instance and account; the ping targets and "Gửi thử" ([ADR-0007](decisions/ADR-0007-local-config-ui-and-send-policy.md) §10) ([ADR-0004](decisions/ADR-0004-webhook-notifications.md), [ADR-0005](decisions/ADR-0005-named-instances-one-account-each.md)) | `notification_batches`, `webhook_deliveries`, `session_incidents`; the file `webhook_targets.json` | `webhook status`, `ping-targets list\|add\|edit\|on\|off\|delete\|test`; config page `/instances/{i}/ping-targets`; part of MCP `get_sync_status` |
 | **reporting**: looking back | `stats` | Row counts, top conversations, recent runs | — | `stats`; MCP `get_stats` |
 
 Infrastructure tables do not belong to a domain:
@@ -60,7 +60,7 @@ The MCP server, the daemon and the config file are wired in `bootstrap/` and `sh
 `interface/<noun>_tool_handler.ts`. The config UI (the `web` command, [ADR-0007](decisions/ADR-0007-local-config-ui-and-send-policy.md))
 is wired the same way: `bootstrap/ui_module.ts` owns the HTTP server and its request checks (Host, Origin), each feature contributes its routes from
 `interface/<noun>_http_handler.ts` (`session`: login, logout and daemon restart; `account_sync`: sync runs;
-`phone_sync_requests`; `webhook`: ping targets, read-only; `outbound`: the send switch), and the route types live in `shared/ui/`. Agent-app
+`phone_sync_requests`; `webhook`: ping targets; `outbound`: the send switch), and the route types live in `shared/ui/`. Agent-app
 detection ("Kết nối MCP") is `bootstrap/agent_app_module.ts` (KV-07). The background listener (its LaunchAgent, the
 `GET/POST /instances/{i}/daemon…` routes and the hooks the login and logout call) is `bootstrap/daemon_launchd_module.ts`
 (KV-07, [ADR-0008](decisions/ADR-0008-background-listener-autostart.md)); the UI shows it with `sync/listener`. The page itself is a second unit,

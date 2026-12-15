@@ -1,11 +1,15 @@
 import type { SessionIncident } from "./session_incident_model.ts";
+import type { PingTargetView } from "./ping_target_model.ts";
 import type { WebhookDelivery, WebhookDeliveryStatus } from "./webhook_delivery_model.ts";
 
 /** What `webhook status` and MCP `get_sync_status` show. The URL is masked, errors are redacted. */
 export interface WebhookStatus {
+  /** at least one target is on */
   enabled: boolean;
-  /** `https://host/[REDACTED]`, or null when off */
-  maskedUrl: string | null;
+  /** every target, on or off, its URL masked */
+  targets: PingTargetView[];
+  /** why webhook_targets.json cannot be read; null when it can */
+  targetsProblem: string | null;
   deliveries: Record<WebhookDeliveryStatus, number>;
   oldestPendingAt: number | null;
   nextAttemptAt: number | null;

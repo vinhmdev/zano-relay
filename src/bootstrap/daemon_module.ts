@@ -20,7 +20,7 @@ import { AccountSyncBusyError, DEFAULT_PERIODIC_SYNC, PeriodicSyncUseCase, SyncN
 import { ServePhoneSyncRequestsUseCase, type PhoneSyncOutcome } from "../domains/sync/phone_sync_requests/index.ts";
 import { CheckListenerFreeUseCase, ListenerBlockedError, RunListenerUseCase, type ListenerSummary } from "../domains/sync/listener/index.ts";
 import { McpModule, type HttpHandle } from "./mcp_module.ts";
-import { PAGE_COMMAND, ProductNameConfig } from "../shared/config/product_name_config.ts";
+import { ProductNameConfig } from "../shared/config/product_name_config.ts";
 
 export interface DaemonOptions {
   db: Db;
@@ -132,20 +132,16 @@ const duration = (ms: number): string => (ms >= 60_000 ? `${Math.round(ms / 60_0
  * and push it. With `loginBackoff` (launchd) wait out the backoff before returning (SIGTERM ends it),
  * holding the notification meanwhile. The caller then rethrows: exit 1, launchd starts the daemon again.
  */
-async function loginUnavailable(o: DaemonOptions, webhook: RunWebhookUseCase | null): Promise<void> {
+async function loginUnavailable(o: DaemonOptions, webhook: RunWebhookUseCase): Promise<void> {
   const v = TrackLoginStreakUseCase.recordUnavailable(o.db, o.now);
   const pauseMs = o.loginBackoff ? v.backoffMs : 0;
   o.log.warn(`Lần thứ ${v.streak.failures} liên tiếp đăng nhập không tới được Zalo (lần đầu lúc ${new Date(v.streak.firstFailedAt).toISOString()}).`
     + (pauseMs > 0 ? ` Chờ ${duration(pauseMs)} rồi thoát (mã 1) để launchd chạy lại; dừng bằng SIGTERM.` : ""));
-  if (v.report && !webhook) {
-    o.log.error("Đăng nhập không tới được Zalo quá lâu (mất phiên: login_unavailable). Webhook tắt nên không báo đi đâu được; kiểm tra mạng, "
-      + `nếu mạng ổn mà vẫn lỗi: đăng nhập lại trên trang cấu hình (${PAGE_COMMAND}).`);
-  }
   const wait = new AbortController();
   const off = o.onStop(() => wait.abort());
   try {
     // without a wait the notification gets its quick attempts only; with one, it is retried until the wait ends
-    const report = v.report && webhook ? webhook.reportSessionLost("login_unavailable", pauseMs > 0 ? { hold: wait.signal } : {}) : Promise.resolve();
+    const report = v.report ? webhook.reportSessionLost("login_unavailable", pauseMs > 0 ? { hold: wait.signal } : {}) : Promise.resolve();
     if (pauseMs > 0) await waitOrStop(o, pauseMs, wait.signal);
     wait.abort();
     await report;
@@ -241,7 +237,7 @@ async function run(o: DaemonOptions): Promise<DaemonOutcome> {
   if (o.config.http.enabled) await McpModule.assertHttpPortFree(o.config);
 
   // the webhook lives in the listener owner only (ADR-0004); the preflight above just found the lease free
-  const webhook = RunWebhookUseCase.create(o.db, o.config.notify, o.config.instance.name, o.log, o.webhookDeps);
+  const webhook = new RunWebhookUseCase(o.db, o.config.notify, o.config.instance.name, o.log, o.webhookDeps);
   let client: ZaloClient;
   try {
     client = await o.connect();
@@ -253,7 +249,7 @@ async function run(o: DaemonOptions): Promise<DaemonOutcome> {
     // unreachable logins: Zalo answered.
     if (err instanceof SessionExpiredError) {
       TrackLoginStreakUseCase.end(o.db);
-      if (webhook) await holdUntilStopped(o, (hold) => webhook.reportSessionLost(err.reason, { hold }));
+      await holdUntilStopped(o, (hold) => webhook.reportSessionLost(err.reason, { hold }));
     }
     throw err;
   }
@@ -262,7 +258,7 @@ async function run(o: DaemonOptions): Promise<DaemonOutcome> {
   const onAttachmentsStored = autoDownloader(o);
   const listener = new RunListenerUseCase(o.db, client, o.log, {
     catchUp: o.config.listener.catchUp, maxReconnects: o.config.listener.maxReconnects, stableMs: o.config.listener.stableMs, holderKind: "daemon",
-  }, { ...o.listenerDeps, ...(onAttachmentsStored ? { onAttachmentsStored } : {}), ...(webhook ? webhook.hooks : {}) });
+  }, { ...o.listenerDeps, ...(onAttachmentsStored ? { onAttachmentsStored } : {}), ...webhook.hooks });
   const control: ListenerControl = { ownedHere: () => listener.ownsListener(), ready: () => listener.isReady(), requestCatchUp: () => listener.requestCatchUp() };
 
   const ctx = McpModule.createContext({
@@ -303,7 +299,7 @@ async function run(o: DaemonOptions): Promise<DaemonOutcome> {
       periodic?.start();
       phoneSyncs.start();
       cloudReview?.start();
-      webhook?.start();
+      webhook.start();
       o.onReady?.({ http, listener: control });
     }
     const summary = await done;
@@ -323,10 +319,8 @@ async function run(o: DaemonOptions): Promise<DaemonOutcome> {
     if (http) await http.close();
     // last batches go out before the process ends (bounded wait); after 3000 the session_lost
     // notification is pushed until it is out (QA D1), unless a stop signal arrives
-    if (webhook) {
-      if (lost) await holdUntilStopped(o, (hold) => webhook.stop({ hold }));
-      else await webhook.stop();
-    }
+    if (lost) await holdUntilStopped(o, (hold) => webhook.stop({ hold }));
+    else await webhook.stop();
   }
 }
 

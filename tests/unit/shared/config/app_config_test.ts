@@ -174,7 +174,7 @@ test("every config key named in the docs exists in the schema (review important 
 test("notify: off by default; settings resolved in ms; the URL is a secret registered for redaction", () => {
   const c = loadAppConfig({}, env());
   assert.deepEqual(c.notify, {
-    webhookUrl: null, includeSelf: false, debounceMs: 20_000, maxWaitMs: 40_000, conversations: "all",
+    targetsFile: path.join(home, ".config", "zano-relay", "webhook_targets.json"), webhookUrl: null, includeSelf: false, debounceMs: 20_000, maxWaitMs: 40_000, conversations: "all",
     timeoutMs: 10_000, maxAttempts: 20, maxAgeMs: 24 * 3_600_000,
   });
   const url = "https://orca.example.com/hooks/whk_CFGS3CRET0123456789";
@@ -303,7 +303,6 @@ test("the example config: unchanged for the default instance; a named one names 
   const def = exampleConfigYaml("/abs/data", tok);
   assert.equal(exampleConfigYaml("/abs/data", tok, { name: "default", isDefault: true, launchdLabel: "local.zano-relay.daemon", dataDir: "/d", port: 8765 }), def);
   assert.match(def, /^ {2}port: 8765$/m);
-  assert.match(def, /kickstart -k gui\/\$\(id -u\)\/local\.zano-relay\.daemon\)/);
   assert.doesNotMatch(def, /Instance "/);
 
   const named = exampleConfigYaml("/abs/work", tok, { name: "work", isDefault: false, launchdLabel: "local.zano-relay.work", dataDir: "/abs/work", port: 8766 });
@@ -311,7 +310,7 @@ test("the example config: unchanged for the default instance; a named one names 
   // the header names the commands an npx user has (instance create writes it), never a make target
   assert.match(named, /^# Lệnh cho instance này: thêm --instance work \(hoặc ZANO_RELAY_INSTANCE=work\)\.$/m);
   assert.doesNotMatch(named, /\bmake\b/);
-  assert.match(named, /kickstart -k gui\/\$\(id -u\)\/local\.zano-relay\.work\)/);
+  assert.match(named, /nhãn launchd local\.zano-relay\.work riêng/);
   const parsed = YAML.parse(named) as { data_dir: string; http: { port: number; enabled: boolean }; send: { enabled: boolean }; notify: { webhook_url: string } };
   assert.equal(parsed.data_dir, "/abs/work");
   assert.equal(parsed.http.port, 8766);

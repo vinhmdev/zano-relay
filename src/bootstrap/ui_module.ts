@@ -193,7 +193,7 @@ async function instanceStatus(ctx: UiInstanceContext, o: UiServerOptions): Promi
     },
     last_sync_finished_at: sync.lastSyncFinishedAt,
     webhook: {
-      is_configured: webhook.enabled, url_masked: webhook.enabled && ctx.config.notify.webhookUrl ? SecretRedactionService.maskUrlWithTail(ctx.config.notify.webhookUrl) : null,
+      is_configured: webhook.enabled, url_masked: webhook.targets.find((t) => t.isEnabled)?.urlMasked ?? null, target_count: webhook.targets.filter((t) => t.isEnabled).length,
       pending_delivery_count: webhook.deliveries.pending, failed_delivery_count: webhook.deliveries.failed, last_delivered_at: webhook.lastDeliveredAt,
     },
     // config.yaml as it is now: the send switch can change while this page runs (ADR-0010)

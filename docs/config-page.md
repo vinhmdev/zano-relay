@@ -192,8 +192,8 @@ Mục **Kết nối** có hai phần:
   ```
 
   Thay `ỨNG-DỤNG` bằng tên ứng dụng hiện trên trang.
-- **Báo tin (webhook)**: các nơi nhận báo tin đang đặt; địa chỉ đã che nằm trong **Chi tiết nơi nhận** của từng thẻ. Cách
-  đặt: [Báo tin mới qua webhook](webhook.md).
+- **Báo tin**: các nơi được gọi khi có tin mới hay mất đăng nhập. Thêm, sửa, bật, tắt, xoá và gửi thử ngay ở đây; địa
+  chỉ đã che nằm trong **Chi tiết nơi nhận** của từng thẻ. Cách làm: [Báo tin mới qua webhook](webhook.md).
 
 Hai phần này hiện chỉ để xem. Muốn đổi thì sửa `config.yaml` hoặc tệp cấu hình của ứng dụng agent.
 

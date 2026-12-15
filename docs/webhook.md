@@ -1,75 +1,90 @@
 # Báo tin mới qua webhook
 
-Trang này nói cách cho tiến trình nghe tin nền gửi một JSON ngắn (POST) tới một URL khi có tin mới trong một hội thoại,
-hoặc khi mất phiên Zalo, ví dụ tới một automation có trigger webhook của Orca. Body không có nội dung tin; bên nhận đọc
-tin qua MCP, bằng `get_messages` với `conversation_id` trong body.
+Trang này nói cách để Zano-relay gửi một JSON ngắn (POST) tới một hay nhiều địa chỉ khi có tin mới trong một hội thoại,
+hoặc khi mất phiên Zalo. Nơi nhận thường là một automation có trigger webhook của Orca hay một luồng n8n. Body không có
+nội dung tin; bên nhận đọc tin qua MCP, bằng `get_messages` với `conversation_id` trong body.
 
 Khoá cấu hình, header và body: [Tra cứu webhook](webhook-reference.md). Tin nào được báo, cách gửi lại và cách báo mất
 phiên: [Cách webhook gửi thông báo](webhook-delivery.md).
 
-## Bật webhook
+## Thêm nơi nhận
 
-URL webhook là bí mật: ai có URL là kích được automation. Chỉ đặt URL trong tệp cấu hình. Không dán URL vào lệnh shell,
-biến môi trường hay khung chat; Zano-relay cố ý không có tuỳ chọn dòng lệnh hay biến môi trường cho URL này.
+Địa chỉ nhận (URL webhook) là bí mật: ai có địa chỉ là kích được automation. Không dán địa chỉ vào lệnh shell, biến môi
+trường hay khung chat.
 
-1. Trong Orca, mở automation có trigger webhook, bấm **Copy URL**.
-2. Mở `~/.config/zano-relay/config.yaml` bằng trình soạn thảo, ví dụ `open -e ~/.config/zano-relay/config.yaml`.
-   Instance có tên: `~/.config/zano-relay/instances/TÊN/config.yaml`.
-3. Tìm mục `notify:` và dán URL giữa hai dấu nháy. Tệp cấu hình cũ chưa có mục này thì thêm vào cuối tệp:
+1. Trong Orca, mở automation có trigger webhook, bấm **Copy URL**. Với n8n, mở node Webhook (phương thức POST) và chép
+   Production URL.
+2. Mở [trang cấu hình](config-page.md), vào mục **Kết nối**, chọn **Báo tin**, bấm **Thêm nơi nhận**.
+3. Chọn loại nơi nhận, đặt tên, dán địa chỉ, chọn báo khi có tin mới, khi mất đăng nhập Zalo hay cả hai. Bấm **Lưu**.
+4. Bấm **Gửi thử** trên thẻ vừa thêm, rồi xác nhận. Thẻ ghi kết quả ở dòng **Lần thử gần nhất**.
 
-   ```yaml
-   notify:
-     webhook_url: "https://URL-VỪA-COPY"
-     include_self: false
-     debounce_seconds: 20
-     conversations: all
-   ```
+> [!WARNING]
+> Gửi thử tới Orca chạy bot thật một lần. Body của tin thử có `event` là `zalo.test` và `is_test` là `true`.
 
-4. Lưu tệp. Quyền tệp phải giữ là 0600: `ls -l ~/.config/zano-relay/config.yaml` in ra `-rw-------`. Zano-relay từ
-   chối đọc tệp cấu hình mà người khác đọc được.
-5. Khởi động lại tiến trình nghe tin nền để nhận cấu hình mới:
+Mỗi tài khoản có tối đa 20 nơi nhận. Nơi nhận bị lỗi hay chậm không cản nơi khác. Thay đổi có hiệu lực ngay với tiến
+trình nghe tin nền đang chạy.
 
-   ```bash
-   launchctl kickstart -k gui/$(id -u)/local.zano-relay.daemon
-   ```
+Zano-relay chỉ nhận địa chỉ `https://`, hoặc `http://` tới `127.0.0.1`, `[::1]`, `localhost` để thử trên máy. Lưu xong,
+trang, log và mọi lệnh chỉ hiện địa chỉ đã che, dạng `https://HOST/…` kèm bốn ký tự cuối. Địa chỉ nằm trong
+`webhook_targets.json` cạnh `config.yaml` (quyền 0600), không có trong cơ sở dữ liệu, và Zano-relay không tạo bản sao
+nào của tệp này.
 
-   Instance có tên thì thay nhãn bằng `local.zano-relay.TÊN`.
-6. Kiểm:
+## Sửa, tắt, xoá nơi nhận
 
-   ```bash
-   npx github:vinhmdev/zano-relay webhook status
-   ```
+Trên mỗi thẻ ở phần **Báo tin**:
 
-   Lệnh in `Webhook: BẬT → https://HOST/[REDACTED]`. Log của tiến trình nền có dòng
-   `Webhook bật: https://HOST/[REDACTED], gom tin 20s (tối đa 40s), mọi hội thoại.`
+- Công tắc bật hoặc tắt nơi nhận. Tắt thì các báo tin đang chờ gửi tới đó bị huỷ.
+- **Sửa** đổi tên, loại, việc cần báo. Muốn đổi địa chỉ thì dán địa chỉ mới; để trống là giữ địa chỉ cũ.
+- **Xoá** bỏ nơi nhận và huỷ các báo tin đang chờ gửi tới đó.
 
-Zano-relay chỉ nhận URL `https://`, hoặc `http://` tới `127.0.0.1`, `[::1]`, `localhost` để thử trên máy. Giá trị khác
-là lỗi cấu hình, và thông báo lỗi không in URL. Ở mọi nơi hiển thị (log, `webhook status`, `get_sync_status`, thông báo
-lỗi), URL bị che thành `https://HOST/[REDACTED]`. Cơ sở dữ liệu không lưu URL.
+## Dùng lệnh thay cho trang
+
+Lệnh `add` và `edit --url` hỏi địa chỉ và không hiện chữ vừa dán ra màn hình. Thay `TÊN` bằng tên nơi nhận, `ID` bằng mã mà
+lệnh `list` in ở đầu dòng:
+
+```bash
+npx github:vinhmdev/zano-relay ping-targets list
+npx github:vinhmdev/zano-relay ping-targets add --kind orca --label "TÊN"
+npx github:vinhmdev/zano-relay ping-targets edit ID --events tin-moi,mat-phien
+npx github:vinhmdev/zano-relay ping-targets edit ID --url
+npx github:vinhmdev/zano-relay ping-targets off ID
+npx github:vinhmdev/zano-relay ping-targets on ID
+npx github:vinhmdev/zano-relay ping-targets test ID
+npx github:vinhmdev/zano-relay ping-targets delete ID
+```
+
+`--kind` nhận `orca`, `n8n` hoặc `custom`. Gửi thử tới nơi nhận loại `orca` phải thêm `--yes`, vì bot sẽ chạy thật.
+
+## Khi đã đặt `notify.webhook_url` từ bản trước
+
+Không phải làm gì. Trang hiện địa chỉ đó thành nơi nhận **Webhook trong config.yaml**. Lần nghe tin kế tiếp, hoặc lần
+sửa đầu tiên trên trang, Zano-relay chuyển nó sang `webhook_targets.json`. Từ đó khoá `notify.webhook_url` không còn được đọc: sửa ở phần
+**Báo tin**, không sửa trong `config.yaml`.
 
 ## Chỉ báo vài hội thoại
 
 Đặt `notify.conversations` là danh sách `zalo_thread_id` (chỉ chữ số, lấy từ `list_conversations`; không nhận tên), rồi
-khởi động lại tiến trình nghe tin nền như bước 5 ở trên:
+khởi động lại tiến trình nghe tin nền:
 
 ```yaml
 notify:
-  webhook_url: "https://URL-VỪA-COPY"
   conversations:
     - "4001000000000000501"
     - "7001000000000000101"
 ```
 
+```bash
+launchctl kickstart -k gui/$(id -u)/local.zano-relay.daemon
+```
+
+Instance có tên thì thay nhãn bằng `local.zano-relay.TÊN`. Danh sách này áp dụng cho mọi nơi nhận.
+
 Chế độ gửi của từng hội thoại cũng lọc thông báo: hội thoại Chặn hay Ẩn khỏi agent không được báo, và nhóm mặc định
 chỉ được báo khi có người tag chủ tài khoản. Xem [Cách webhook gửi thông báo](webhook-delivery.md#tin-nào-được-báo).
 
-## Tắt webhook
-
-Đặt `webhook_url: ""` rồi khởi động lại tiến trình nghe tin nền.
-
 ## Xem trạng thái và xử lý sự cố
 
-Lệnh dưới in trạng thái bật hay tắt, URL đã che, số thông báo chờ, đã gửi, bị bỏ, bị huỷ, lỗi gần nhất, loạt tin đang
+Lệnh dưới in từng nơi nhận với địa chỉ đã che, số thông báo chờ, đã gửi, bị bỏ, bị huỷ, lỗi gần nhất, loạt tin đang
 gom và sự cố mất phiên. `--json` có thêm `session_incident.is_session_lost` và `session_incident.advice`. Agent xem cùng
 thông tin trong `get_sync_status`, mục `webhook`.
 

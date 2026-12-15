@@ -327,7 +327,7 @@ Daemon làm:
 - **Tự tải tệp đính kèm** của tin mới nếu `media.auto_download` là `images` hoặc `all`.
 - **MCP qua HTTP** nếu `http.enabled: true` hoặc `--http`; cần thiết cho `sync_from_phone` và `send_file` (chỉ chạy được trên
   listener), xem [MCP qua HTTP](connect-agent.md#mcp-qua-http).
-- **Gọi webhook** khi có tin mới (gom theo hội thoại) và khi mất phiên, nếu `notify.webhook_url` có giá trị, xem
+- **Gọi webhook** khi có tin mới (gom theo hội thoại) và khi mất phiên, nếu có nơi nhận đang bật, xem
   [Webhook](webhook.md).
 
 **Chạy bằng launchd** (khuyên dùng): bản mẫu ở [launchd/local.zano-relay.daemon.plist](launchd/local.zano-relay.daemon.plist).
@@ -608,7 +608,7 @@ src/
     sync/       sync_state, sync_runs, ingest, account_sync (lệnh sync, sync_now, đồng bộ định kỳ),
                 listener (lệnh listen), listener_leases (ai giữ listener)
     reporting/  stats
-    notification/ webhook (tin mới + mất phiên → POST tới notify.webhook_url, hàng chờ bền trong SQLite, ADR-0004)
+    notification/ webhook (tin mới + mất phiên → POST tới các nơi nhận trong webhook_targets.json, hàng chờ bền trong SQLite, ADR-0004)
     (mỗi feature: index.ts + models/ services/ usecases/ adapters/ interface/ khi cần)
 migrations/                  0001_init.sql, 0002_mcp_server.sql, 0003_allowlist_bindings.sql, 0004_webhook_notifications.sql,
                              0005_login_unavailable_streak.sql, 0006_listener_kicked_incident.sql,

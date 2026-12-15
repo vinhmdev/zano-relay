@@ -366,6 +366,44 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
   }
 
   /** GET/POST …/drafts in the fake (ADR-0007 §7.5): list, detail, send (nothing leaves the fake) and discard. */
+  /** Báo tin (ADR-0007 §10) with the real server's refusals; a test answers at once, and fails for a URL with "down" in it. */
+  function handlePingTargets(method: string, state: InstanceState, rest: string[], body: unknown, url: URL): FakeResponse {
+    const { pingTargets } = state.fixture;
+    if (rest.length === 1 && method === "GET") return json(200, pingTargets);
+    const write = (body ?? {}) as Partial<Schemas["PingTargetCreate"]> & { version?: number };
+    if (write.url !== undefined && !/^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)/.test(write.url)) {
+      return error(422, "invalid_request", "Địa chỉ nhận: chỉ nhận https://, hoặc http:// tới 127.0.0.1, [::1], localhost (để thử)");
+    }
+    const masked = (value: string): string => `${new URL(value).protocol}//${new URL(value).host}/…${value.slice(-4)}`;
+    if (rest.length === 1 && method === "POST") {
+      const target: Schemas["PingTarget"] = {
+        target_id: `t${pingTargets.items.length + 1}`, version: 1, kind: write.kind ?? "custom", label: write.label ?? "", url_masked: masked(write.url ?? ""),
+        events: write.events ?? ["zalo.messages", "zalo.session_lost"], is_enabled: write.is_enabled ?? true, last_test: null, pending_delivery_count: 0, failed_delivery_count: 0,
+      };
+      pingTargets.items = [...pingTargets.items, target];
+      return json(201, target);
+    }
+    const target = pingTargets.items.find((item) => item.target_id === rest[1]);
+    if (target === undefined) return error(404, "not_found", "Không có nơi nhận này; có thể đã bị xoá.");
+    if (rest[2] === "test" && method === "POST") {
+      target.last_test = target.label.includes("hỏng")
+        ? { tested_at: now(), is_ok: false, http_status: 500, duration_ms: 40, error: "bên nhận trả HTTP 500" }
+        : { tested_at: now(), is_ok: true, http_status: 200, duration_ms: 40, error: null };
+      return json(200, target.last_test);
+    }
+    const version = method === "DELETE" ? Number(url.searchParams.get("version")) : write.version;
+    if (version !== target.version) return error(409, "version_conflict", "Nơi nhận này vừa được đổi ở nơi khác. Tải lại rồi sửa lại.");
+    if (method === "DELETE") {
+      pingTargets.items = pingTargets.items.filter((item) => item !== target);
+      return { status: 204, contentType: "application/json; charset=utf-8", body: null };
+    }
+    const { url: newUrl, ...changes } = write;
+    const next: Schemas["PingTarget"] = { ...target, ...changes, version: target.version + 1, ...(newUrl === undefined ? {} : { url_masked: masked(newUrl), last_test: null }) };
+    if (!next.is_enabled) next.pending_delivery_count = 0;
+    pingTargets.items = pingTargets.items.map((item) => (item === target ? next : item));
+    return json(200, next);
+  }
+
   function handleDrafts(method: string, state: InstanceState, rest: string[], body: unknown, url: URL): FakeResponse {
     if (method === "GET" && rest.length === 1) {
       const view = url.searchParams.get("view") ?? "open";
@@ -581,7 +619,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
       setDaemonState(state, "not_installed");
       return json(200, { ...loginState(state), had_session: hadSession, is_daemon_removed: hadSession, daemon_message: "Đã dừng và gỡ tiến trình nghe tin nền." });
     }
-    if (route === "GET ping-targets") return json(200, fixture.pingTargets);
+    if (rest[0] === "ping-targets") return handlePingTargets(method, state, rest, body, url);
     if (route === "GET send-attempts") return handleSendAttempts(state, url);
     if (rest[0] === "drafts") return handleDrafts(method, state, rest, body, url);
     if (rest[0] === "conversations" || rest[0] === "policy-changes") return handlePolicies(method, state, rest, body, url);

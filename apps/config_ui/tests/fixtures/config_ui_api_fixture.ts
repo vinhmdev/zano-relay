@@ -24,7 +24,7 @@ export interface MockInstanceFixture {
   sync: Schemas["SyncOverview"];
   /** phone sync requests that ended in error or cancelled, newest first (GET …/phone-sync-requests `recent_requests`) */
   failedPhoneRequests?: Schemas["PhoneSyncRequest"][];
-  pingTargets: { items: Schemas["PingTarget"][]; upcoming_kinds: Array<"claude_code_channel" | "api_key_runner"> };
+  pingTargets: { items: Schemas["PingTarget"][]; upcoming_kinds: Array<"claude_code_channel" | "api_key_runner">; is_import_pending: boolean };
   /** the Nháp screen's drafts (ADR-0007 §7.5), open and closed */
   drafts?: Schemas["Draft"][];
   /** Nhật ký gửi, newest first (ADR-0007 §12 item 6) */
@@ -201,7 +201,7 @@ export function createInstanceFixtures(nowMs: number): Record<string, MockInstan
           open_incident_since: null,
         },
         last_sync_finished_at: nowMs - 42 * 60_000,
-        webhook: { is_configured: true, pending_delivery_count: 1, failed_delivery_count: 0 },
+        webhook: { is_configured: true, url_masked: "https://hooks.orca.example/…7f3c", target_count: 1, pending_delivery_count: 1, failed_delivery_count: 0 },
         send: sendSettings(),
         pending_draft_count: 2,
         is_draft_feature_ready: true,
@@ -312,6 +312,7 @@ export function createInstanceFixtures(nowMs: number): Record<string, MockInstan
           },
         ],
         upcoming_kinds: ["claude_code_channel", "api_key_runner"],
+        is_import_pending: false,
       },
     },
     [MOCK_INSTANCE.work]: {
@@ -332,7 +333,7 @@ export function createInstanceFixtures(nowMs: number): Record<string, MockInstan
         daemon: { launchd_label: "local.zano-relay.cong-viec", state: "not_installed", lease_holder: null, lease_heartbeat_age_ms: null },
         session: { file_state: "no_session", state: "missing", login_unavailable_streak: 2, open_incident_since: nowMs - 3 * HOUR_MS },
         last_sync_finished_at: null,
-        webhook: { is_configured: false, pending_delivery_count: 0, failed_delivery_count: 0 },
+        webhook: { is_configured: false, url_masked: null, target_count: 0, pending_delivery_count: 0, failed_delivery_count: 0 },
         send: sendSettings({
           cli_command: "npx github:vinhmdev/zano-relay --instance cong-viec config send on|off",
           config: {
@@ -350,7 +351,7 @@ export function createInstanceFixtures(nowMs: number): Record<string, MockInstan
         conversation_count: 0,
         message_count: 0,
       },
-      pingTargets: { items: [], upcoming_kinds: ["claude_code_channel", "api_key_runner"] },
+      pingTargets: { items: [], upcoming_kinds: ["claude_code_channel", "api_key_runner"], is_import_pending: false },
     },
     [MOCK_INSTANCE.loggedOut]: {
       summary: {
@@ -379,12 +380,12 @@ export function createInstanceFixtures(nowMs: number): Record<string, MockInstan
           open_incident_since: null,
         },
         last_sync_finished_at: nowMs - 26 * HOUR_MS,
-        webhook: { is_configured: false, pending_delivery_count: 0, failed_delivery_count: 0 },
+        webhook: { is_configured: false, url_masked: null, target_count: 0, pending_delivery_count: 0, failed_delivery_count: 0 },
         send: sendSettings(),
         pending_draft_count: 0,
       },
       sync: { recent_runs: [], conversation_count: 12, message_count: 840 },
-      pingTargets: { items: [], upcoming_kinds: ["claude_code_channel", "api_key_runner"] },
+      pingTargets: { items: [], upcoming_kinds: ["claude_code_channel", "api_key_runner"], is_import_pending: false },
     },
     [MOCK_INSTANCE.broken]: {
       summary: {
@@ -396,7 +397,7 @@ export function createInstanceFixtures(nowMs: number): Record<string, MockInstan
       },
       status: null,
       sync: { recent_runs: [] },
-      pingTargets: { items: [], upcoming_kinds: [] },
+      pingTargets: { items: [], upcoming_kinds: [], is_import_pending: false },
     },
   };
 }
