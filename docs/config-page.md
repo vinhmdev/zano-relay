@@ -210,8 +210,8 @@ quản lý và mục trùng tên của server khác không bao giờ bị sửa.
 trang không ghi và mời xem lại.
 
 Trước mỗi lần sửa tệp, trang giữ bản cũ cạnh tệp đó, tối đa 5 bản. **Xem bản sao lưu** để đưa tệp về một bản cũ: cả tệp
-quay lại, nên thay đổi sau bản đó của các server khác cũng mất. Riêng Claude Code do lệnh `claude` của chính nó ghi, nên không có
-bản sao lưu.
+quay lại, nên thay đổi sau bản đó của các server khác cũng mất. Trang không khôi phục khi việc đó có thể đổi mục do Orca quản lý. Tệp đang lỗi cú pháp mà có mục của Orca cũng
+vậy: trang báo chỗ để bản sao lưu để chép tay. Riêng Claude Code do lệnh `claude` của chính nó ghi, nên không có bản sao lưu.
 
 ### Tự làm bằng cách sao chép
 

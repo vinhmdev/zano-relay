@@ -200,6 +200,27 @@ test("a restore that would change an entry managed by Orca is refused", async ()
   assert.throws(() => changes.plan("cursor", { action: "restore", backupId: backup?.id }), refusedAs("managed_elsewhere"), "a broken file that names one the backup lacks");
 });
 
+test("a broken file that names an Orca entry is never restored over: what that entry says cannot be read from it", async () => {
+  const orca = (v: string) => `"gh-orca-ab1": { "command": "${v}" }`;
+  writeCursor(`{ "mcpServers": { ${orca("old")} } }`);
+  now += 1000;
+  await changes.apply("cursor", changes.plan("cursor", { action: "add", instance: "default" }).id);
+  const [backup] = changes.backups("cursor");
+  assert.ok(backup);
+  const unsure = {
+    "other content and a trailing comma": `{ "mcpServers": { ${orca("NEW")}, } }`,
+    "same content and a trailing comma": `{ "mcpServers": { ${orca("old")}, } }`,
+    "the name written with an escape": `{ "mcpServers": { ${orca("NEW").replace("orca", "\\u006frca")}, } }`,
+    "valid, but the entry is there twice and only the last one is like the backup": `{ "mcpServers": { ${orca("NEW")}, ${orca("old")} } }`,
+    "broken and without the entry, which the restore would bring back": "{ broken",
+  };
+  for (const [why, text] of Object.entries(unsure)) {
+    writeCursor(text);
+    assert.throws(() => changes.plan("cursor", { action: "restore", backupId: backup.id }), (err: unknown) => refusedAs("managed_elsewhere")(err) && (err as Error).message.includes(backup.path), why);
+    assert.equal(fs.readFileSync(CURSOR, "utf8"), text);
+  }
+});
+
 test("Claude Code goes through its CLI: add-json with an argument array from $HOME, update = remove then add, remove; no file edit, no backup", async () => {
   fs.writeFileSync(CLAUDE, JSON.stringify({ numStartups: 1, mcpServers: { git: { command: "uvx" } } }));
   const entry = { type: "stdio", command: "npx", args: ARGS };

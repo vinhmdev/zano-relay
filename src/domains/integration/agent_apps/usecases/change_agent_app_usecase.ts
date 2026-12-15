@@ -25,9 +25,16 @@ function serversOf(app: AgentApp, target: TargetFile): Record<string, ServerEntr
   }
 }
 
-/** The entries Orca wrote, which no change may alter. */
-const managedIn = (servers: Record<string, ServerEntry>): Record<string, ServerEntry> =>
-  Object.fromEntries(Object.entries(servers).filter(([name]) => ServerEntryService.isOrcaManaged(name)));
+/** The entries Orca wrote, which no change may alter; null when `text` does not say for sure what they are. */
+function managedIn(app: AgentApp, text: string): Record<string, ServerEntry> | null {
+  try {
+    const servers = ServerEntryService.parseServers(app, text);
+    if (text.trim() !== "" && JsoncEditService.hasRepeatedName(JsoncEditService.parse(text, app.format === "jsonc"), app.key)) return null;
+    return Object.fromEntries(Object.entries(servers).filter(([name]) => ServerEntryService.isOrcaManaged(name)));
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Adds, updates, removes or restores Zano-relay's entry in an agent app: a plan with a masked diff first, then one
@@ -162,14 +169,13 @@ export class ChangeAgentAppUseCase {
     if (!backup) throw new AgentAppError("refused", "Không còn bản sao lưu này.");
     const old = AgentAppFileAdapter.readTarget(backup.path, [this.deps().home]);
     const restored = serversOf(app, old);
-    let current: Record<string, ServerEntry> | null = null;
-    try {
-      current = ServerEntryService.parseServers(app, target.text ?? "");
-    } catch {
-      // restoring is how a broken file is repaired
-    }
-    const isManagedKept = current ? isDeepStrictEqual(managedIn(current), managedIn(restored)) : [...(target.text ?? "").matchAll(/"([^"\n]+-orca-[0-9a-z]+)"/g)].every((m) => Object.hasOwn(restored, m[1] ?? ""));
-    if (!isManagedKept) throw new AgentAppError("managed_elsewhere", `Khôi phục sẽ đổi cả mục do Orca quản lý, nên Zano-relay không làm. Bản sao lưu ở ${backup.path} nếu cần chép tay.`);
+    const managed = managedIn(app, target.text ?? "");
+    const managedBefore = managedIn(app, old.text ?? "");
+    // restoring is how a broken file is repaired, but what an Orca entry says cannot be read from broken text
+    const isManagedKept = managed && managedBefore
+      ? isDeepStrictEqual(managed, managedBefore)
+      : !ServerEntryService.namesOrcaManaged(target.text ?? "") && !ServerEntryService.namesOrcaManaged(old.text ?? "");
+    if (!isManagedKept) throw new AgentAppError("managed_elsewhere", `Khôi phục có thể đổi cả mục do Orca quản lý, nên Zano-relay không làm. Bản sao lưu ở ${backup.path} nếu cần chép tay.`);
     if (old.text === target.text) throw new AgentAppError("refused", "Tệp đang giống hệt bản sao lưu này.");
     return {
       ...this.base(app, target), action: "restore", instance: null, entryName: null, transport: null, before: null, after: null, cliCalls: [],

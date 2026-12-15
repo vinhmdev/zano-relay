@@ -19,6 +19,9 @@ const entryName = (instance: string): string => (instance === DEFAULT_INSTANCE ?
 const OUR_NAME = /^zano-relay(-[a-z0-9-]+)?$/;
 const ORCA_MANAGED = /-orca-[0-9a-z]+$/;
 const isOrcaManaged = (name: string): boolean => ORCA_MANAGED.test(name);
+/** `text`, which may be broken JSON, mentions an Orca-written name anywhere; escapes are read, and a doubt counts as yes. */
+const namesOrcaManaged = (text: string): boolean =>
+  /-orca-[0-9a-z]/.test(text.replace(/\\u([0-9a-fA-F]{4})/g, (_m, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))));
 /** A name Zano-relay would use for itself, whoever wrote it. */
 const isOurName = (name: string): boolean => OUR_NAME.test(name.replace(ORCA_MANAGED, ""));
 
@@ -154,5 +157,5 @@ const maskToken = (token: string): string => `${token.slice(0, 3)}…${token.sli
 const shellWord = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
 
 export const ServerEntryService = {
-  READ_ONLY_ARG, entryName, isOrcaManaged, isOurName, launcherArgs, isOurs, isReadOnly, urlOf, statusOf, build, merge, hasPrivateValues, parseServers, entryIn, maskToken, shellWord,
+  READ_ONLY_ARG, entryName, isOrcaManaged, namesOrcaManaged, isOurName, launcherArgs, isOurs, isReadOnly, urlOf, statusOf, build, merge, hasPrivateValues, parseServers, entryIn, maskToken, shellWord,
 } as const;

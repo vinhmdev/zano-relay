@@ -128,6 +128,13 @@ function propertyOf(node: JsonNode, key: string): JsonProperty | undefined {
   return found[0];
 }
 
+/** `key`, or a name under it, is written twice: the parsed value then shows only the last one. */
+function hasRepeatedName(doc: JsonDocument, key: string): boolean {
+  const containers = doc.root.properties.filter((p) => p.key === key);
+  const names = containers.flatMap((c) => c.value.properties.map((p) => p.key));
+  return containers.length > 1 || new Set(names).size < names.length;
+}
+
 /** Where `key.name` sits in the text; undefined when it is not there. */
 function findEntry(doc: JsonDocument, key: string, name: string): { start: number; end: number } | undefined {
   const container = propertyOf(doc.root, key)?.value;
@@ -246,4 +253,4 @@ function mask(text: string, doc: JsonDocument, show: (node: { start: number; end
   return applyEdits(text, edits.sort((a, b) => a.start - b.start));
 }
 
-export const JsoncEditService = { parse, findEntry, format, setEntry, removeEntry, mask } as const;
+export const JsoncEditService = { parse, hasRepeatedName, findEntry, format, setEntry, removeEntry, mask } as const;

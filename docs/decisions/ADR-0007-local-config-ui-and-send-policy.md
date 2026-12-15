@@ -1102,7 +1102,9 @@ and §9, §10 or §14 differ, this section holds.
 - **The diff** shows our entry with the token masked. Every other server's values and all comments are shown as `…`, since
   three lines of context may hold somebody else's key.
 - **Restore** puts the whole file back. It is refused when it would change an entry managed by Orca. It also repairs a file
-  that no longer parses; the diff then shows how many lines go, not their text.
+  that no longer parses; the diff then shows how many lines go, not their text. What an Orca entry says cannot be read from
+  broken text, or from a file that writes the name twice, so such a file is restored over only when neither it nor the
+  backup names an Orca entry.
 - A file that gets the token is left readable by its owner only, whatever its mode was.
 - The log is opened before the write, so a change that cannot be recorded is not made.
 
