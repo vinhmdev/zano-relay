@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LaunchdAdapter, type LaunchctlRunner } from "../../../../src/core/process/launchd_adapter.ts";
+import { LaunchdAdapter, type LaunchctlRunner, type LaunchdKnownState } from "../../../../src/core/process/launchd_adapter.ts";
 
 /** The shape of a real `launchctl print` (macOS 15+), paths made up. */
 const PRINT_RUNNING = `gui/501/local.zano-relay.work = {
@@ -63,9 +63,9 @@ test("reads loaded / running / pid and what the job runs (arguments, environment
     loaded: true, running: false, pid: null, lastExitCode: null, job: { plistPath: null, arguments: null, environment: {}, workingDirectory: null },
   }, "no arguments block: unknown, never guessed");
   assert.deepEqual(await LaunchdAdapter.jobState("x", run("", 113), "darwin", 501), { loaded: false, running: false, pid: null });
-  // QA 51b7e43 finding 3: only 113 means "no such job"; a timeout or any other failure is unknown (loaded, no job details)
+  // QA 51b7e43 finding 3: only 113 means "no such job"; a timeout or any other failure is unknown, a state of its own
   for (const code of [1, 5, 124]) {
-    assert.deepEqual(await LaunchdAdapter.jobState("x", run("", code), "darwin", 501), { loaded: true, running: false, pid: null }, `exit ${code}`);
+    assert.deepEqual(await LaunchdAdapter.jobState("x", run("", code), "darwin", 501), { isUnknown: true }, `exit ${code}`);
   }
   assert.ok(calls.every((a) => a[0] === "print"));
   assert.equal(await LaunchdAdapter.jobState("x", run(PRINT_RUNNING), "linux", 501), null);
@@ -85,9 +85,9 @@ test("kickstart runs exactly `launchctl kickstart -k gui/<uid>/<label>` and repo
 
 test("last exit code: a number when launchd shows one, null for '(never exited)'", async () => {
   const run = (stdout: string): LaunchctlRunner => async () => ({ code: 0, stdout });
-  assert.equal((await LaunchdAdapter.jobState("x", run("\tstate = not running\n\tlast exit code = 78: EX_CONFIG\n"), "darwin", 501))?.lastExitCode, 78);
-  assert.equal((await LaunchdAdapter.jobState("x", run("\tlast exit code = 0\n"), "darwin", 501))?.lastExitCode, 0);
-  assert.equal((await LaunchdAdapter.jobState("x", run("\tlast exit code = (never exited)\n"), "darwin", 501))?.lastExitCode, null);
+  assert.equal((await LaunchdAdapter.jobState("x", run("\tstate = not running\n\tlast exit code = 78: EX_CONFIG\n"), "darwin", 501) as LaunchdKnownState).lastExitCode, 78);
+  assert.equal((await LaunchdAdapter.jobState("x", run("\tlast exit code = 0\n"), "darwin", 501) as LaunchdKnownState).lastExitCode, 0);
+  assert.equal((await LaunchdAdapter.jobState("x", run("\tlast exit code = (never exited)\n"), "darwin", 501) as LaunchdKnownState).lastExitCode, null);
 });
 
 test("bootstrap and bootout run exactly `launchctl bootstrap gui/<uid> <plist>` and `launchctl bootout gui/<uid>/<label>`; null off macOS", async () => {

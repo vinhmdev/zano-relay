@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { LaunchdJobState } from "../../../../core/process/launchd_adapter.ts";
+import type { LaunchdKnownState } from "../../../../core/process/launchd_adapter.ts";
 import { ProductNameConfig } from "../../../../shared/config/product_name_config.ts";
 import { UiHttpError, UiResponseService } from "../../../../shared/ui/ui_response_service.ts";
 import type { UiInstanceContext, UiRoute } from "../../../../shared/ui/ui_route_model.ts";
@@ -20,7 +20,7 @@ export interface LoginHttpDeps {
    * The instance's **own** launchd job (read-only; ADR-0007 §17: a job with the label that runs another config or data
    * dir is not loaded here, `isLabelUsedElsewhere`), and `launchctl kickstart -k` (null result = no launchd here)
    */
-  launchdJob(ctx: UiInstanceContext): Promise<{ state: LaunchdJobState | null; isLabelUsedElsewhere: boolean; isJobUnreadable: boolean }>;
+  launchdJob(ctx: UiInstanceContext): Promise<{ state: LaunchdKnownState | null; isLabelUsedElsewhere: boolean; isJobUnreadable: boolean }>;
   kickstart(label: string): Promise<{ code: number } | null>;
   /** whether Zalo accepts the saved session and the one login state (composed in bootstrap; QA F4) */
   loginState?(ctx: UiInstanceContext): Promise<Record<string, unknown>>;

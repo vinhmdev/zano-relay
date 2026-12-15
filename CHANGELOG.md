@@ -39,6 +39,8 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
   thì trang tự chạy lại nó, không để nghe tin nền tắt luôn.
 - macOS chưa nhận nghe tin nền thì trang tự thử lại khoảng một phút sau mỗi lần bấm **Bật lại** hoặc **Nâng cấp**. Trang chỉ
   báo đã chạy lại khi tiến trình đó còn đủ file để chạy.
+- Đăng xuất không xoá phiên khi chưa biết chắc nghe tin nền đã dừng. Không đọc được trạng thái của nó từ macOS thì trang báo
+  và giữ phiên.
 - Thông báo có đường dẫn dài tự xuống dòng; trước đây trang bị kéo ngang trên màn hình hẹp.
 - Khoá đăng nhập không còn bị giữ lại khi hai lần đăng nhập bằng mã QR chạm nhau đúng lúc một lần kết thúc.
 

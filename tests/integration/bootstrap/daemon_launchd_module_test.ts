@@ -9,11 +9,12 @@ import { UiModule } from "../../../src/bootstrap/ui_module.ts";
 import { DatabaseAdapter } from "../../../src/core/database/database_adapter.ts";
 import { MigrationAdapter } from "../../../src/core/database/migration_adapter.ts";
 import { LoggerAdapter } from "../../../src/core/logging/logger_adapter.ts";
-import type { LaunchdJobState } from "../../../src/core/process/launchd_adapter.ts";
+import type { LaunchdKnownState } from "../../../src/core/process/launchd_adapter.ts";
 import { LaunchdPlistService } from "../../../src/core/process/launchd_plist_service.ts";
 import { AppConfig, type ResolvedConfig } from "../../../src/shared/config/app_config.ts";
 import type { QrLoginDriver } from "../../../src/domains/identity/session/index.ts";
 import { SessionFileRepository } from "../../../src/domains/identity/session/adapters/session_file_repository.ts";
+import { LogoutUseCase } from "../../../src/domains/identity/session/usecases/logout_usecase.ts";
 import { SaveAccountUseCase } from "../../../src/domains/identity/account/index.ts";
 import { ListenerLeaseRepository } from "../../../src/domains/sync/listener_leases/index.ts";
 import { PhoneSyncRequestRepository } from "../../../src/domains/sync/phone_sync_requests/adapters/phone_sync_request_repository.ts";
@@ -42,7 +43,7 @@ fs.writeFileSync(NODE, "");
 
 const config = (): ResolvedConfig => AppConfig.loadAppConfig({});
 
-const fakeLaunchd = (preloaded: Record<string, LaunchdJobState> = {}) => createLaunchdFake({ home, packageDir: PACKAGE, nodePath: NODE }, preloaded);
+const fakeLaunchd = (preloaded: Record<string, LaunchdKnownState> = {}) => createLaunchdFake({ home, packageDir: PACKAGE, nodePath: NODE }, preloaded);
 
 const resetFiles = (): void => {
   fs.rmSync(PLIST, { force: true });
@@ -278,17 +279,13 @@ test("the watch after a refused new plist ends when somebody else loads the job:
 });
 
 test("the watch after a refused new plist looks again when launchctl print fails; prints that keep failing end it with a warning after 10 minutes", async (t) => {
-  /** what LaunchdAdapter answers when print fails with any code but 113: no job to see, state unknown */
-  const unknown: LaunchdJobState = { loaded: true, running: false, pid: null };
   for (const failedPrints of [1, Infinity]) {
     const l = await olderListener(t);
     l.timing.bootstrapErrors = 2;
-    let left = 0;
     const logs: string[] = [];
     const log = LoggerAdapter.createLogger("info", (line) => logs.push(line));
-    const deps = { ...l.deps, log, jobState: async (label: string) => (left-- > 0 ? unknown : l.deps.jobState(label)) };
-    assert.match(await messageOf(DaemonLaunchdModule.install(config(), deps)), STILL_TRYING);
-    left = failedPrints;
+    assert.match(await messageOf(DaemonLaunchdModule.install(config(), { ...l.deps, log })), STILL_TRYING);
+    l.timing.printErrors = failedPrints;
     if (failedPrints === 1) {
       await isBack(l);
       assert.equal(runningBuild(l), "// newer\n");
@@ -298,10 +295,70 @@ test("the watch after a refused new plist looks again when launchctl print fails
     for (let i = 0; i < 1000 && logs.length === 0; i++) await new Promise((r) => setTimeout(r, 2));
     assert.match(logs.join("\n"), /Sau 10 phút vẫn không đọc được trạng thái nghe tin nền/);
     assert.ok(l.timing.now >= 600_000 && l.timing.now < 700_000, String(l.timing.now));
-    left = 0;
+    l.timing.printErrors = 0;
     await new Promise((r) => setTimeout(r, 50));
     assert.equal(l.writes().length, count, "the watch has ended");
   }
+});
+
+/** Đăng xuất as the page and the CLI run it, with a saved session: the refusal's message, or null when it went through. */
+async function logout(l: ReturnType<typeof fakeLaunchd>): Promise<string | null> {
+  SessionFileRepository.saveSession(SESSION, { imei: "i", userAgent: "UA", cookie: [] });
+  const { dataDir, sessionFile } = config().paths;
+  return LogoutUseCase.execute({ dataDir, sessionFile }, () => DaemonLaunchdModule.remove(config(), l.deps)).then(() => null, (e: Error) => {
+    assert.equal(e.name, "DaemonStillRunningError", String(e));
+    return e.message;
+  });
+}
+
+test("Đăng xuất while launchctl print fails: one failure is read again and the logout goes through; a lasting one refuses it with nothing stopped", async (t) => {
+  const lasting = await olderListener(t);
+  lasting.timing.printErrors = Infinity;
+  const refused = await logout(lasting);
+  assert.match(refused ?? "", /Không đọc được trạng thái nghe tin nền.*chưa dừng gì\. Thử lại sau ít phút.*phiên đã lưu vẫn giữ nguyên\.$/);
+  assert.equal(fs.existsSync(SESSION), true, "the session stays while the listener may run");
+  assert.equal(fs.existsSync(PLIST), true);
+  assert.deepEqual(lasting.writes().slice(1), [], "nothing was stopped");
+  assert.ok(lasting.timing.now <= 2_000, "the owner does not wait long");
+
+  const once = await olderListener(t);
+  once.timing.printErrors = 1;
+  assert.equal(await logout(once), null);
+  assert.deepEqual([once.jobs.has(LABEL), fs.existsSync(PLIST), fs.existsSync(SESSION)], [false, false, false]);
+});
+
+test("a job whose arguments cannot be read may be this instance's: Đăng xuất keeps the session and says how to go on", async () => {
+  resetFiles();
+  const l = fakeLaunchd({ [LABEL]: { loaded: true, running: true, pid: 1, job: { plistPath: null, arguments: null, environment: {}, workingDirectory: null } } });
+  assert.match(await logout(l) ?? "", /chạy config nào, nên chưa dừng gì\..*launchctl bootout.*phiên đã lưu vẫn giữ nguyên\.$/);
+  assert.equal(fs.existsSync(SESSION), true);
+  assert.deepEqual(l.writes(), []);
+});
+
+test("Đăng xuất during a watch, with its first print failing: the watch ends, and nothing loads the listener after the logout", async (t) => {
+  const l = await olderListener(t);
+  l.timing.bootstrapErrors = 2;
+  assert.match(await messageOf(DaemonLaunchdModule.install(config(), l.deps)), STILL_TRYING);
+  l.timing.printErrors = 1;
+  assert.equal(await logout(l), null);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual([l.jobs.has(LABEL), fs.existsSync(PLIST), fs.existsSync(SESSION)], [false, false, false]);
+});
+
+test("Đăng xuất that stops the listener but cannot read its state for the whole wait: refused, and the message says it may be off and how to start it", async (t) => {
+  const l = await olderListener(t);
+  const real = { ...l.deps };
+  l.deps.bootout = (label) => {
+    l.timing.printErrors = Infinity;
+    return real.bootout(label);
+  };
+  const message = await logout(l) ?? "";
+  assert.match(message, /không đọc được trạng thái của nó: nó có thể đã dừng hoặc vẫn chạy.*Chưa đăng xuất.*nếu không đăng xuất nữa.*bấm Bật lại để nó chạy lại\.$/);
+  assert.doesNotMatch(message, /vẫn chạy sau khi/);
+  assert.deepEqual([fs.existsSync(SESSION), fs.existsSync(PLIST)], [true, true]);
+  l.timing.printErrors = 0;
+  assert.equal((await DaemonLaunchdModule.install(config(), l.deps)).label, LABEL, "Bật lại starts it again");
+  assert.equal(runningBuild(l), "// newer\n");
 });
 
 test("the old job was loaded from another path: the watch after a refused new plist loads the new one, also when that old file is gone", async (t) => {

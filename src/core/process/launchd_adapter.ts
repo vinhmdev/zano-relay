@@ -12,11 +12,9 @@ export interface LaunchdJobSpec {
   workingDirectory: string | null;
 }
 
-/**
- * A launchd job as `launchctl print` shows it; `loaded` false = no such job in the user's GUI domain (exit 113 only).
- * `loaded` true without `job` = launchctl print failed for another reason (timeout, exit 5…): unknown, never "not installed".
- */
-export interface LaunchdJobState {
+/** A launchd job as `launchctl print` shows it; `loaded` false = no such job in the user's GUI domain (exit 113 only). */
+export interface LaunchdKnownState {
+  isUnknown?: false;
   loaded: boolean;
   running: boolean;
   pid: number | null;
@@ -25,6 +23,13 @@ export interface LaunchdJobState {
   /** what the loaded job runs; absent when not loaded */
   job?: LaunchdJobSpec;
 }
+
+/**
+ * What launchd says about a label. `isUnknown` = `launchctl print` failed for another reason than "no such job" (timeout,
+ * exit 5…): a job may be loaded or not. It has no `loaded`, so every reader has to say what it does then; only this
+ * adapter makes it.
+ */
+export type LaunchdJobState = LaunchdKnownState | { isUnknown: true };
 
 /** `launchctl print`'s exit code for "Could not find service": the only failure that means the job is not loaded. */
 const EXIT_NO_SUCH_SERVICE = 113;
@@ -73,8 +78,8 @@ async function jobState(label: string, run: LaunchctlRunner = runLaunchctl, plat
   if (platform !== "darwin") return null;
   const { code, stdout } = await run(["print", `gui/${uid}/${label}`]);
   if (code === EXIT_NO_SUCH_SERVICE) return { loaded: false, running: false, pid: null };
-  // any other failure (a timeout, launchd busy): which job it is cannot be read, so callers show it as unknown (QA 51b7e43)
-  if (code !== 0) return { loaded: true, running: false, pid: null };
+  // any other failure (a timeout, launchd busy) says nothing about the job (QA 51b7e43)
+  if (code !== 0) return { isUnknown: true };
   const pid = /^\s*pid = (\d+)\s*$/m.exec(stdout)?.[1];
   const running = /^\s*state = running\s*$/m.test(stdout);
   const lastExit = /^\tlast exit code = (-?\d+)/m.exec(stdout)?.[1];

@@ -1143,6 +1143,17 @@ page could migrate it under an older installed listener that went on writing.
     A failed `launchctl print` says nothing about the job, so the page looks again, for at most 10 minutes, then logs it.
   - The message says the listener runs again only when the node and `cli.js` its plist names are there, since launchd also
     takes a plist whose program is gone. It promises retries only when there is a plist to load.
+  - **A state that cannot be read.** A failed `launchctl print` is a state of its own (`LaunchdJobState.isUnknown`, with no
+    `loaded`), so no reader takes it for a loaded job or for none. An install, an upgrade and a logout read it again
+    first: 3 more times, 0.5 s apart, 1.5 s in all. No new read starts after 5 s, because a print that hangs takes 15 s.
+    Still unknown: nothing is stopped or deleted, and the message says so. Two cases differ:
+    - The install after a good **Nâng cấp** goes on: the upgrade left nothing loaded under the label. launchd refuses a
+      second job with one label, so this cannot replace a job somebody else loaded meanwhile.
+    - Unknown for the whole 30 s after a `bootout` is not "still running". The message says the state could not be read.
+      **Nâng cấp** and **Bật lại** then watch as above. A logout keeps the session and says how to start the listener.
+  - **Logout** deletes the session only when no listener of this instance can be running. A job whose arguments cannot be
+    read may be ours, so it refuses the logout too, with the command that stops the job. Once the state is known, the
+    logout ends any watch on the label, so nothing loads the listener after it.
   - The page process ends during the wait or the watch: the job may be unloaded with nobody to load it. The plist, its
     runtime copy and the data stay as they were, so launchd starts the old listener at the next macOS login. To get it
     back sooner, the owner opens the page and presses **Nâng cấp**, or **Bật lại** when the data needs no upgrade.

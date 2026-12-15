@@ -25,7 +25,7 @@ import { PackageCopyAdapter, type PackageCopy } from "../core/filesystem/package
 import { PrivateFileAdapter } from "../core/filesystem/private_file_adapter.ts";
 import type { Logger } from "../core/logging/logger_adapter.ts";
 import { SecretRedactionService } from "../core/logging/secret_redaction_service.ts";
-import { LaunchdAdapter, type LaunchdJobSpec, type LaunchdJobState } from "../core/process/launchd_adapter.ts";
+import { LaunchdAdapter, type LaunchdJobSpec, type LaunchdJobState, type LaunchdKnownState } from "../core/process/launchd_adapter.ts";
 import { LaunchdPlistService } from "../core/process/launchd_plist_service.ts";
 import type { CliDeps } from "../shared/cli/cli_context_adapter.ts";
 import type { ResolvedConfig } from "../shared/config/app_config.ts";
@@ -50,6 +50,13 @@ const { json } = UiResponseService;
  */
 const BOOTOUT_WAIT_MS = 30_000;
 const BOOTOUT_POLL_MS = 250;
+/**
+ * An install, an upgrade and a logout read the job's state again when `launchctl print` fails: 3 more times, 0.5 s apart
+ * (1.5 s in all), and no new read once 5 s have passed, since a print that hangs takes up to 15 s by itself.
+ */
+const STATE_RETRIES = 3;
+const STATE_RETRY_MS = 500;
+const STATE_READ_LIMIT_MS = 5_000;
 /** How often a job that outlived that wait is looked at, to load it again once it has gone. */
 const COMEBACK_POLL_MS = 5_000;
 /**
@@ -121,10 +128,31 @@ const isInside = (child: string, parent: string): boolean => {
   return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
 };
 
-async function ownJob(config: ResolvedConfig, d: DaemonLaunchdDeps): Promise<{ label: string; raw: LaunchdJobState | null; own: OwnLaunchdState }> {
-  const label = labelFor(config, d);
-  const raw = await d.jobState(label);
-  return { label, raw, own: LaunchdJobConfig.ownState(raw, filesOf(config), d.userHome) };
+/** The job of the instance's label: `raw` as launchd answered, `job` the same when it could be read, `own` whose it is. */
+interface LabelJob {
+  label: string;
+  raw: LaunchdJobState | null;
+  job: LaunchdKnownState | null;
+  own: OwnLaunchdState;
+}
+
+const labelJob = (config: ResolvedConfig, d: DaemonLaunchdDeps, raw: LaunchdJobState | null): LabelJob =>
+  ({ label: labelFor(config, d), raw, job: raw === null || raw.isUnknown ? null : raw, own: LaunchdJobConfig.ownState(raw, filesOf(config), d.userHome) });
+
+/** One look, to show it. */
+const ownJob = async (config: ResolvedConfig, d: DaemonLaunchdDeps): Promise<LabelJob> => labelJob(config, d, await d.jobState(labelFor(config, d)));
+/** To act on it: a failed print is tried again before it counts as unknown. */
+const ownJobToActOn = async (config: ResolvedConfig, d: DaemonLaunchdDeps): Promise<LabelJob> => labelJob(config, d, await readState(labelFor(config, d), d));
+
+/** The label's state, read again a few times while `launchctl print` fails. */
+async function readState(label: string, d: DaemonLaunchdDeps): Promise<LaunchdJobState | null> {
+  const startedAt = Date.now();
+  let state = await d.jobState(label);
+  for (let i = 0; i < STATE_RETRIES && state?.isUnknown && Date.now() - startedAt < STATE_READ_LIMIT_MS; i++) {
+    await sleepFor(d, STATE_RETRY_MS);
+    state = await d.jobState(label);
+  }
+  return state;
 }
 
 /** Refuse a label that is not this instance's own (another config, or unreadable): it is never touched. */
@@ -224,20 +252,31 @@ function ownPlist(config: ResolvedConfig, d: DaemonLaunchdDeps, label: string): 
   return LaunchdJobConfig.isJobFor(spec, filesOf(config), d.userHome) ? file : null;
 }
 
+/** A job we asked to stop and that did not go: `isUnknown` = launchd could not say whether it still runs. */
+interface NotStopped {
+  code: number | null;
+  isUnknown: boolean;
+}
+
+/** launchd says it has no such job; an unknown state is not that. */
+const isGone = (state: LaunchdJobState | null): boolean => state === null || (!state.isUnknown && !state.loaded);
+
 const sleepFor = (d: DaemonLaunchdDeps, ms: number): Promise<unknown> => (d.sleep ? d.sleep(ms) : delay(ms));
 
 /**
  * Boot the label out and wait until launchd no longer has it (bootout returns before the job has exited). Returns
- * null once it is gone, or the bootout exit code when the job is still loaded after the wait (review finding 1).
+ * null once it is gone, else the bootout exit code (review finding 1) and whether the job is still loaded after the wait
+ * or its state could not be read.
  */
-async function bootoutAndWait(label: string, d: DaemonLaunchdDeps): Promise<{ code: number | null } | null> {
+async function bootoutAndWait(label: string, d: DaemonLaunchdDeps): Promise<NotStopped | null> {
   const result = await d.bootout(label);
   for (let waited = 0; waited < BOOTOUT_WAIT_MS; waited += BOOTOUT_POLL_MS) {
-    if (!(await d.jobState(label))?.loaded) return null;
+    if (isGone(await d.jobState(label))) return null;
     await sleepFor(d, BOOTOUT_POLL_MS);
   }
-  // read once more after the last wait: only a job launchd still shows counts as not stopped
-  return (await d.jobState(label))?.loaded ? { code: result?.code ?? null } : null;
+  // read once more after the last wait: only a job launchd no longer has counts as stopped
+  const last = await readState(label, d);
+  return isGone(last) ? null : { code: result?.code ?? null, isUnknown: last?.isUnknown === true };
 }
 
 /** Load a plist. launchd may still be tearing the old job down (bootstrap: 5 Input/output error): one more try after 1 s. */
@@ -251,14 +290,15 @@ async function bootstrapWithRetry(plistFile: string, d: DaemonLaunchdDeps): Prom
 const launchdPrint = (label: string): string => `launchctl print gui/$(id -u)/${label}`;
 
 /** The job launchd would not let go of, in one line (Vietnamese, for the owner). */
-const stillRunningText = (label: string, stuck: { code: number | null }): string =>
-  `Tiến trình nghe tin nền (${label}) vẫn chạy sau khi đã yêu cầu launchd dừng nó (launchctl bootout: mã ${stuck.code ?? "?"}). `
+const stillRunningText = (label: string, stuck: NotStopped): string => stuck.isUnknown
+  ? `Đã yêu cầu nghe tin nền (${label}) dừng, nhưng sau đó không đọc được trạng thái của nó: nó có thể đã dừng hoặc vẫn chạy. Thử lại sau ít phút; xem: ${launchdPrint(label)}.`
+  : `Tiến trình nghe tin nền (${label}) vẫn chạy sau khi đã yêu cầu launchd dừng nó (launchctl bootout: mã ${stuck.code ?? "?"}). `
   + `Thử lại sau ít phút; xem: ${launchdPrint(label)}`;
 
 /** The same when the job was stopped to be replaced: `nothingDone` ("Chưa nâng cấp gì."), and who starts it again (the page, when there is a plist to load). */
-const stillStoppingText = (label: string, stuck: { code: number | null }, nothingDone: string, plistFile: string): string =>
-  `Đã yêu cầu nghe tin nền dừng, nhưng sau ${BOOTOUT_WAIT_MS / 1000} giây nó vẫn chạy. ${nothingDone} `
-  + "Nó có thể dừng bất cứ lúc nào. "
+const stillStoppingText = (label: string, stuck: NotStopped, nothingDone: string, plistFile: string): string =>
+  `Đã yêu cầu nghe tin nền dừng, nhưng sau ${BOOTOUT_WAIT_MS / 1000} giây ${stuck.isUnknown ? "vẫn không đọc được trạng thái của nó" : "nó vẫn chạy"}. ${nothingDone} `
+  + (stuck.isUnknown ? "Nó có thể đã dừng hoặc dừng bất cứ lúc nào. " : "Nó có thể dừng bất cứ lúc nào. ")
   + (fs.existsSync(plistFile)
     ? `Nếu nó dừng trong ${COMEBACK_WAIT_MS / 60_000} phút tới, trang tự chạy lại nó như cũ, nên hãy để trang mở và thử lại sau ít phút. `
     : `Trang không tự chạy lại được vì không còn file cài đặt (${plistFile}), nên hãy thử lại sau ít phút. `)
@@ -304,7 +344,7 @@ const comebacks = new Map<string, symbol>();
  * or anybody else), the plist is gone, another install or removal took the label over, the old job is still loaded or
  * the state still cannot be read after COMEBACK_WAIT_MS, launchd refused COMEBACK_TRIES times, or the page closes.
  */
-function keepLoading(label: string, plistFile: string, stopping: LaunchdJobState | null, d: DaemonLaunchdDeps): void {
+function keepLoading(label: string, plistFile: string, stopping: LaunchdKnownState | null, d: DaemonLaunchdDeps): void {
   const watch = Symbol(label);
   comebacks.set(label, watch);
   let failures = 0;
@@ -312,14 +352,12 @@ function keepLoading(label: string, plistFile: string, stopping: LaunchdJobState
   const look = async (): Promise<boolean> => {
     if (comebacks.get(label) !== watch || d.signal?.aborted || !fs.existsSync(plistFile)) return true;
     const now = await d.jobState(label);
-    if (now?.loaded) {
-      // `loaded` without a job: launchctl print failed, so the state is unknown; look again
-      const isUnknown = now.job === undefined;
-      // a job where none was left, or another pid: launchd or somebody else started it again
-      if (!isUnknown && (stopping === null || (now.pid !== null && now.pid !== (stopping.pid ?? now.pid)))) return true;
+    if (now !== null && !isGone(now)) {
+      // a job where none was left, or another pid: launchd or somebody else started it again; an unknown state: look again
+      if (!now.isUnknown && (stopping === null || (now.pid !== null && now.pid !== (stopping.pid ?? now.pid)))) return true;
       waited += COMEBACK_POLL_MS;
       if (waited < COMEBACK_WAIT_MS) return false;
-      if (isUnknown) d.log?.warn(`Sau ${COMEBACK_WAIT_MS / 60_000} phút vẫn không đọc được trạng thái nghe tin nền ${label} (launchctl print lỗi); trang không thử chạy lại nữa. Nếu nghe tin nền đang dừng, bấm Bật lại.`);
+      if (now.isUnknown) d.log?.warn(`Sau ${COMEBACK_WAIT_MS / 60_000} phút vẫn không đọc được trạng thái nghe tin nền ${label} (launchctl print lỗi); trang không thử chạy lại nữa. Nếu nghe tin nền đang dừng, bấm Bật lại.`);
       else d.log?.warn(`Nghe tin nền ${label} vẫn chạy ${COMEBACK_WAIT_MS / 60_000} phút sau khi được yêu cầu dừng; trang không theo dõi nữa. Nếu sau này nó dừng, bấm Bật lại.`);
       return true;
     }
@@ -379,11 +417,14 @@ export interface DaemonInstallResult {
  * starts it), then drop runtime copies no plist runs any more. Throws DaemonLaunchdError when the label is not this
  * instance's own, a file sits where launchd cannot read it, or launchctl fails. When a step after the stop fails, the
  * listener is loaded again (ADR-0007, "Upgrade on request": once stopped, starting it again is our duty).
+ * `isLabelFree`: withListenerStopped left nothing loaded under the label, so a state that cannot be read now does not
+ * hold the install back. launchd refuses a second job with the label, so this never replaces one somebody else loaded.
  */
-function install(config: ResolvedConfig, d: DaemonLaunchdDeps): Promise<DaemonInstallResult> {
+function install(config: ResolvedConfig, d: DaemonLaunchdDeps, known: { isLabelFree: boolean } = { isLabelFree: false }): Promise<DaemonInstallResult> {
   const label = labelFor(config, d);
   return oneAtATime(label, async () => {
-    const { raw, own } = await ownJob(config, d);
+    const seen = await ownJobToActOn(config, d);
+    const { raw, job, own } = known.isLabelFree && seen.raw?.isUnknown ? labelJob(config, d, { loaded: false, running: false, pid: null }) : seen;
     if (raw === null) throw new DaemonLaunchdError("refused", `Nghe tin nền tự động chỉ có trên macOS (launchd). Chạy tay: ${NPX_COMMAND} daemon.`);
     assertOwnLabel(label, own);
     assertReadableByLaunchd(config, d);
@@ -424,11 +465,11 @@ function install(config: ResolvedConfig, d: DaemonLaunchdDeps): Promise<DaemonIn
       // a job launchd will not let go keeps its plist and copy, and nothing is loaded over it (review finding 1)
       await prepare(false);
       // read while the old job still runs: nothing about this file may fail once the listener is off
-      const oldPlistFile = raw.job?.plistPath ?? plistFile;
+      const oldPlistFile = job?.job?.plistPath ?? plistFile;
       const oldPlist = plistText(oldPlistFile);
       const stuck = await bootoutAndWait(label, d);
       if (stuck) {
-        keepLoading(label, oldPlistFile, raw, d);
+        keepLoading(label, oldPlistFile, job, d);
         throw new DaemonLaunchdError("refused", stillStoppingText(label, stuck, "Chưa cài lại.", oldPlistFile));
       }
       try {
@@ -454,26 +495,36 @@ function install(config: ResolvedConfig, d: DaemonLaunchdDeps): Promise<DaemonIn
 
 /**
  * Stop and remove the instance's LaunchAgent (logout, uninstall): bootout when the loaded job is this instance's own,
- * then delete its plist when that plist is this instance's. A label used by another config, or unreadable, is left
- * alone (isRemoved false, the message says why). Unused runtime copies are dropped.
+ * then delete its plist when that plist is this instance's. A label used by another config is left alone (isRemoved
+ * false, the message says why). One that cannot be read may be this instance's: nothing is stopped or deleted, and
+ * isStillRunning keeps the session. Unused runtime copies are dropped.
  */
 function remove(config: ResolvedConfig, d: DaemonLaunchdDeps): Promise<DaemonStopResult> {
   const label = labelFor(config, d);
   return oneAtATime(label, async () => {
-    const { raw, own } = await ownJob(config, d);
-    if (raw === null) return { isRemoved: false, isStillRunning: false, message: "Không có launchd (không phải macOS): không có tiến trình nền nào để gỡ." };
+    const { raw, own } = await ownJobToActOn(config, d);
+    if (raw === null) return { isRemoved: false, isStillRunning: false, isStopRequested: false, message: "Không có launchd (không phải macOS): không có tiến trình nền nào để gỡ." };
+    if (own.isJobUnreadable) {
+      return {
+        isRemoved: false, isStillRunning: true, isStopRequested: false,
+        message: raw.isUnknown
+          ? `Không đọc được trạng thái nghe tin nền (${label}) từ launchd, nên chưa dừng gì. Thử lại sau ít phút; xem: ${launchdPrint(label)}.`
+          : `Không đọc được tiến trình nền ${label} đang chạy config nào, nên chưa dừng gì. Xem: ${launchdPrint(label)}. Nếu nó là của tài khoản này, dừng nó bằng launchctl bootout gui/$(id -u)/${label} rồi thử lại.`,
+      };
+    }
+    // from here the listener goes: no watch loads it again
+    comebacks.delete(label);
     try {
       assertOwnLabel(label, own);
     } catch (err) {
       // not this instance's job: it never used this instance's session, so it does not hold logout back
-      return { isRemoved: false, isStillRunning: false, message: `${(err as Error).message} Tiến trình đó vẫn chạy.` };
+      return { isRemoved: false, isStillRunning: false, isStopRequested: false, message: `${(err as Error).message} Tiến trình đó vẫn chạy.` };
     }
-    comebacks.delete(label);
     let isRemoved = false;
     if (own.state?.loaded) {
       const stuck = await bootoutAndWait(label, d);
-      // still loaded: the plist and its copy stay, and the caller (logout) must keep the session (review finding 1)
-      if (stuck) return { isRemoved: false, isStillRunning: true, message: stillRunningText(label, stuck) };
+      // still loaded, or it cannot be told: the plist and its copy stay, and the caller (logout) must keep the session (review finding 1)
+      if (stuck) return { isRemoved: false, isStillRunning: true, isStopRequested: true, message: stillRunningText(label, stuck) };
       isRemoved = true;
     }
     // only a plist that runs this instance (another HOME's plist with the same name is not ours to delete)
@@ -486,6 +537,7 @@ function remove(config: ResolvedConfig, d: DaemonLaunchdDeps): Promise<DaemonSto
     return {
       isRemoved,
       isStillRunning: false,
+      isStopRequested: own.state?.loaded === true,
       message: isRemoved ? `Đã dừng và gỡ tiến trình nghe tin nền (${label}).` : `Không có tiến trình nghe tin nền nào đang cài (${label}).`,
     };
   });
@@ -504,13 +556,14 @@ export interface ListenerHolder {
  * again once it has gone. A label another install uses is left alone: it never uses this data. When `work` throws, the
  * job that ran before is started again from its own plist.
  * `hadListener`: the caller installs it again (a job that ran, or a plist that would start at the next macOS login).
+ * `isLabelFree`: nothing is loaded under the label now, for that install.
  */
 function withListenerStopped<T>(
   config: ResolvedConfig, d: DaemonLaunchdDeps, holder: () => ListenerHolder | null, work: () => T,
-): Promise<{ value: T; hadListener: boolean }> {
+): Promise<{ value: T; hadListener: boolean; isLabelFree: boolean }> {
   const label = labelFor(config, d);
   return oneAtATime(label, async () => {
-    const { raw, own } = await ownJob(config, d);
+    const { job, own } = await ownJobToActOn(config, d);
     if (own.isJobUnreadable) assertOwnLabel(label, own);
     const isLoaded = own.state?.loaded === true;
     const ownPid = own.state?.pid ?? null;
@@ -524,11 +577,11 @@ function withListenerStopped<T>(
     assertNobodyElse((pid) => isLoaded && (ownPid === null || pid === ownPid));
     const hadListener = isLoaded || ownPlist(config, d, label) !== null;
     if (hadListener) assertReadableByLaunchd(config, d);
-    const oldPlistFile = raw?.job?.plistPath ?? LaunchdJobConfig.plistFile(label, d.home);
+    const oldPlistFile = job?.job?.plistPath ?? LaunchdJobConfig.plistFile(label, d.home);
     if (isLoaded) {
       const stuck = await bootoutAndWait(label, d);
       if (stuck) {
-        keepLoading(label, oldPlistFile, raw, d);
+        keepLoading(label, oldPlistFile, job, d);
         throw new DaemonLaunchdError("refused", stillStoppingText(label, stuck, "Chưa nâng cấp gì.", oldPlistFile));
       }
     }
@@ -538,7 +591,7 @@ function withListenerStopped<T>(
       const value = work();
       // the caller installs the listener from this build; the old one is not brought back over it
       comebacks.delete(label);
-      return { value, hadListener };
+      return { value, hadListener, isLabelFree: !own.isLabelUsedElsewhere };
     } catch (err) {
       const why = SecretRedactionService.redactText((err as Error).message);
       if (!isLoaded) throw new DaemonLaunchdError("refused", `Chưa nâng cấp xong: ${why}`);
@@ -593,7 +646,7 @@ async function refreshInstalled(configs: readonly ResolvedConfig[], d: DaemonLau
 
 /** The card's state and its one Vietnamese line (what to do, when there is something to do). */
 function describe(o: {
-  label: string; raw: LaunchdJobState | null; own: OwnLaunchdState; hasSession: boolean; isRefused: boolean;
+  label: string; raw: LaunchdJobState | null; job: LaunchdKnownState | null; own: OwnLaunchdState; hasSession: boolean; isRefused: boolean;
   lease: { holderKind: string; pid: number } | null; loginFailures: number;
 }): { state: ListenerCardState; message: string } {
   const check = `launchctl print gui/$(id -u)/${o.label}`;
@@ -607,7 +660,7 @@ function describe(o: {
   if (o.isRefused) return { state: "needs_login", message: "Zalo đã huỷ phiên đã lưu. Đăng nhập lại bằng mã QR: nghe tin nền tự bật lại ngay sau đó." };
   if (!job?.loaded) return { state: "not_installed", message: "Nghe tin nền chưa bật cho tài khoản này. Bấm Bật lại." };
   if (!job.running) {
-    const exit = o.raw.lastExitCode;
+    const exit = o.job?.lastExitCode;
     return { state: "stopped", message: `Tiến trình nghe tin đã dừng${exit === null || exit === undefined ? "" : ` (mã thoát ${exit})`}. Bấm Bật lại.` };
   }
   if (o.lease?.holderKind === "daemon" && (job.pid === null || o.lease.pid === job.pid)) return { state: "listening", message: "Đang nghe tin mới và lưu vào máy, kể cả khi đóng trang này." };
@@ -625,11 +678,11 @@ function describe(o: {
 
 /** GET /instances/{i}/daemon: the listener card, from launchd itself, the lease heartbeat and the messages table. */
 async function statusOf(ctx: UiInstanceContext, d: DaemonLaunchdDeps): Promise<Record<string, unknown>> {
-  const { label, raw, own } = await ownJob(ctx.config, d);
+  const { label, raw, job, own } = await ownJob(ctx.config, d);
   const lease = new ListenerLeaseRepository(ctx.db).liveLeases()[0] ?? null;
   const hasSession = CheckSessionUseCase.execute(ctx.config.paths.sessionFile) === "saved";
   const isRefused = InstanceModule.sessionCheckOf(ctx.config.paths, logFileOf(ctx.config)).state === "refused";
-  const { state, message } = describe({ label, raw, own, hasSession, isRefused, lease, loginFailures: TrackLoginStreakUseCase.current(ctx.db)?.failures ?? 0 });
+  const { state, message } = describe({ label, raw, job, own, hasSession, isRefused, lease, loginFailures: TrackLoginStreakUseCase.current(ctx.db)?.failures ?? 0 });
   const canReinstall = hasSession && !isRefused && !["unsupported", "unknown", "label_used_elsewhere"].includes(state);
   return {
     launchd_label: label,
@@ -637,14 +690,14 @@ async function statusOf(ctx: UiInstanceContext, d: DaemonLaunchdDeps): Promise<R
     message,
     is_autostart: autostartArguments(label, d) !== null,
     pid: own.state?.running ? own.state.pid : null,
-    last_exit_code: own.state?.loaded ? (raw?.lastExitCode ?? null) : null,
+    last_exit_code: own.state?.loaded ? (job?.lastExitCode ?? null) : null,
     lease_holder: lease?.holderKind ?? null,
     lease_heartbeat_age_ms: lease ? Math.max(0, ctx.now() - lease.heartbeatAt) : null,
     last_message_at: new MessageRepository(ctx.db).lastListenedAt(),
     can_reinstall: canReinstall,
     ...ListenerBuildModule.describe({
       instance: ctx.config.instance.name, packageDir: d.packageDir, runtimeRoot: LaunchdJobConfig.runtimeRoot(d.home), lease, canReinstall,
-      job: own.isJobUnreadable ? null : { isRunning: own.state?.running === true, pid: own.state?.pid ?? null, arguments: raw?.job?.arguments ?? null },
+      job: own.isJobUnreadable ? null : { isRunning: own.state?.running === true, pid: own.state?.pid ?? null, arguments: job?.job?.arguments ?? null },
     }),
   };
 }

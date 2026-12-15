@@ -251,6 +251,24 @@ async function until(isTrue: () => boolean): Promise<void> {
   assert.ok(isTrue());
 }
 
+test("the listener stopped for Nâng cấp comes back when launchctl print fails at its install: the new build is loaded, or loaded by the watch", async () => {
+  for (const bootstrapErrors of [0, 2]) {
+    const { launchd, oldPlist } = await oldInstance();
+    const real = { ...launchd.deps };
+    // the stop is read normally; every print after it fails for a while
+    launchd.deps.jobState = async (label) => {
+      const state = await real.jobState(label);
+      if (launchd.writes().length === 1 && !launchd.jobs.has(LABEL)) launchd.timing.printErrors = 6;
+      return state;
+    };
+    launchd.timing.bootstrapErrors = bootstrapErrors;
+    const r = await upgrade(launchd);
+    assert.deepEqual([r.appliedMigrationCount, r.isListenerReinstalled], [2, bootstrapErrors === 0], r.message);
+    await until(() => launchd.jobs.has(LABEL));
+    assert.notEqual(fs.readFileSync(PLIST, "utf8"), oldPlist);
+  }
+});
+
 test("a listener that takes 20 s to exit (launchd's older kill limit) is waited for: the upgrade goes through", async () => {
   const { launchd } = await oldInstance();
   launchd.timing.exitMs = 20_000;

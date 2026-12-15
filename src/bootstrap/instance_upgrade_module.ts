@@ -48,11 +48,11 @@ async function execute(config: ResolvedConfig, d: DaemonLaunchdDeps, log: Logger
   if (!MigrationAdapter.isUpgradeNeeded(dbFile)) {
     return { appliedMigrationCount: 0, isListenerReinstalled: false, message: "Dữ liệu đã dùng được với bản này, không cần nâng cấp." };
   }
-  const { value: count, hadListener } = await DaemonLaunchdModule.withListenerStopped(config, d, () => holderIn(dbFile), () => migrateFile(dbFile));
+  const { value: count, hadListener, isLabelFree } = await DaemonLaunchdModule.withListenerStopped(config, d, () => holderIn(dbFile), () => migrateFile(dbFile));
   log.info(`Đã nâng cấp dữ liệu của instance ${config.instance.name} (${count} bước).`);
   if (!hadListener) return { appliedMigrationCount: count, isListenerReinstalled: false, message: "Đã nâng cấp dữ liệu." };
   try {
-    const installed = await DaemonLaunchdModule.install(config, d);
+    const installed = await DaemonLaunchdModule.install(config, d, { isLabelFree });
     log.info(`Nghe tin nền ${installed.label} đã chạy lại bằng bản ${installed.copy.id}.`);
     return { appliedMigrationCount: count, isListenerReinstalled: true, message: "Đã nâng cấp dữ liệu. Nghe tin nền đã chạy lại bằng bản mới." };
   } catch (err) {

@@ -57,6 +57,9 @@ Sau 30 giây mà tiến trình nền vẫn chưa dừng thì Zano-relay không �
 Chờ vài phút rồi đăng xuất lại. Nghe tin nền vẫn có thể tự dừng sau đó: không đăng xuất nữa thì bấm **Bật lại** ở thẻ
 **Nghe tin mới** để nó chạy lại.
 
+Zano-relay không đọc được trạng thái tiến trình nền từ macOS thì cũng không đăng xuất và giữ phiên. Làm theo thông báo rồi
+đăng xuất lại.
+
 ## Xoá hẳn dữ liệu
 
 `delete-data` là lệnh duy nhất xoá tin nhắn đã lưu. Lệnh xoá dữ liệu của một instance và không giữ bản sao nào.

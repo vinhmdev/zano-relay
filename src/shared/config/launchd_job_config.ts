@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { LaunchdJobSpec, LaunchdJobState } from "../../core/process/launchd_adapter.ts";
+import type { LaunchdJobSpec, LaunchdJobState, LaunchdKnownState } from "../../core/process/launchd_adapter.ts";
 import { AppConfig, type ConfigFlags } from "./app_config.ts";
 import { DataPathConfig } from "./data_path_config.ts";
 import { MACHINE_NAME } from "./product_name_config.ts";
@@ -13,12 +13,12 @@ export interface InstanceFiles {
 }
 
 /**
- * The state shown for one instance. `state` is null off macOS, and also when launchd has a job with the label whose
- * arguments cannot be read (`isJobUnreadable`: shown as unknown, never restarted). `isLabelUsedElsewhere` = a job with
+ * The state shown for one instance. `state` is null off macOS, and also when the label's state cannot be read or it has a
+ * job whose arguments cannot be read (`isJobUnreadable`: shown as unknown, never restarted). `isLabelUsedElsewhere` = a job with
  * the label runs another config or data dir.
  */
 export interface OwnLaunchdState {
-  state: LaunchdJobState | null;
+  state: LaunchdKnownState | null;
   isLabelUsedElsewhere: boolean;
   isJobUnreadable: boolean;
 }
@@ -148,12 +148,13 @@ function isJobFor(job: LaunchdJobSpec | undefined, ours: InstanceFiles, userHome
 
 /**
  * The launchd state to show for an instance: the job's own state when it is the instance's; "not installed for this
- * instance" when it runs another config (never its pid or running state); unknown (state null) when its arguments
- * cannot be read. Only the first is ever restarted. Job details (arguments, environment) are dropped either way.
+ * instance" when it runs another config (never its pid or running state); unknown (state null) when launchd's answer or
+ * its arguments cannot be read. Only the first is ever restarted. Job details (arguments, environment) are dropped either way.
  */
 function ownState(state: LaunchdJobState | null, ours: InstanceFiles, userHome?: string): OwnLaunchdState {
   const none = { loaded: false, running: false, pid: null };
   if (state === null) return { state: null, isLabelUsedElsewhere: false, isJobUnreadable: false };
+  if (state.isUnknown) return { state: null, isLabelUsedElsewhere: false, isJobUnreadable: true };
   if (!state.loaded) return { state: none, isLabelUsedElsewhere: false, isJobUnreadable: false };
   const owner = ownerOf(state.job, ours, userHome);
   if (owner === "unknown") return { state: null, isLabelUsedElsewhere: false, isJobUnreadable: true };
