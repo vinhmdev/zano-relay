@@ -894,6 +894,16 @@ a.button {
   color: var(--color-text-muted);
 }
 
+/* a unified diff: one line per line, sideways scrolling only inside its own box */
+.change__diff {
+  display: block;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
 .absent {
   margin-top: var(--space-4);
 }

@@ -13,6 +13,9 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
   ngay trên trang, có hiệu lực ngay. Nơi nhận bị lỗi hay chậm không cản nơi khác. Lệnh tương ứng:
   `npx github:vinhmdev/zano-relay ping-targets list|add|edit|on|off|delete|test`. Xem
   [Báo tin mới qua webhook](docs/webhook.md).
+- Nút **Kết nối**, **Cập nhật** và **Gỡ kết nối** cho Claude Code, Claude Desktop, Cursor, Antigravity và VS Code trong mục
+  **Kết nối**: xem trước thay đổi rồi mới ghi, giữ 5 bản cũ của tệp để khôi phục. Các ứng dụng khác vẫn sao chép và dán.
+  Xem [Kết nối](docs/config-page.md#kết-nối).
 
 ### Đổi
 
@@ -20,6 +23,7 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
   `webhook_targets.json` (quyền 0600). Từ đó khoá này không còn được đọc; sửa nơi nhận trên trang hoặc bằng lệnh.
 - `webhook status` và công cụ MCP `get_sync_status` liệt kê từng nơi nhận; địa chỉ che thành `https://HOST/…` kèm bốn ký
   tự cuối.
+- Mẫu kết nối HTTP cho Antigravity dùng khoá `serverUrl` như tài liệu của Antigravity.
 - Mất phiên Zalo được ghi lại và hiện trên trang cả khi chưa đặt nơi nhận báo tin nào.
 
 ## [0.1.1] - 2026-12-14

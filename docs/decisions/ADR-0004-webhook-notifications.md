@@ -1,6 +1,9 @@
 # ADR-0004: Webhook notifications for new messages and session loss
 
 - Status: accepted (2026-12-09); header and user-agent names superseded by [ADR-0006](ADR-0006-rename-to-zano-relay.md)
+- Amended 2026-12-15 by [ADR-0007](ADR-0007-local-config-ui-and-send-policy.md) ("Rest of phase B, as built"): several
+  ping targets per instance, kept in `webhook_targets.json` instead of `notify.webhook_url`, with one outbox row and one
+  delivery lane per target (migration 0015). The payload and retries here are unchanged.
 - Deciders: Vinh (owner), via the orchestration coordinator (task "webhook on incoming messages,
   session-lost alert, daemon 24/7"), and fix round 1 of its review and QA.
 - Related: [ADR-0001](ADR-0001-adopt-structure-constitution.md) (domains), [ADR-0002](ADR-0002-single-listener-daemon.md)

@@ -180,22 +180,41 @@ Mục **Quyền gửi** liệt kê mọi hội thoại với chế độ của n
 
 Mục **Kết nối** có hai phần:
 
-- **Ứng dụng agent**: ứng dụng nào trên máy đã có Zano-relay, và với mỗi ứng dụng một bước: chạy một lệnh trong
-  Terminal, hoặc dán vào file nào. Bấm **Sao chép lệnh** hay **Sao chép nội dung**, rồi làm đúng dòng in đậm phía trên
-  nút. File đã có nội dung thì chỉ thêm (hoặc thay) mục của Zano-relay, đừng thay cả file. Lời nhắc này nằm ngay dưới bước dán.
-  **Xem lệnh** và **Xem nội dung** cho đọc trước, kèm đường dẫn đầy đủ của file. Ứng dụng chưa cài nằm trong
-  **Chưa cài trên máy này**, kèm liên kết tải. Kết nối HTTP nằm trong **Tuỳ chọn nâng cao**; với kiểu này trang luôn che
-  token, nên bước đầu là lệnh in đoạn cấu hình đầy đủ ra terminal:
-
-  ```bash
-  npx github:vinhmdev/zano-relay agent-app snippet ỨNG-DỤNG --transport http
-  ```
-
-  Thay `ỨNG-DỤNG` bằng tên ứng dụng hiện trên trang.
+- **Ứng dụng agent**: ứng dụng nào trên máy đã có Zano-relay, và cách kết nối từng ứng dụng.
 - **Báo tin**: các nơi được gọi khi có tin mới hay mất đăng nhập. Thêm, sửa, bật, tắt, xoá và gửi thử ngay ở đây; địa
   chỉ đã che nằm trong **Chi tiết nơi nhận** của từng thẻ. Cách làm: [Báo tin mới qua webhook](webhook.md).
 
-Hai phần này hiện chỉ để xem. Muốn đổi thì sửa `config.yaml` hoặc tệp cấu hình của ứng dụng agent.
+### Kết nối bằng một nút
+
+Claude Code, Claude Desktop, Cursor, Antigravity và VS Code có nút **Kết nối** ngay trên thẻ.
+
+1. Bấm **Kết nối**. Trang chưa ghi gì, chỉ cho biết sẽ thay đổi những gì. **Xem thay đổi** hiện tệp sẽ sửa và từng dòng
+   thêm bớt; mã bí mật và giá trị của các server khác hiện thành dấu `…`.
+2. Bấm **Đồng ý, kết nối**. Trang ghi, đọc lại để kiểm tra, rồi báo việc cần làm tiếp trong ứng dụng đó.
+
+Khi mục đã có, thẻ hiện **Gỡ kết nối**, và **Cập nhật** nếu mục đó đã cũ. Trang chỉ sửa mục của Zano-relay. Mục do Orca
+quản lý và mục trùng tên của server khác không bao giờ bị sửa. Nếu ứng dụng vừa đổi tệp cấu hình sau lúc xem trước,
+trang không ghi và mời xem lại.
+
+Trước mỗi lần sửa tệp, trang giữ bản cũ cạnh tệp đó, tối đa 5 bản. **Xem bản sao lưu** để đưa tệp về một bản cũ: cả tệp
+quay lại, nên thay đổi sau bản đó của các server khác cũng mất. Riêng Claude Code do lệnh `claude` của chính nó ghi, nên không có
+bản sao lưu.
+
+### Tự làm bằng cách sao chép
+
+Codex, Gemini CLI, Windsurf, bot Orca và ứng dụng khác chỉ có cách này; các ứng dụng ở trên cũng dùng được.
+Bấm **Sao chép lệnh** hay **Sao chép nội dung**, rồi làm đúng dòng in đậm phía trên nút. File đã có nội dung thì chỉ thêm
+(hoặc thay) mục của Zano-relay, đừng thay cả file. **Xem lệnh** và **Xem nội dung** cho đọc trước, kèm đường dẫn đầy đủ
+của file. Ứng dụng chưa cài nằm trong **Chưa cài trên máy này**, kèm liên kết tải.
+
+Kết nối HTTP nằm trong **Tuỳ chọn nâng cao**. Với kiểu này trang luôn che token, nên bước đầu là lệnh in đoạn cấu hình
+đầy đủ ra terminal:
+
+```bash
+npx github:vinhmdev/zano-relay agent-app snippet ỨNG-DỤNG --transport http
+```
+
+Thay `ỨNG-DỤNG` bằng tên ứng dụng hiện trên trang.
 
 ## Bảo mật của trang
 

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { CliModule } from "../../../src/bootstrap/cli_module.ts";
-import { AGENT_APP_IDS } from "../../../src/bootstrap/agent_app_module.ts";
+import { AGENT_APP_IDS } from "../../../src/domains/integration/agent_apps/models/agent_app_model.ts";
 import { UiModule, type UiServer } from "../../../src/bootstrap/ui_module.ts";
 import { DatabaseAdapter } from "../../../src/core/database/database_adapter.ts";
 import { LoggerAdapter } from "../../../src/core/logging/logger_adapter.ts";

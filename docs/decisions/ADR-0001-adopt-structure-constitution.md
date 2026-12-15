@@ -49,9 +49,10 @@ There is no `contracts/` or `generated/` yet, because nothing is generated. Buck
 | `media` | Files carried by messages. It grows separately in step 3 (downloads, dedupe, disk limits) and has different failure modes (network, disk). |
 | `sync` | Getting data in: account sync, the listener, ingest, checkpoints, runs, and from step 3 listener leases. All of it is pacing, retries and process concerns. |
 | `reporting` | Read-only views across everything (stats). Kept separate so read paths never pick up write logic. |
+| `integration` | The owner's agent apps: finding them and keeping Zano-relay's entry in their MCP config. Added 2026-12-15 with the writes of [ADR-0007](ADR-0007-local-config-ui-and-send-policy.md) §9 (it was `bootstrap/agent_app_module.ts` while read-only). |
 | `notification` | Added by [ADR-0004](ADR-0004-webhook-notifications.md): telling the owner's systems (webhook) about new messages and session loss. Its own failure modes (a receiver that is down or refuses) and retry policy. |
 
-Six (seven since ADR-0004) is within the constitution's 4–8 range. Each domain has one reason to change. A new domain needs a new ADR; the structure check
+Six (seven since ADR-0004, eight since 2026-12-15) is within the constitution's 4–8 range. Each domain has one reason to change. A new domain needs a new ADR; the structure check
 rejects any domain name not in this list.
 
 ### 4. Ratified role suffixes

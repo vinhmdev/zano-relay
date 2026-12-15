@@ -11,6 +11,7 @@ import type {
   OrcaBotList,
 } from "../models/agent_app_model.ts";
 import { AGENT_APP_IDS } from "../models/agent_app_model.ts";
+import { AgentAppChangeScreen } from "./agent_app_change_screen.tsx";
 import { copyTextToClipboard } from "../../../../shared/interface/copy_button_screen.tsx";
 import type { CopyText } from "../../../../shared/interface/copy_button_screen.tsx";
 import { DetailDisclosureScreen } from "../../../../shared/interface/detail_disclosure_screen.tsx";
@@ -65,6 +66,7 @@ const OTHER_APP: AgentApp = {
   install_url: null,
   config_path: null,
   write_method: "snippet_only",
+  writable_transports: [],
   restart_note: "Mở lại ứng dụng nếu nó không tự nhận.",
   entries: [],
 };
@@ -232,16 +234,20 @@ function SnippetPanel({
   appId,
   instance,
   bot,
+  transport,
+  onTransportChange,
   agentAppApi,
   copyText,
 }: {
   appId: AgentAppId;
   instance: string;
   bot?: string;
+  transport: McpTransport;
+  /** null: this app has one kind of connection */
+  onTransportChange: ((transport: McpTransport) => void) | null;
   agentAppApi: AgentAppApi;
   copyText: CopyText;
 }) {
-  const [transport, setTransport] = useState<McpTransport>("stdio");
   const [snippet, setSnippet] = useState<AgentAppSnippet | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -258,7 +264,6 @@ function SnippetPanel({
     };
   }, [appId, instance, transport, bot, agentAppApi]);
 
-  const canUseHttp = !STDIO_ONLY_APPS.includes(appId);
   return (
     <div class="connect">
       {snippet === null && error === null && <p class="muted small">Đang lấy cách kết nối…</p>}
@@ -309,14 +314,14 @@ function SnippetPanel({
           </div>
         </>
       )}
-      {canUseHttp && (
+      {onTransportChange !== null && (
         <DetailDisclosureScreen summary="Tuỳ chọn nâng cao" isInitiallyOpen={transport === "http"}>
           <label class="field field--row">
             <span class="field__label">Kiểu kết nối</span>
             <select
               class="field__input"
               value={transport}
-              onChange={(event) => setTransport(event.currentTarget.value === "http" ? "http" : "stdio")}
+              onChange={(event) => onTransportChange(event.currentTarget.value === "http" ? "http" : "stdio")}
             >
               <option value="stdio">Mặc định (khuyên dùng)</option>
               <option value="http">Qua tiến trình nền (HTTP)</option>
@@ -390,7 +395,7 @@ function OrcaConnect({ instance, agentAppApi, copyText }: { instance: string; ag
           Chọn bot để lấy lệnh.
         </p>
       ) : (
-        <SnippetPanel appId="orca" instance={instance} bot={bot} agentAppApi={agentAppApi} copyText={copyText} />
+        <SnippetPanel appId="orca" instance={instance} bot={bot} transport="stdio" onTransportChange={null} agentAppApi={agentAppApi} copyText={copyText} />
       )}
     </div>
   );
@@ -404,7 +409,7 @@ function entryLabel(entry: AgentAppEntry, instance: string): string {
 
 /**
  * The server's detail of an entry, split into a plain line for the card and the technical value (argv, a path, a URL,
- * a flag) for its (i) (review b9d0863 #3). Detail texts of src/bootstrap/agent_app_module.ts `statusOfEntry`; any
+ * a flag) for its (i) (review b9d0863 #3). Detail texts of src/domains/integration/agent_apps/services/server_entry_service.ts `statusOf`; any
  * other text is already plain words and stays on the card.
  */
 const DETAIL_PATTERNS: ReadonlyArray<{ pattern: RegExp; line: string; label: string }> = [
@@ -447,7 +452,16 @@ function EntryRow({ entry, instance, copyText }: { entry: AgentAppEntry; instanc
   );
 }
 
-function AppCard({ app, instance, agentAppApi, copyText }: { app: AgentApp; instance: string; agentAppApi: AgentAppApi; copyText: CopyText }) {
+interface AppCardProps {
+  app: AgentApp;
+  instance: string;
+  agentAppApi: AgentAppApi;
+  onChanged?: (app: AgentApp) => void;
+  copyText: CopyText;
+}
+
+function AppCard({ app, instance, agentAppApi, onChanged, copyText }: AppCardProps) {
+  const [transport, setTransport] = useState<McpTransport>("stdio");
   const [isConnectOpen, setIsConnectOpen] = useState(app.is_installed);
   const appId = toAppId(app.app_id);
   const isOther = app.app_id === "other";
@@ -456,6 +470,7 @@ function AppCard({ app, instance, agentAppApi, copyText }: { app: AgentApp; inst
   // the app's config file: technical, so behind Chi tiết (owner rule 12/12/2026); each entry's name is in its own (i)
   const technicalItems: DetailItem[] =
     app.config_path !== null && app.config_path !== undefined ? [{ label: "File cấu hình của ứng dụng", value: app.config_path, copyLabel: "Sao chép đường dẫn" }] : [];
+  const canChange = onChanged !== undefined && app.is_installed && app.writable_transports.length > 0;
   return (
     <article class="card app-card" aria-label={app.name}>
       <header class="app-card__head">
@@ -478,6 +493,12 @@ function AppCard({ app, instance, agentAppApi, copyText }: { app: AgentApp; inst
           ))}
         </ul>
       )}
+      {canChange && (
+        <>
+          <AgentAppChangeScreen key={`${instance} ${transport}`} app={app} instance={instance} transport={transport} agentAppApi={agentAppApi} onChanged={onChanged} copyText={copyText} />
+          <p class="muted small">Hoặc tự làm:</p>
+        </>
+      )}
       {appId !== null && !app.is_installed && (
         <button type="button" class="button button--link" aria-expanded={isConnectOpen} onClick={() => setIsConnectOpen(!isConnectOpen)}>
           {isConnectOpen ? "Ẩn cách kết nối" : "Xem cách kết nối"}
@@ -488,7 +509,14 @@ function AppCard({ app, instance, agentAppApi, copyText }: { app: AgentApp; inst
           {appId === "orca" ? (
             <OrcaConnect instance={instance} agentAppApi={agentAppApi} copyText={copyText} />
           ) : (
-            <SnippetPanel appId={appId} instance={instance} agentAppApi={agentAppApi} copyText={copyText} />
+            <SnippetPanel
+              appId={appId}
+              instance={instance}
+              transport={transport}
+              onTransportChange={STDIO_ONLY_APPS.includes(appId) ? null : setTransport}
+              agentAppApi={agentAppApi}
+              copyText={copyText}
+            />
           )}
           {app.restart_note !== undefined && app.restart_note !== "" && <p class="muted small">Sau đó: {app.restart_note}</p>}
         </>
@@ -506,7 +534,7 @@ function closeOnEscape(event: KeyboardEvent): void {
   details.querySelector("summary")?.focus();
 }
 
-/** Kết nối: one card per agent app, each snippet labelled with exactly what to do with it (ADR-0007 §9, read-only). */
+/** Kết nối: one card per agent app, each snippet labelled with exactly what to do with it, and, where the page can write, a Kết nối button (ADR-0007 §9). */
 export function AgentAppScreen({ instance, agentAppApi, copyText = copyTextToClipboard }: AgentAppScreenProps) {
   const [apps, setApps] = useState<AgentApp[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -531,6 +559,7 @@ export function AgentAppScreen({ instance, agentAppApi, copyText = copyTextToCli
     );
   }
 
+  const replaceApp = (changed: AgentApp): void => setApps((shown) => (shown ?? []).map((app) => (app.app_id === changed.app_id ? changed : app)));
   const installed = apps.filter((app) => app.is_installed);
   const absent = apps.filter((app) => !app.is_installed);
   const hasOther = apps.some((app) => app.app_id === "other");
@@ -539,7 +568,7 @@ export function AgentAppScreen({ instance, agentAppApi, copyText = copyTextToCli
     <section class="subscreen">
       <h2 class="screen__title">Ứng dụng agent</h2>
       <p class="muted small">
-        Bấm nút Sao chép, rồi làm đúng dòng in đậm ở trên nút.
+        Bấm Kết nối, xem thay đổi rồi đồng ý. Ứng dụng không có nút Kết nối thì bấm Sao chép và làm đúng dòng in đậm ở trên nút.
         {instance !== "default" && ` Cách kết nối dưới đây dành cho instance “${instance}”.`}
       </p>
       <div class="prewarm">
@@ -554,7 +583,7 @@ export function AgentAppScreen({ instance, agentAppApi, copyText = copyTextToCli
       </div>
       <div class="grid grid--apps">
         {installed.map((app) => (
-          <AppCard key={app.app_id} app={app} instance={instance} agentAppApi={agentAppApi} copyText={copyText} />
+          <AppCard key={app.app_id} app={app} instance={instance} agentAppApi={agentAppApi} onChanged={replaceApp} copyText={copyText} />
         ))}
         {!hasOther && <AppCard app={OTHER_APP} instance={instance} agentAppApi={agentAppApi} copyText={copyText} />}
       </div>

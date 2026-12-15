@@ -609,11 +609,13 @@ src/
                 listener (lệnh listen), listener_leases (ai giữ listener)
     reporting/  stats
     notification/ webhook (tin mới + mất phiên → POST tới các nơi nhận trong webhook_targets.json, hàng chờ bền trong SQLite, ADR-0004)
+    integration/ agent_apps (tìm ứng dụng agent, đoạn cấu hình để dán, thêm, cập nhật, gỡ và khôi phục kết nối, ADR-0007 §9)
     (mỗi feature: index.ts + models/ services/ usecases/ adapters/ interface/ khi cần)
 migrations/                  0001_init.sql, 0002_mcp_server.sql, 0003_allowlist_bindings.sql, 0004_webhook_notifications.sql,
                              0005_login_unavailable_streak.sql, 0006_listener_kicked_incident.sql,
                              0007_phone_sync_requests.sql đến 0010_backfill_phone_sync_run_range.sql, 0011_drafts.sql,
-                             0012_send_policies.sql, 0013_cloud_review.sql, 0014_cloud_notice_posts.sql
+                             0012_send_policies.sql, 0013_cloud_review.sql, 0014_cloud_notice_posts.sql,
+                             0015_webhook_targets.sql
 docs/                        README.md (mục lục), hướng dẫn người dùng, development.md, database.md, glossary.md, domain-map.md,
                              decisions/, known-violations.md, documentation-standard.md, launchd/
 tests/                       unit/ và integration/ soi gương src/ (<tên>_test.ts), fixtures/, support/

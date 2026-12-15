@@ -1545,7 +1545,7 @@ export interface paths {
         put?: never;
         /**
          * Compute a change to the app's config and return a masked diff; nothing is written
-         * @description The server builds the entry from its own template: no field carries a command, a path or file content. 409 `managed_elsewhere` (Orca's entry), `entry_conflict` (a same-named entry that is not Zano-relay's, or an add where one exists), `unparseable_file`, `path_outside_home` (a symlink out of $HOME), `refused` (this app or transport is copy and paste only, or there is nothing to change).
+         * @description The server builds the entry from its own template: no field carries a command, a path or file content. 409 `managed_elsewhere` (Orca's entry, or a restore that would change one), `entry_conflict` (a same-named entry that is not Zano-relay's, or an add where one exists), `unparseable_file`, `path_outside_home` (a symlink out of $HOME), `refused` (this app or transport is copy and paste only, there is nothing to change, or the backup is gone). 404 `instance_unavailable` for an unknown instance.
          */
         post: {
             parameters: {
@@ -1609,7 +1609,7 @@ export interface paths {
         put?: never;
         /**
          * Back up, write atomically, re-read and verify; 409 if the file changed since the plan
-         * @description A plan is applied at most once. 404 `plan_expired` when it is unknown, used or older than 5 minutes; 409 `file_changed` when the file's SHA-256 is no longer the plan's; 409 `refused` when the app's CLI failed or the entry read back is not the planned one.
+         * @description A plan is applied at most once. 404 `plan_expired` when it is unknown, used or older than 5 minutes; 409 `file_changed` when the file's SHA-256 is no longer the plan's (write_method app_cli: when Zano-relay's own entry changed, since the app rewrites the rest of its file while it runs and its CLI touches that entry only); 409 `refused` when the app's CLI failed or the entry read back is not the planned one.
          */
         post: {
             parameters: {
@@ -2439,7 +2439,7 @@ export interface components {
             entry_name: string | null;
             /** @description the file that changes */
             file_path: string;
-            /** @description unified diff, tokens masked */
+            /** @description unified diff; tokens, comments and every value of other servers are shown as … */
             diff: string;
             /** @description null when the file does not exist yet */
             file_sha256: string | null;

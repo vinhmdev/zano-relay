@@ -18,6 +18,13 @@ function renderScreen(options: { instance?: string; agentAppApi?: AgentAppApi } 
   return { copyText, requests };
 }
 
+/** the read-only fakes below never change an app */
+const NO_CHANGES: Pick<AgentAppApi, "planChange" | "applyPlan" | "listBackups"> = {
+  planChange: () => Promise.reject(new Error("not used")),
+  applyPlan: () => Promise.reject(new Error("not used")),
+  listBackups: () => Promise.resolve([]),
+};
+
 const card = (name: string): HTMLElement => screen.getByRole("article", { name });
 
 describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
@@ -173,6 +180,7 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
             : app,
         ),
       getSnippet: (...args) => adapter.getSnippet(...args),
+      ...NO_CHANGES,
       listOrcaBots: () => adapter.listOrcaBots(),
     };
     renderScreen({ agentAppApi });
@@ -202,6 +210,7 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
             : app,
         ),
       getSnippet: (...args) => adapter.getSnippet(...args),
+      ...NO_CHANGES,
       listOrcaBots: () => adapter.listOrcaBots(),
     };
     renderScreen({ agentAppApi });
@@ -229,6 +238,7 @@ describe("AgentAppScreen (ADR-0007 §9, read-only)", () => {
     const agentAppApi: AgentAppApi = {
       listAgentApps: () => adapter.listAgentApps(),
       getSnippet: (...args) => adapter.getSnippet(...args),
+      ...NO_CHANGES,
       listOrcaBots: () => Promise.resolve({ bot_names: [], is_list_available: false }),
     };
     renderScreen({ agentAppApi });

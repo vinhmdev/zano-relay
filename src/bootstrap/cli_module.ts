@@ -13,6 +13,7 @@ import { SecretRedactionService } from "../core/logging/secret_redaction_service
 import { TimeService } from "../core/time/time_service.ts";
 import { CliContextAdapter, type CliDeps } from "../shared/cli/cli_context_adapter.ts";
 import { ConnectSessionUseCase, LoginUnavailableError, LoginWithQrUseCase, PersistSessionUseCase, SessionExpiredError, SessionHandler } from "../domains/identity/session/index.ts";
+import { AgentAppHandler, AgentAppLocatorAdapter } from "../domains/integration/agent_apps/index.ts";
 import { ExportHandler } from "../domains/messaging/export/index.ts";
 import { MessageSearchHandler } from "../domains/messaging/messages/index.ts";
 import { AllowlistHandler, ImportAllowlistUseCase, SendSettingsHandler } from "../domains/messaging/outbound/index.ts";
@@ -30,7 +31,6 @@ import { NPX_COMMAND, ProductNameConfig } from "../shared/config/product_name_co
 import { DaemonLaunchdModule } from "./daemon_launchd_module.ts";
 import { DaemonModule } from "./daemon_module.ts";
 import { DeleteDataModule } from "./delete_data_module.ts";
-import { AgentAppModule } from "./agent_app_module.ts";
 import { InstanceModule } from "./instance_module.ts";
 import { HttpConfigError, HttpPortInUseError, McpModule } from "./mcp_module.ts";
 import { UiModule } from "./ui_module.ts";
@@ -303,7 +303,7 @@ function buildProgram(deps: CliDeps = defaultDeps): Command {
   PingTargetHandler.register(program, deps);
   InstanceModule.register(program, deps);
   UiModule.register(program, deps);
-  AgentAppModule.register(program, deps);
+  AgentAppHandler.register(program, deps, AgentAppLocatorAdapter.defaultDeps);
   DaemonLaunchdModule.register(program, deps);
   DeleteDataModule.register(program, deps);
   registerDatabaseCommands(program, deps);

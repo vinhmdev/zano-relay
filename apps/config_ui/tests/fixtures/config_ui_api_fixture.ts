@@ -464,7 +464,7 @@ export const AGENT_APPS_FIXTURE: Schemas["AgentApp"][] = [
     install_url: "https://claude.com/download",
     config_path: "~/Library/Application Support/Claude/claude_desktop_config.json",
     write_method: "file_edit",
-    writable_transports: ["stdio", "http"],
+    writable_transports: ["stdio"],
     restart_note: "Thoát hẳn rồi mở lại app.",
     problem: null,
     entries: [],

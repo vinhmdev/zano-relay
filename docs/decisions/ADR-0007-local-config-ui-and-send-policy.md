@@ -12,7 +12,8 @@
   owner 2026-12-14**: an agent's `send_message` into Chỉ nháp becomes a draft instead of being refused, and the agent
   draft tools `create_draft`, `edit_draft`, `discard_draft` are removed (see "Send modes, as built", routing rule).
   **Cloud review built 2026-12-14** on top of send modes (a notice per draft in "Cloud của tôi", "ok" sends, "huỷ"
-  discards; see "Cloud review, as built").
+  discards; see "Cloud review, as built"). **The rest of phase B built 2026-12-15** (send log, ping targets edited on
+  the page, agent-app writes, upgrading an older database only when the owner asks; see "Rest of phase B, as built").
 - **Amended 2026-12-11 by [ADR-0010](ADR-0010-send-switch-on-page-and-cli.md)**: the send switch is `send.enabled` in
   config.yaml, re-read on every write and flipped from the page (Tổng quan) and `config send on|off`; the separate
   database "MCP send switch" (`send_settings.is_mcp_send_enabled`) of §4 is dropped, and no MCP tool reads or changes the
@@ -780,7 +781,7 @@ Server side only; the page (`apps/config_ui/`) is built separately and merged fr
   `is_mcp_send_enabled` = `send.enabled`). `pending_draft_count` was 0 and `is_draft_feature_ready` false until the
   drafts were built (see "Drafts, as built").
 - Ping targets are the single `notify.webhook_url` of the config, shown as target `config`, read-only.
-- Agent-app detection (`src/bootstrap/agent_app_module.ts`) reads each app's config file and compares entries with the
+- Agent-app detection (then `src/bootstrap/agent_app_module.ts`, now the feature `integration/agent_apps`) reads each app's config file and compares entries with the
   template; it never writes. It sits in bootstrap because it is machine-level and reads every instance's config, like
   `instance_module.ts` (KV-07); it moves to a feature when phase B adds the writes, diff and backups.
 - Migration `0007_phone_sync_requests.sql` (the number follows 0006, the listener incident) adds the queue of §5 with
@@ -1044,6 +1045,66 @@ parts of §4, §6, §8.1, §12 item 5 and §14 that concern modes.
 - After the 2026-12-14 review: `get_contact` and `list_groups` leave out hidden groups (before paging),
   `get_sync_status` and the sync summaries drop the states and errors of hidden groups, a policy row created again
   after a reset starts above its old versions, and `CreateDraftUseCase` reads the mode inside its write transaction.
+
+## Rest of phase B, as built (2026-12-15)
+
+Owner decision 2026-12-15 (item 174): build all of it, the button that adds the connection included. Where this section
+and §9, §10 or §14 differ, this section holds.
+
+### Send log (§12 item 6)
+
+- `GET /instances/{i}/send-attempts`: filters by action, status, origin and conversation, newest first, paged by id. It
+  is a third view of the **Nháp** tab (next to waiting and closed drafts) so the tab row still fits 360 px, and links an
+  attempt to its draft.
+- `send_attempts` has no status `drafted` (§14 is wrong there): a draft is not an attempt (see "Send modes, as built").
+
+### Ping targets (§10)
+
+- `webhook_targets.json` is written by temp file and rename, 0600, with **no backup copy**. This replaces "the same
+  backup-and-rename write as §9.3": an owner rule forbids copies of Zano-relay's own session, data and config, and a
+  copy of this file is a copy of the secrets in it. Backups exist only for other apps' files.
+- Until the file exists, `notify.webhook_url` acts as one virtual target with the id `config`. The first edit, or the
+  daemon's next start, writes it to the file and the key is no longer read. Migration 0015 gives old outbox rows the
+  same id, so nothing queued is lost (§14 said NULL).
+- Every target has its own delivery lane in the listener: a slow or failing one holds back only itself. Rows of a target
+  turned off or deleted are closed as `cancelled`. A file that cannot be read leaves rows waiting; it never drops them.
+- Session loss is recorded (`session_incidents`) with no target at all, since the page shows it.
+- `kind` can be edited. At most 20 targets. A test to an Orca target asks first on the page and needs `--yes` in the CLI,
+  because it starts a real bot run.
+
+### Agent apps (§9)
+
+- The code is the feature `integration/agent_apps` (a new domain, ADR-0001 §3), no longer a bootstrap module (KV-07).
+- **Writers.** A writer exists only where it could be checked; the others keep copy and paste (`writable_transports: []`):
+
+| App | Writes | Checked how (2026-12-15) |
+|---|---|---|
+| Claude Code | stdio, `claude mcp add-json` / `remove --scope user` | run with claude 2.1.347 in a throwaway HOME: add, update, remove, read back |
+| Antigravity | stdio, http, file edit | `agy mcp add` and `agy mcp list` in a throwaway HOME use the same file and read both shapes; http is written as `serverUrl`, the key its docs give |
+| VS Code | stdio, http, file edit (JSONC) | `code --add-mcp` in a throwaway profile writes the same file name, key and shapes |
+| Cursor | stdio, http, file edit | its docs only; the app is not on this machine |
+| Claude Desktop | stdio, file edit | its docs only; its file takes no http entry |
+| Codex CLI, Gemini CLI | none | not installed, so their `mcp` flags are unchecked; no TOML rewrite |
+| Windsurf | none | its docs name two different files for different versions |
+| Orca, others | none | as §9.1 |
+
+- **Claude Code over HTTP** stays copy and paste: `add-json` takes the entry as an argument, and every process on the
+  machine can read arguments. For the same reason an entry with headers or extra env is not updated by the page.
+- **Update for Claude Code** is remove, then add (its CLI has no update). When the add fails, the old entry is put back
+  and the answer says so.
+- **What "unchanged" means.** A file edit compares the whole file's SHA-256, as §9.3. With Claude Code only our own entry
+  is compared: running sessions rewrite `.claude.json` all the time, and its CLI changes only that entry.
+- **The edit is text surgery** in JSON and JSONC alike: only the bytes of our entry change. The result is parsed again and
+  compared with the old content plus our change before the owner sees the plan. A key written twice, text that is not
+  UTF-8, or a server value that is not an object is refused.
+- **An update keeps what the owner added**: `--read-only`, other env variables, and fields the template does not own
+  (`disabled`, approved tools).
+- **The diff** shows our entry with the token masked. Every other server's values and all comments are shown as `…`, since
+  three lines of context may hold somebody else's key.
+- **Restore** puts the whole file back. It is refused when it would change an entry managed by Orca. It also repairs a file
+  that no longer parses; the diff then shows how many lines go, not their text.
+- A file that gets the token is left readable by its owner only, whatever its mode was.
+- The log is opened before the write, so a change that cannot be recorded is not made.
 
 ## Consequences
 

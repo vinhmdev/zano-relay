@@ -89,6 +89,11 @@ của các instance được tách khỏi nhau. Đọc trước khi dùng với 
   bị Zalo thu gọn: đọc hết trước khi trả lời `ok`, hoặc duyệt trên trang. Giờ của máy lệch quá 2 phút so với
   Zalo thì `ok` gõ lúc tiến trình nghe tin nền dừng có thể bị coi là tới trễ, hoặc ngược lại vẫn được gửi dù đã cũ;
   `ok` đọc ngay khi tới thì không bị ảnh hưởng.
+- Mục kết nối trong một ứng dụng agent là một lệnh mà ứng dụng đó sẽ chạy. Vì vậy nút **Kết nối** trên
+  [trang cấu hình](config-page.md#kết-nối) chỉ ghi đúng lệnh cố định của Zano-relay, vào đúng tệp cố định của từng ứng
+  dụng, sau khi chủ tài khoản xem thay đổi và đồng ý. Không công cụ MCP nào gọi được nút này. Mỗi lần ghi có một dòng
+  trong `~/.config/zano-relay/agent_connections.log`, không kèm token. Kết nối HTTP ghi token vào tệp của ứng dụng đó;
+  bản sao lưu của tệp cũng có thể chứa token.
 - File cấu hình chứa HTTP token: ai có token và vào được máy này thì gọi được mọi công cụ qua HTTP. Giữ 0600, đổi token
   bằng `npx github:vinhmdev/zano-relay init-config --force` (tạo token mới, ghi đè cả tệp) hoặc sửa tay.
 - Bảo mật file phiên: `THƯ-MỤC-DỮ-LIỆU/session.json` (xem [Dữ liệu trên máy](data-and-backup.md)) nhạy cảm như mật khẩu: nó cho phép đăng nhập tài khoản Zalo mà không cần mật khẩu hay

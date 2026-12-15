@@ -6,8 +6,9 @@ agent đọc và tìm tin Zalo đã lưu. Danh sách công cụ agent nhận đ�
 ## Trước khi kết nối
 
 - Đã đăng nhập Zalo và đồng bộ ít nhất một lần, như mục **Bắt đầu** của [README](../README.md).
-- Cách nhanh nhất: mở mục **Kết nối** trên [trang cấu hình](config-page.md). Trang cho biết ứng dụng nào đã có
-  Zano-relay và đưa sẵn đoạn cấu hình đúng tên tệp của từng ứng dụng. Các mục dưới đây là cùng nội dung, để cấu hình tay.
+- Cách nhanh nhất: mở mục **Kết nối** trên [trang cấu hình](config-page.md#kết-nối) rồi bấm **Kết nối** ở thẻ của ứng
+  dụng. Nút này có với Claude Code, Claude Desktop, Cursor, Antigravity và VS Code. Ứng dụng khác thì trang đưa sẵn lệnh
+  hoặc đoạn cấu hình để sao chép. Các mục dưới đây là cùng nội dung, để cấu hình tay.
 
 Mỗi agent tự chạy một tiến trình `mcp` qua stdio. Nhiều agent chạy cùng lúc vẫn an toàn: chúng dùng chung cơ sở dữ liệu,
 giãn cách lời gọi Zalo và giới hạn gửi tin. Tiến trình `mcp` không tự nhận tin mới; tin mới do

@@ -863,9 +863,10 @@ paths:
       summary: Compute a change to the app's config and return a masked diff; nothing is written
       description: >-
         The server builds the entry from its own template: no field carries a command, a path or file content. 409
-        `managed_elsewhere` (Orca's entry), `entry_conflict` (a same-named entry that is not Zano-relay's, or an add
-        where one exists), `unparseable_file`, `path_outside_home` (a symlink out of $HOME), `refused` (this app or
-        transport is copy and paste only, or there is nothing to change).
+        `managed_elsewhere` (Orca's entry, or a restore that would change one), `entry_conflict` (a same-named entry that is not Zano-relay's, or an add
+        where one exists), `unparseable_file`,
+        `path_outside_home` (a symlink out of $HOME), `refused` (this app or transport is copy and paste only, there is
+        nothing to change, or the backup is gone). 404 `instance_unavailable` for an unknown instance.
       requestBody:
         required: true
         content:
@@ -899,8 +900,9 @@ paths:
       summary: Back up, write atomically, re-read and verify; 409 if the file changed since the plan
       description: >-
         A plan is applied at most once. 404 `plan_expired` when it is unknown, used or older than 5 minutes; 409
-        `file_changed` when the file's SHA-256 is no longer the plan's; 409 `refused` when the app's CLI failed or the
-        entry read back is not the planned one.
+        `file_changed` when the file's SHA-256 is no longer the plan's (write_method app_cli: when Zano-relay's own entry
+        changed, since the app rewrites the rest of its file while it runs and its CLI touches that entry only); 409
+        `refused` when the app's CLI failed or the entry read back is not the planned one.
       responses:
         "200":
           description: Written and verified
@@ -1656,7 +1658,7 @@ components:
         instance: { type: [string, "null"], description: "null for restore" }
         entry_name: { type: [string, "null"], description: "null for restore" }
         file_path: { type: string, description: "the file that changes" }
-        diff: { type: string, description: "unified diff, tokens masked" }
+        diff: { type: string, description: "unified diff; tokens, comments and every value of other servers are shown as …" }
         file_sha256: { type: [string, "null"], description: "null when the file does not exist yet" }
         backup_path: { type: [string, "null"], description: "where the old file is kept; null when there is none yet or the app's own CLI writes" }
         write_method: { type: string, enum: [app_cli, file_edit] }

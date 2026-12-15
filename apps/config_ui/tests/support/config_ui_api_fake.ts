@@ -145,6 +145,10 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
   const syncRunMs = options.syncRunMs ?? 5_000;
   const phoneSyncStepMs = options.phoneSyncStepMs ?? 4_000;
   let isOff = false;
+  const agentApps = structuredClone(AGENT_APPS_FIXTURE);
+  const agentAppPlans = new Map<string, { plan: Schemas["AgentAppPlan"]; transport: "stdio" | "http" }>();
+  const agentAppBackups = new Map<string, Schemas["AgentAppBackup"][]>();
+  let planCount = 0;
   const fixtures = createInstanceFixtures(now());
   let nextRunId = 500;
   let nextPhoneRequestId = 70;
@@ -626,8 +630,48 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
     return error(404, "not_found", "Không có đường dẫn này trong bản giả lập.");
   }
 
-  function handleAgentApps(method: string, rest: string[], url: URL): FakeResponse {
-    if (method === "GET" && rest.length === 0) return json(200, { apps: AGENT_APPS_FIXTURE });
+  /** Plan and apply as the server does them: nothing changes before apply, a plan works once, tokens stay masked. */
+  function handleAgentAppChange(method: string, app: Schemas["AgentApp"], rest: string[], body: unknown): FakeResponse {
+    const file = (app.config_path ?? "").replace(/^~/, "/Users/u");
+    if (method === "GET" && rest[0] === "backups") return json(200, { items: agentAppBackups.get(app.app_id) ?? [] });
+    if (method === "POST" && rest[0] === "plans" && rest.length === 1) {
+      const change = (body ?? {}) as { action?: string; instance?: string; transport?: string; backup_id?: string };
+      if (app.writable_transports.length === 0) return error(409, "refused", `${app.name}: trang chưa tự ghi được; dùng nút Sao chép.`);
+      const entryName = change.instance === "default" ? "zano-relay" : `zano-relay-${change.instance ?? ""}`;
+      const isCli = app.write_method === "app_cli";
+      const line = change.action === "remove" ? "-" : "+";
+      const added = change.transport === "http"
+        ? [`"url": "http://127.0.0.1:8765/mcp",`, `"headers": { "Authorization": "Bearer ${MOCK_HTTP_TOKEN_MASKED}" }`]
+        : [`"command": "npx",`, `"args": ["-y", "github:vinhmdev/zano-relay", "--instance", "${change.instance ?? ""}", "mcp"]`];
+      const isRestore = change.action === "restore";
+      const plan: Schemas["AgentAppPlan"] = {
+        plan_id: `plan-${++planCount}`, action: change.action as Schemas["AgentAppPlan"]["action"], instance: isRestore ? null : (change.instance ?? null), entry_name: isRestore ? null : entryName, file_path: file,
+        diff: [`--- ${file}`, `+++ ${file}`, "@@ -1,5 +1,9 @@", " {", "   \"mcpServers\": {", `${line}    "${entryName}": {`, ...added.map((text) => `${line}      ${text}`), `${line}    },`, "     \"github\": {", "       \"command\": \"…\""].join("\n"),
+        file_sha256: "0".repeat(64), backup_path: isCli ? null : `${file}.zano-relay-20261215T080000000Z.bak`, write_method: isCli ? "app_cli" : "file_edit",
+        cli_command: isCli ? `claude mcp ${change.action === "remove" ? "remove" : "add-json"} --scope user ${entryName}` : null, restart_note: app.restart_note ?? "", expires_at: now() + 300_000,
+      };
+      agentAppPlans.set(plan.plan_id, { plan, transport: change.transport === "http" ? "http" : "stdio" });
+      return json(201, plan);
+    }
+    if (method === "POST" && rest[0] === "plans" && rest[2] === "apply") {
+      const planned = agentAppPlans.get(rest[1] ?? "");
+      agentAppPlans.delete(rest[1] ?? "");
+      if (planned === undefined) return error(404, "plan_expired", "Bản xem trước này đã dùng hoặc đã quá 5 phút. Bấm lại để xem thay đổi mới nhất.");
+      const { plan, transport } = planned;
+      if (plan.instance !== null) {
+        const status = plan.action === "remove" ? "missing" : "current";
+        const entry = { instance: plan.instance, entry_name: plan.entry_name ?? "", transport: status === "missing" ? null : transport, status, detail: null } as const;
+        const others = app.entries.filter((item) => item.instance !== plan.instance);
+        app.entries = [entry, ...others];
+      }
+      if (plan.backup_path !== null) agentAppBackups.set(app.app_id, [{ backup_id: `b${planCount}`, path: plan.backup_path, created_at: now() }, ...(agentAppBackups.get(app.app_id) ?? [])].slice(0, 5));
+      return json(200, { is_verified: true, backup_path: plan.backup_path, restart_note: plan.restart_note, app });
+    }
+    return error(404, "not_found", "Không có đường dẫn này trong bản giả lập.");
+  }
+
+  function handleAgentApps(method: string, rest: string[], url: URL, body: unknown): FakeResponse {
+    if (method === "GET" && rest.length === 0) return json(200, { apps: agentApps });
     if (method === "GET" && rest.join("/") === "orca/bots") return json(200, ORCA_BOTS_FIXTURE);
     const appId = rest[0] ?? "";
     const isKnownApp = appId === "other" || AGENT_APPS_FIXTURE.some((app) => app.app_id === appId);
@@ -647,7 +691,8 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
         is_complete: transport === "stdio", full_snippet_command: command,
       });
     }
-    return error(404, "not_found", "Bản giả lập chưa có thao tác này (giai đoạn B).");
+    const app = agentApps.find((item) => item.app_id === appId);
+    return app === undefined ? error(404, "not_found", "Không biết app này.") : handleAgentAppChange(method, app, rest.slice(1), body);
   }
 
   return {
@@ -704,7 +749,7 @@ export function createConfigUiApiFake(options: ConfigUiApiFakeOptions = {}) {
         if (!state.fixture.summary.is_openable) return error(422, "instance_unavailable", state.fixture.summary.error ?? "Không mở được.");
         return handleInstance(method, state, segments.slice(2), request.body, url);
       }
-      if (segments[0] === "agent-apps") return handleAgentApps(method, segments.slice(1), url);
+      if (segments[0] === "agent-apps") return handleAgentApps(method, segments.slice(1), url, request.body);
       return error(404, "not_found", "Không có đường dẫn này.");
     },
   };

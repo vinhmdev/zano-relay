@@ -30,6 +30,7 @@ import { NPX_COMMAND } from "../shared/config/product_name_config.ts";
 import { UiHttpError, UiResponseService } from "../shared/ui/ui_response_service.ts";
 import type { UiInstanceContext, UiRequest, UiResponse, UiRoute } from "../shared/ui/ui_route_model.ts";
 import type { ZaloClient } from "../shared/zalo/zalo_client_model.ts";
+import { AgentAppHttpHandler, AgentAppLocatorAdapter, type AgentAppDeps } from "../domains/integration/agent_apps/index.ts";
 import { ListAccountsUseCase } from "../domains/identity/account/index.ts";
 import { CheckSessionUseCase, LoginHttpHandler, TrackLoginStreakUseCase, type LoginStateView, type QrLoginDriver, type SessionCheck } from "../domains/identity/session/index.ts";
 import { ImportAllowlistUseCase, SendAttemptHttpHandler, SendSettingsHttpHandler } from "../domains/messaging/outbound/index.ts";
@@ -39,7 +40,6 @@ import { CloudReviewHttpHandler, DiscardBlockedDraftsUseCase, DraftHttpHandler, 
 import { GetSyncStatusUseCase, SyncHttpHandler } from "../domains/sync/account_sync/index.ts";
 import { ListenerLeaseRepository } from "../domains/sync/listener_leases/index.ts";
 import { PhoneSyncRequestHttpHandler } from "../domains/sync/phone_sync_requests/index.ts";
-import { AGENT_APP_IDS, AgentAppModule, type AgentAppDeps, type McpTransport } from "./agent_app_module.ts";
 import { DaemonLaunchdModule, type DaemonLaunchdDeps } from "./daemon_launchd_module.ts";
 import { InstanceModule } from "./instance_module.ts";
 
@@ -383,7 +383,7 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
     ...CloudReviewHttpHandler.routes(),
     ...(o.daemonLaunchd ? DaemonLaunchdModule.routes(o.daemonLaunchd) : []),
   ];
-  const agentApps = (): AgentAppDeps => o.agentApps ?? AgentAppModule.defaultDeps();
+  const agentApps = new AgentAppHttpHandler(() => o.agentApps ?? AgentAppLocatorAdapter.defaultDeps(), o.now ?? Date.now);
 
   /** GET /instances: every known instance, whether it can be opened, and its state (read-only; nothing is claimed). */
   const listInstances = async (): Promise<Record<string, unknown>> => {
@@ -415,26 +415,7 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
       o.log.info("Trang yêu cầu tắt (nút Tắt trang); đang tắt trang cấu hình…");
       return json({ message: `Đã tắt trang cấu hình. Mở lại bằng ${CLI_NAME} web.` }, 202);
     }
-    if (method === "GET" && rest === "/agent-apps") return json({ apps: AgentAppModule.listApps(agentApps()) });
-    if (method === "GET" && rest === "/agent-apps/orca/bots") return json(await AgentAppModule.listOrcaBots(agentApps()));
-    // GET only: the full http.token is never sent over HTTP (ADR-0007 §9); the terminal command prints it whole
-    const snippet = /^\/agent-apps\/([a-z_]+)\/snippet$/.exec(rest);
-    if (snippet && method === "GET") {
-      const appId = snippet[1] ?? "";
-      if (!(AGENT_APP_IDS as readonly string[]).includes(appId)) throw new UiHttpError(404, "not_found", `Không biết ứng dụng ${appId}`);
-      const input = Object.fromEntries(req.query);
-      const instance = typeof input.instance === "string" ? input.instance : "";
-      const transport = (input.transport ?? "stdio") as McpTransport;
-      if (!INSTANCE_PATTERN.test(instance) || (transport !== "stdio" && transport !== "http")) throw new UiHttpError(422, "invalid_request", "Cần instance hợp lệ và transport stdio hoặc http.");
-      const bot = typeof input.bot === "string" ? { bot: input.bot } : {};
-      const s = AgentAppModule.snippet(appId, instance, transport, { reveal: false, ...bot }, agentApps());
-      return json({
-        format: s.format, text_masked: s.text, action: s.action, file_path: s.file_path, file_key: s.file_key, entry_name: s.entry_name,
-        // stdio carries no secret, so the text is the whole snippet; http has the token masked
-        is_complete: transport === "stdio", full_snippet_command: AgentAppModule.snippetCommand(appId, instance, transport),
-      });
-    }
-    return null;
+    return agentApps.handle(method, rest, req);
   };
 
   const instanceRoute = async (method: string, name: string, rest: string, req: Omit<UiRequest, "params">): Promise<UiResponse | null> => {
