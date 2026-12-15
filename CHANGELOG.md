@@ -8,13 +8,16 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 ## [0.2.1] - 2026-12-15
 
 **Tiến trình nghe tin nền phải chạy bản mới trước khi kéo lại lịch sử từ điện thoại.** Mở trang cấu hình của bản mới bằng
-`npx`: trang tự chuyển tiến trình nền sang bản mới trong vài giây, không cần bấm gì. Chỉ bấm **Bật lại** ở thẻ **Nghe tin
-mới** (mục **Tổng quan**) khi thẻ báo bản cũ hơn hoặc báo tiến trình đã dừng. Nếu cài bằng `make` thì chạy
-`make daemon-install`: trang không đụng tới tiến trình cài kiểu đó. Lần kéo chạy trong tiến trình nền, nên tiến trình còn
-chạy bản cũ vẫn chạy mã cũ. Sau đó bấm **Kéo lịch sử từ điện thoại**. Tin đã lưu không bị trùng.
+`npx`: trang tự chuyển tiến trình nền sang bản mới trong vài giây, không cần bấm gì. Riêng dữ liệu từ bản 0.1.1 thì phải
+bấm **Nâng cấp** ở thẻ **Cần nâng cấp dữ liệu** trước: tới lúc đó trang giữ nguyên tiến trình nền cũ, và nâng cấp xong thì
+tiến trình nền mới chạy lại bằng bản mới. Chỉ bấm **Bật lại** ở thẻ **Nghe tin mới** (mục **Tổng quan**) khi thẻ báo bản
+cũ hơn hoặc báo tiến trình đã dừng. Nếu cài bằng `make` thì chạy `make daemon-install`: trang không đụng tới tiến trình
+cài kiểu đó. Lần kéo chạy trong tiến trình nền, nên tiến trình còn chạy bản cũ vẫn chạy mã cũ. Sau đó bấm **Kéo lịch sử từ điện thoại**. Tin đã lưu không bị trùng.
 
 ### Sửa
 
+- Trong nhóm, agent trả lời được tin của người khác ở bất kỳ lúc nào, không còn giới hạn trong 24 giờ qua. Vẫn phải có
+  `in_response_to`; các chế độ tag và nháp giữ nguyên.
 - Kéo lịch sử từ điện thoại không còn dừng sớm vì vài tin lạ. Ở bản 0.2.0, hai tin không có giờ trong hội thoại đầu có thể
   làm dừng cả lần kéo, và kéo lại vẫn dừng ở đúng chỗ đó. Nay trang lưu hết các tin lưu được rồi mới xét kết quả.
 - Lần kéo báo **Lỗi** khi không lưu được từ 5 tin trở lên và số đó chiếm từ 10% số tin nhận được, hoặc khi nhận từ 3 tin mà
