@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mock, test } from "node:test";
+import { mock, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -49,6 +49,8 @@ const resetFiles = (): void => {
   fs.rmSync(RUNTIME, { recursive: true, force: true });
   fs.rmSync(SESSION, { force: true });
 };
+
+const { renameSync } = fs;
 
 test("install: copies the build out of the checkout, writes a 0600 plist that runs it with the given node, and bootstraps it", async () => {
   resetFiles();
@@ -200,6 +202,155 @@ test("Bật lại on a job that outlives the wait: refused, then the job is load
   assert.equal((await DaemonLaunchdModule.remove(config(), l.deps)).isRemoved, true);
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(l.jobs.has(LABEL), false, "logged out: nothing brings the listener back");
+});
+
+/** What the loaded job runs: the text of its cli.js; null when nothing is loaded. */
+const runningBuild = (l: ReturnType<typeof fakeLaunchd>): string | null => {
+  const cli = l.jobs.get(LABEL)?.job?.arguments?.[1];
+  return cli === undefined ? null : fs.readFileSync(cli, "utf8");
+};
+const CLI = path.join(PACKAGE, "dist", "cli.js");
+const isBack = async (l: ReturnType<typeof fakeLaunchd>): Promise<void> => {
+  for (let i = 0; i < 500 && !l.jobs.has(LABEL); i++) await new Promise((r) => setTimeout(r, 2));
+  assert.ok(l.jobs.has(LABEL), "the listener is loaded again");
+};
+/** An installed, running listener of an older build; the package now holds a newer one. */
+async function olderListener(t: TestContext) {
+  resetFiles();
+  const l = fakeLaunchd();
+  await DaemonLaunchdModule.install(config(), l.deps);
+  fs.writeFileSync(CLI, "// newer\n");
+  t.after(() => fs.writeFileSync(CLI, "// cli\n"));
+  return l;
+}
+const messageOf = async (work: Promise<unknown>): Promise<string> => {
+  const err = await work.then(() => null, (e: Error) => e);
+  assert.equal(err?.name, "DaemonLaunchdError", String(err));
+  return err?.message ?? "";
+};
+const STILL_TRYING = /Nghe tin nền đang dừng; trang còn thử lại trong khoảng một phút/;
+
+test("Bật lại pressed twice while launchd refuses the new plist four times: both answers promise retries, and the new build is loaded", async (t) => {
+  const l = await olderListener(t);
+  l.timing.bootstrapErrors = 4;
+  assert.match(await messageOf(DaemonLaunchdModule.install(config(), l.deps)), STILL_TRYING);
+  assert.match(await messageOf(DaemonLaunchdModule.install(config(), l.deps)), STILL_TRYING);
+  assert.equal(l.jobs.has(LABEL), false);
+  await isBack(l);
+  assert.equal(runningBuild(l), "// newer\n");
+  const count = l.writes().length;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(l.writes().length, count, "one watch, and it ends once the job is loaded");
+});
+
+test("an install that launchd refuses with nothing loaded keeps trying too: after a good Nâng cấp, and after one refused because the job was slow to stop", async (t) => {
+  const upgraded = await olderListener(t);
+  await DaemonLaunchdModule.withListenerStopped(config(), upgraded.deps, () => null, () => 1);
+  upgraded.timing.bootstrapErrors = 2;
+  assert.match(await messageOf(DaemonLaunchdModule.install(config(), upgraded.deps)), STILL_TRYING);
+  await isBack(upgraded);
+  assert.equal(runningBuild(upgraded), "// newer\n");
+
+  const slow = await olderListener(t);
+  slow.timing.exitMs = 40_000;
+  assert.match(await messageOf(DaemonLaunchdModule.withListenerStopped(config(), slow.deps, () => null, () => 1)), /Chưa nâng cấp gì/);
+  slow.timing.now += 60_000;
+  slow.timing.bootstrapErrors = 2;
+  assert.match(await messageOf(DaemonLaunchdModule.install(config(), slow.deps)), STILL_TRYING);
+  await isBack(slow);
+  assert.equal(runningBuild(slow), "// newer\n");
+});
+
+test("the watch after a refused new plist ends when somebody else loads the job: no warning about it later, and a bootout by hand stays", async (t) => {
+  const l = await olderListener(t);
+  await DaemonLaunchdModule.withListenerStopped(config(), l.deps, () => null, () => 1);
+  l.timing.bootstrapErrors = 2;
+  const logs: string[] = [];
+  const log = LoggerAdapter.createLogger("info", (line) => logs.push(line));
+  await messageOf(DaemonLaunchdModule.install(config(), { ...l.deps, log }));
+  await l.deps.bootstrap(PLIST);
+  const count = l.writes().length;
+  await new Promise((r) => setTimeout(r, 50));
+  l.jobs.delete(LABEL);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(l.writes().length, count);
+  assert.deepEqual(logs.filter((line) => line.includes("phút sau khi")), []);
+});
+
+test("the old job was loaded from another path: the watch after a refused new plist loads the new one, also when that old file is gone", async (t) => {
+  for (const isGone of [false, true]) {
+    const l = await olderListener(t);
+    const other = path.join(home, "other.plist");
+    fs.copyFileSync(PLIST, other);
+    const job = l.jobs.get(LABEL)?.job;
+    assert.ok(job);
+    job.plistPath = other;
+    if (isGone) fs.rmSync(other);
+    l.timing.bootstrapErrors = 2;
+    assert.match(await messageOf(DaemonLaunchdModule.install(config(), l.deps)), STILL_TRYING);
+    await isBack(l);
+    assert.equal(l.jobs.get(LABEL)?.job?.plistPath, PLIST, `old file gone: ${isGone}`);
+    assert.equal(runningBuild(l), "// newer\n");
+    fs.rmSync(other, { force: true });
+  }
+});
+
+test("an old plist that cannot be read counts as none: Bật lại installs the new build", async (t) => {
+  const l = await olderListener(t);
+  fs.chmodSync(PLIST, 0o000);
+  assert.equal((await DaemonLaunchdModule.install(config(), l.deps)).isReplaced, true);
+  assert.equal(runningBuild(l), "// newer\n");
+});
+
+test("a failed Bật lại says only what is true: not 'đã chạy lại' when the old node is gone, no retries without a plist, one full stop", async (t) => {
+  const dir = path.dirname(PLIST);
+  t.after(() => {
+    fs.chmodSync(dir, 0o700);
+    fs.writeFileSync(NODE, "");
+  });
+  const noNode = await olderListener(t);
+  const newNode = path.join(home, "node", "bin", "node-new");
+  fs.writeFileSync(newNode, "");
+  fs.rmSync(NODE);
+  fs.chmodSync(dir, 0o500);
+  const cannotRun = await messageOf(DaemonLaunchdModule.install(config(), { ...noNode.deps, nodePath: newNode }));
+  assert.match(cannotRun, /EACCES.*Nghe tin nền chưa chạy được: không còn Node.*bấm Bật lại\.$/);
+  assert.doesNotMatch(cannotRun, /đã chạy lại/);
+  fs.chmodSync(dir, 0o700);
+  fs.writeFileSync(NODE, "");
+
+  const noPlist = await olderListener(t);
+  fs.rmSync(PLIST);
+  fs.chmodSync(dir, 0o500);
+  const nothingToLoad = await messageOf(DaemonLaunchdModule.install(config(), noPlist.deps));
+  assert.match(nothingToLoad, /EACCES.*không còn file cài đặt để chạy lại.*bấm Bật lại\.$/);
+  assert.doesNotMatch(nothingToLoad, /còn thử lại|đã chạy lại/);
+  fs.chmodSync(dir, 0o700);
+
+  const stuck = await olderListener(t);
+  fs.rmSync(PLIST);
+  stuck.stuck.isBootoutStuck = true;
+  const stillThere = await messageOf(DaemonLaunchdModule.install(config(), stuck.deps));
+  assert.match(stillThere, /Trang không tự chạy lại được vì không còn file cài đặt/);
+  assert.doesNotMatch(stillThere, /trang tự chạy lại nó/);
+
+  for (const why of ["Hết giờ chờ.", "Hết giờ chờ"]) {
+    const l = await olderListener(t);
+    const failed = await messageOf(DaemonLaunchdModule.withListenerStopped(config(), l.deps, () => null, () => {
+      throw new Error(why);
+    }));
+    assert.equal(failed, "Chưa nâng cấp xong: Hết giờ chờ. Nghe tin nền đã chạy lại như cũ.");
+  }
+  const locked = await olderListener(t);
+  const broken = mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+    if (to === PLIST) throw new Error("Khoá đang bận.");
+    return renameSync(from, to);
+  });
+  try {
+    assert.equal(await messageOf(DaemonLaunchdModule.install(config(), locked.deps)), "Chưa cài lại: Khoá đang bận. Nghe tin nền đã chạy lại.");
+  } finally {
+    broken.mock.restore();
+  }
 });
 
 test("web start from a git checkout does not move jobs onto that build unless ZANO_RELAY_DEV_REFRESH=1; install from it still works", async () => {

@@ -60,6 +60,7 @@ const COMEBACK_WAIT_MS = 10 * 60_000;
 /** Loads refused in a row before the page stops trying to bring a listener back (about a minute). */
 const COMEBACK_TRIES = 10;
 const STILL_TRYING = "trang còn thử lại trong khoảng một phút, hãy để trang mở.";
+const CANNOT_RUN = "Nghe tin nền chưa chạy được: không còn Node hoặc bản Zano-relay mà nó chạy.";
 
 export interface DaemonLaunchdDeps {
   /** the user's home: ~/Library/LaunchAgents and the runtime copies live under it */
@@ -254,10 +255,13 @@ const stillRunningText = (label: string, stuck: { code: number | null }): string
   `Tiến trình nghe tin nền (${label}) vẫn chạy sau khi đã yêu cầu launchd dừng nó (launchctl bootout: mã ${stuck.code ?? "?"}). `
   + `Thử lại sau ít phút; xem: ${launchdPrint(label)}`;
 
-/** The same when the job was stopped to be replaced: `nothingDone` ("Chưa nâng cấp gì."), and who starts it again. */
-const stillStoppingText = (label: string, stuck: { code: number | null }, nothingDone: string): string =>
+/** The same when the job was stopped to be replaced: `nothingDone` ("Chưa nâng cấp gì."), and who starts it again (the page, when there is a plist to load). */
+const stillStoppingText = (label: string, stuck: { code: number | null }, nothingDone: string, plistFile: string): string =>
   `Đã yêu cầu nghe tin nền dừng, nhưng sau ${BOOTOUT_WAIT_MS / 1000} giây nó vẫn chạy. ${nothingDone} `
-  + `Nó có thể dừng bất cứ lúc nào. Nếu nó dừng trong ${COMEBACK_WAIT_MS / 60_000} phút tới, trang tự chạy lại nó như cũ, nên hãy để trang mở và thử lại sau ít phút. `
+  + "Nó có thể dừng bất cứ lúc nào. "
+  + (fs.existsSync(plistFile)
+    ? `Nếu nó dừng trong ${COMEBACK_WAIT_MS / 60_000} phút tới, trang tự chạy lại nó như cũ, nên hãy để trang mở và thử lại sau ít phút. `
+    : `Trang không tự chạy lại được vì không còn file cài đặt (${plistFile}), nên hãy thử lại sau ít phút. `)
   + `(${label}, launchctl bootout: mã ${stuck.code ?? "?"}; xem: ${launchdPrint(label)})`;
 
 /** Node and cli.js of a plist are both there: launchd can run what it names. */
@@ -265,6 +269,18 @@ function isRunnable(plistFile: string): boolean {
   const args = plistArguments(plistFile);
   return args !== null && args.length >= 2 && args.slice(0, 2).every((file) => fs.existsSync(file));
 }
+
+/** The text of a plist, null when there is none or it cannot be read (then there is nothing to put back). */
+function plistText(plistFile: string): string | null {
+  try {
+    return fs.readFileSync(plistFile, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/** A reason inside a longer message: it ends with exactly one full stop. */
+const asSentence = (why: string): string => `${why.trimEnd().replace(/\.+$/, "")}.`;
 
 /** One install or removal per label at a time in this process (a double click on Bật lại, a login during a refresh). */
 const busyLabels = new Map<string, Promise<unknown>>();
@@ -282,13 +298,13 @@ function oneAtATime<T>(label: string, work: () => Promise<T>): Promise<T> {
 const comebacks = new Map<string, symbol>();
 
 /**
- * We asked launchd to stop this job and then did not replace it, so it is ours to load again, from the plist it ran,
- * once it has gone. Runs beside the answer to the owner and holds neither the label nor the process. Ends when the job
- * is back (loaded by us or anybody else), its plist is gone, another install or removal took the label over, the job is
- * still loaded after COMEBACK_WAIT_MS, or the page closes.
+ * The label should run `plistFile` and does not: load it, as soon as launchd takes it. `stopping` is the job we asked to
+ * stop and that is still loaded, waited for first; null when nothing is loaded, so any job seen later is somebody else's.
+ * Runs beside the answer to the owner and holds neither the label nor the process. Ends when a job is back (loaded by us
+ * or anybody else), the plist is gone, another install or removal took the label over, the old job is still loaded after
+ * COMEBACK_WAIT_MS, launchd refused COMEBACK_TRIES times, or the page closes.
  */
-function bringBackOnceGone(label: string, old: LaunchdJobState | null, d: DaemonLaunchdDeps): void {
-  const plistFile = old?.job?.plistPath ?? LaunchdJobConfig.plistFile(label, d.home);
+function keepLoading(label: string, plistFile: string, stopping: LaunchdJobState | null, d: DaemonLaunchdDeps): void {
   const watch = Symbol(label);
   comebacks.set(label, watch);
   let failures = 0;
@@ -298,7 +314,7 @@ function bringBackOnceGone(label: string, old: LaunchdJobState | null, d: Daemon
     const now = await d.jobState(label);
     // another pid: launchd or somebody else started it again
     if (now?.loaded) {
-      if (now.pid !== null && now.pid !== (old?.pid ?? now.pid)) return true;
+      if (stopping === null || (now.pid !== null && now.pid !== (stopping.pid ?? now.pid))) return true;
       waited += COMEBACK_POLL_MS;
       if (waited < COMEBACK_WAIT_MS) return false;
       d.log?.warn(`Nghe tin nền ${label} vẫn chạy ${COMEBACK_WAIT_MS / 60_000} phút sau khi được yêu cầu dừng; trang không theo dõi nữa. Nếu sau này nó dừng, bấm Bật lại.`);
@@ -306,7 +322,8 @@ function bringBackOnceGone(label: string, old: LaunchdJobState | null, d: Daemon
     }
     const loaded = await bootstrapWithRetry(plistFile, d);
     if (loaded?.code === 0) {
-      d.log?.info(`Nghe tin nền ${label} đã dừng hẳn và được chạy lại như cũ.`);
+      if (isRunnable(plistFile)) d.log?.info(`Nghe tin nền ${label} đã được chạy lại.`);
+      else d.log?.warn(`Nghe tin nền ${label}: ${CANNOT_RUN}`);
       return true;
     }
     if (++failures < COMEBACK_TRIES) return false;
@@ -325,6 +342,25 @@ function bringBackOnceGone(label: string, old: LaunchdJobState | null, d: Daemon
     .finally(() => {
       if (comebacks.get(label) === watch) comebacks.delete(label);
     });
+}
+
+/**
+ * A step after the stop failed, so the listener is ours to start again: load `plistFile` and say what is true now.
+ * launchd also takes a plist whose program is gone, so only one that can run counts as running again.
+ * `say`: the words for "it runs again", and the button that repeats the step.
+ */
+async function loadAgain(label: string, plistFile: string, say: { done: string; button: string }, d: DaemonLaunchdDeps): Promise<string> {
+  if (!fs.existsSync(plistFile)) {
+    comebacks.delete(label);
+    return `Nghe tin nền đang dừng và không còn file cài đặt để chạy lại (${plistFile}). Xử lý lý do trên rồi bấm ${say.button}.`;
+  }
+  const loaded = await bootstrapWithRetry(plistFile, d);
+  if (loaded?.code === 0) {
+    comebacks.delete(label);
+    return isRunnable(plistFile) ? say.done : `${CANNOT_RUN} Xử lý lý do trên rồi bấm ${say.button}.`;
+  }
+  keepLoading(label, plistFile, null, d);
+  return `Nghe tin nền đang dừng và chưa chạy lại được (mã ${loaded?.code ?? "?"}); ${STILL_TRYING}`;
 }
 
 export interface DaemonInstallResult {
@@ -377,26 +413,21 @@ function install(config: ResolvedConfig, d: DaemonLaunchdDeps): Promise<DaemonIn
       } catch (restoreErr) {
         d.log?.warn(`Không ghi lại được ${oldPlistFile}: ${SecretRedactionService.redactText((restoreErr as Error).message)}`);
       }
-      const again = await bootstrapWithRetry(oldPlistFile, d);
-      if (again?.code === 0) {
-        comebacks.delete(label);
-        return new DaemonLaunchdError("refused", `Chưa cài lại: ${why}. Nghe tin nền đã chạy lại.`);
-      }
-      bringBackOnceGone(label, raw, d);
-      return new DaemonLaunchdError("refused", `Chưa cài lại: ${why}. Nghe tin nền đang dừng và chưa chạy lại được (mã ${again?.code ?? "?"}); ${STILL_TRYING}`);
+      return new DaemonLaunchdError("refused", `Chưa cài lại: ${asSentence(why)} ${await loadAgain(label, oldPlistFile, { done: "Nghe tin nền đã chạy lại.", button: "Bật lại" }, d)}`);
     };
     let copy: PackageCopy;
     if (isReplaced) {
       // the copy first (the old job keeps listening meanwhile), then stop the old job, then point the plist at the copy;
       // a job launchd will not let go keeps its plist and copy, and nothing is loaded over it (review finding 1)
       await prepare(false);
+      // read while the old job still runs: nothing about this file may fail once the listener is off
+      const oldPlistFile = raw.job?.plistPath ?? plistFile;
+      const oldPlist = plistText(oldPlistFile);
       const stuck = await bootoutAndWait(label, d);
       if (stuck) {
-        bringBackOnceGone(label, raw, d);
-        throw new DaemonLaunchdError("refused", stillStoppingText(label, stuck, "Chưa cài lại."));
+        keepLoading(label, oldPlistFile, raw, d);
+        throw new DaemonLaunchdError("refused", stillStoppingText(label, stuck, "Chưa cài lại.", oldPlistFile));
       }
-      const oldPlistFile = raw.job?.plistPath ?? plistFile;
-      const oldPlist = fs.existsSync(oldPlistFile) ? fs.readFileSync(oldPlistFile, "utf8") : null;
       try {
         copy = await prepare(true);
       } catch (err) {
@@ -409,8 +440,9 @@ function install(config: ResolvedConfig, d: DaemonLaunchdDeps): Promise<DaemonIn
     comebacks.delete(label);
     const loaded = await bootstrapWithRetry(plistFile, d);
     if (!loaded || loaded.code !== 0) {
-      if (isReplaced) bringBackOnceGone(label, raw, d);
-      throw new DaemonLaunchdError("refused", `launchctl bootstrap ${plistFile} không thành công (mã ${loaded?.code ?? "?"}). Xem log: ${logFile}${isReplaced ? `. Nghe tin nền đang dừng; ${STILL_TRYING}` : ""}`);
+      // also when nothing was loaded before: this call ended the watch of an earlier press, or follows a Nâng cấp
+      keepLoading(label, plistFile, null, d);
+      throw new DaemonLaunchdError("refused", `launchctl bootstrap ${plistFile} không thành công (mã ${loaded?.code ?? "?"}). Xem log: ${logFile}. Nghe tin nền đang dừng; ${STILL_TRYING}`);
     }
     await pruneUnused(d, copy.id);
     return { label, plistFile, copy, isReplaced };
@@ -489,11 +521,12 @@ function withListenerStopped<T>(
     assertNobodyElse((pid) => isLoaded && (ownPid === null || pid === ownPid));
     const hadListener = isLoaded || ownPlist(config, d, label) !== null;
     if (hadListener) assertReadableByLaunchd(config, d);
+    const oldPlistFile = raw?.job?.plistPath ?? LaunchdJobConfig.plistFile(label, d.home);
     if (isLoaded) {
       const stuck = await bootoutAndWait(label, d);
       if (stuck) {
-        bringBackOnceGone(label, raw, d);
-        throw new DaemonLaunchdError("refused", stillStoppingText(label, stuck, "Chưa nâng cấp gì."));
+        keepLoading(label, oldPlistFile, raw, d);
+        throw new DaemonLaunchdError("refused", stillStoppingText(label, stuck, "Chưa nâng cấp gì.", oldPlistFile));
       }
     }
     try {
@@ -506,13 +539,7 @@ function withListenerStopped<T>(
     } catch (err) {
       const why = SecretRedactionService.redactText((err as Error).message);
       if (!isLoaded) throw new DaemonLaunchdError("refused", `Chưa nâng cấp xong: ${why}`);
-      const again = await bootstrapWithRetry(raw?.job?.plistPath ?? LaunchdJobConfig.plistFile(label, d.home), d);
-      if (again?.code === 0) {
-        comebacks.delete(label);
-        throw new DaemonLaunchdError("refused", `Chưa nâng cấp xong: ${why} Nghe tin nền đã chạy lại như cũ.`);
-      }
-      bringBackOnceGone(label, raw, d);
-      throw new DaemonLaunchdError("refused", `Chưa nâng cấp xong: ${why} Nghe tin nền đang dừng và chưa chạy lại được (mã ${again?.code ?? "?"}); ${STILL_TRYING}`);
+      throw new DaemonLaunchdError("refused", `Chưa nâng cấp xong: ${asSentence(why)} ${await loadAgain(label, oldPlistFile, { done: "Nghe tin nền đã chạy lại như cũ.", button: "Nâng cấp" }, d)}`);
     }
   });
 }
