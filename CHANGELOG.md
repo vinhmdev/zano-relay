@@ -37,6 +37,7 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 - Mục **Đồng bộ** tiếp tục theo dõi lần đồng bộ đang chạy sau một lần hỏi trạng thái bị lỗi; trước đây trang đứng yên.
 - **Bật lại** và đăng xuất chờ nghe tin nền dừng tới 30 giây, trước đây 10 giây. Nó dừng muộn hơn khi đang bấm **Bật lại**
   thì trang tự chạy lại nó, không để nghe tin nền tắt luôn.
+- Thông báo có đường dẫn dài tự xuống dòng; trước đây trang bị kéo ngang trên màn hình hẹp.
 - Khoá đăng nhập không còn bị giữ lại khi hai lần đăng nhập bằng mã QR chạm nhau đúng lúc một lần kết thúc.
 
 ## [0.1.1] - 2026-12-14
