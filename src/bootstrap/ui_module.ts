@@ -20,7 +20,7 @@ import { LoggerAdapter, type Logger } from "../core/logging/logger_adapter.ts";
 import { SecretRedactionService } from "../core/logging/secret_redaction_service.ts";
 import { StaticFileAdapter } from "../core/network/static_file_adapter.ts";
 import { BrowserOpenAdapter } from "../core/process/browser_open_adapter.ts";
-import { LaunchdAdapter, type LaunchdJobState } from "../core/process/launchd_adapter.ts";
+import { LaunchdAdapter, type LaunchdJobState, type LaunchdKnownState } from "../core/process/launchd_adapter.ts";
 import { CliContextAdapter, type CliDeps, type GlobalOpts } from "../shared/cli/cli_context_adapter.ts";
 import { AppConfig, ConfigError } from "../shared/config/app_config.ts";
 import { InstanceConfig } from "../shared/config/instance_config.ts";
@@ -111,7 +111,7 @@ export interface UiServer {
 type OpenedInstance = { ctx: UiInstanceContext; close(): void } | { error: string } | { isUpgradeNeeded: true };
 
 /** launchd + lease → the contract's daemon state. */
-function daemonState(job: LaunchdJobState | null, leaseKind: string | null): "running" | "waiting" | "stopped" | "not_installed" | "unknown" {
+function daemonState(job: LaunchdKnownState | null, leaseKind: string | null): "running" | "waiting" | "stopped" | "not_installed" | "unknown" {
   if (!job) return "unknown";
   if (!job.loaded) return "not_installed";
   if (!job.running) return "stopped";

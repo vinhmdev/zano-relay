@@ -34,7 +34,7 @@ lúc đó, và trang mở như thường.
 
 1. Chờ các lệnh đồng bộ hay nghe tin đang chạy trong Terminal xong, nếu có.
 2. Bấm **Nâng cấp**. Trang dừng nghe tin nền, nâng cấp dữ liệu, rồi chạy lại nghe tin nền bằng bản mới.
-3. Trang báo nghe tin nền chưa chạy lại thì mở **Tổng quan** và bấm **Bật lại**.
+3. Trang báo chưa cài lại được nghe tin nền thì mở **Tổng quan** và bấm **Bật lại**.
 
 Tin đã lưu, phiên đăng nhập và cài đặt giữ nguyên. Nâng cấp lỗi giữa chừng thì trang nói lý do và cho nghe tin nền chạy lại
 như cũ. Nghe tin nền chưa dừng sau 30 giây thì trang chưa nâng cấp gì và báo lý do: để trang mở vài phút rồi bấm **Nâng cấp**

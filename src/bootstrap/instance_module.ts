@@ -8,7 +8,7 @@ import os from "node:os";
 import type { Command } from "commander";
 import { DatabaseAdapter } from "../core/database/database_adapter.ts";
 import { PortProbeAdapter } from "../core/network/port_probe_adapter.ts";
-import { LaunchdAdapter, type LaunchdJobState } from "../core/process/launchd_adapter.ts";
+import { LaunchdAdapter, type LaunchdJobState, type LaunchdKnownState } from "../core/process/launchd_adapter.ts";
 import { CliContextAdapter, type CliDeps } from "../shared/cli/cli_context_adapter.ts";
 import { AppConfig, ConfigError, HTTP_HOST } from "../shared/config/app_config.ts";
 import { DataPathConfig, type Paths } from "../shared/config/data_path_config.ts";
@@ -44,7 +44,7 @@ export interface InstanceStatus {
    * HOME, --config, --data-dir) shows as not loaded. null = launchd not available (not macOS), or the job's arguments
    * cannot be read (`isLaunchdJobUnreadable`)
    */
-  launchd: LaunchdJobState | null;
+  launchd: LaunchdKnownState | null;
   /** launchd has a job with this label, but it runs another config or data dir: not this instance's (QA F1) */
   isLaunchdLabelUsedElsewhere: boolean;
   /** launchd has a job with this label whose arguments cannot be read: unknown, `launchd` is null, never restarted */
@@ -161,7 +161,7 @@ function readDaemonLog(logFile: string): { refusedAt: number | null; connectedAt
   return { refusedAt: lastAt(LOG_REFUSED), connectedAt: lastAt(LOG_CONNECTED) };
 }
 
-const daemonOf = (s: LaunchdJobState | null): LoginStateInput["daemon"] =>
+const daemonOf = (s: LaunchdKnownState | null): LoginStateInput["daemon"] =>
   s === null ? "unknown" : !s.loaded ? "not_installed" : s.running ? "running" : "stopped";
 
 function readMarkerSafe(dataDir: string): string | null {
@@ -194,7 +194,7 @@ function sessionCheckOf(paths: Paths, logFile: string): SessionCheck {
  * listener's lease and connect, daemon.log); the one composition the CLI and the config UI share (QA F4). `launchd`
  * must already be the instance's own job (LaunchdJobConfig.ownState).
  */
-function loginOf(paths: Paths, logFile: string, launchd: LaunchdJobState | null): Pick<InstanceStatus, "sessionCheck" | "loginState" | "account"> {
+function loginOf(paths: Paths, logFile: string, launchd: LaunchdKnownState | null): Pick<InstanceStatus, "sessionCheck" | "loginState" | "account"> {
   const facts = readDatabase(paths.dbFile);
   const sessionCheck = sessionCheckFrom(paths, logFile, facts);
   const loginState = LoginStateService.describe({ check: sessionCheck, daemon: daemonOf(launchd), listener: facts.listener });

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mock, test } from "node:test";
+import { mock, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -9,11 +9,12 @@ import { UiModule } from "../../../src/bootstrap/ui_module.ts";
 import { DatabaseAdapter } from "../../../src/core/database/database_adapter.ts";
 import { MigrationAdapter } from "../../../src/core/database/migration_adapter.ts";
 import { LoggerAdapter } from "../../../src/core/logging/logger_adapter.ts";
-import type { LaunchdJobState } from "../../../src/core/process/launchd_adapter.ts";
+import type { LaunchdKnownState } from "../../../src/core/process/launchd_adapter.ts";
 import { LaunchdPlistService } from "../../../src/core/process/launchd_plist_service.ts";
 import { AppConfig, type ResolvedConfig } from "../../../src/shared/config/app_config.ts";
 import type { QrLoginDriver } from "../../../src/domains/identity/session/index.ts";
 import { SessionFileRepository } from "../../../src/domains/identity/session/adapters/session_file_repository.ts";
+import { LogoutUseCase } from "../../../src/domains/identity/session/usecases/logout_usecase.ts";
 import { SaveAccountUseCase } from "../../../src/domains/identity/account/index.ts";
 import { ListenerLeaseRepository } from "../../../src/domains/sync/listener_leases/index.ts";
 import { PhoneSyncRequestRepository } from "../../../src/domains/sync/phone_sync_requests/adapters/phone_sync_request_repository.ts";
@@ -42,13 +43,15 @@ fs.writeFileSync(NODE, "");
 
 const config = (): ResolvedConfig => AppConfig.loadAppConfig({});
 
-const fakeLaunchd = (preloaded: Record<string, LaunchdJobState> = {}) => createLaunchdFake({ home, packageDir: PACKAGE, nodePath: NODE }, preloaded);
+const fakeLaunchd = (preloaded: Record<string, LaunchdKnownState> = {}) => createLaunchdFake({ home, packageDir: PACKAGE, nodePath: NODE }, preloaded);
 
 const resetFiles = (): void => {
   fs.rmSync(PLIST, { force: true });
   fs.rmSync(RUNTIME, { recursive: true, force: true });
   fs.rmSync(SESSION, { force: true });
 };
+
+const { renameSync } = fs;
 
 test("install: copies the build out of the checkout, writes a 0600 plist that runs it with the given node, and bootstraps it", async () => {
   resetFiles();
@@ -200,6 +203,303 @@ test("Bật lại on a job that outlives the wait: refused, then the job is load
   assert.equal((await DaemonLaunchdModule.remove(config(), l.deps)).isRemoved, true);
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(l.jobs.has(LABEL), false, "logged out: nothing brings the listener back");
+});
+
+/** What the loaded job runs: the text of its cli.js; null when nothing is loaded. */
+const runningBuild = (l: ReturnType<typeof fakeLaunchd>): string | null => {
+  const cli = l.jobs.get(LABEL)?.job?.arguments?.[1];
+  return cli === undefined ? null : fs.readFileSync(cli, "utf8");
+};
+const CLI = path.join(PACKAGE, "dist", "cli.js");
+const isBack = async (l: ReturnType<typeof fakeLaunchd>): Promise<void> => {
+  for (let i = 0; i < 500 && !l.jobs.has(LABEL); i++) await new Promise((r) => setTimeout(r, 2));
+  assert.ok(l.jobs.has(LABEL), "the listener is loaded again");
+};
+/** An installed, running listener of an older build; the package now holds a newer one. */
+async function olderListener(t: TestContext) {
+  resetFiles();
+  const l = fakeLaunchd();
+  await DaemonLaunchdModule.install(config(), l.deps);
+  fs.writeFileSync(CLI, "// newer\n");
+  t.after(() => fs.writeFileSync(CLI, "// cli\n"));
+  return l;
+}
+const messageOf = async (work: Promise<unknown>): Promise<string> => {
+  const err = await work.then(() => null, (e: Error) => e);
+  assert.equal(err?.name, "DaemonLaunchdError", String(err));
+  return err?.message ?? "";
+};
+const STILL_TRYING = /Nghe tin nền đang dừng; trang còn thử lại trong khoảng một phút/;
+
+test("Bật lại pressed twice while launchd refuses the new plist four times: both answers promise retries, and the new build is loaded", async (t) => {
+  const l = await olderListener(t);
+  l.timing.bootstrapErrors = 4;
+  assert.match(await messageOf(DaemonLaunchdModule.install(config(), l.deps)), STILL_TRYING);
+  assert.match(await messageOf(DaemonLaunchdModule.install(config(), l.deps)), STILL_TRYING);
+  assert.equal(l.jobs.has(LABEL), false);
+  await isBack(l);
+  assert.equal(runningBuild(l), "// newer\n");
+  const count = l.writes().length;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(l.writes().length, count, "one watch, and it ends once the job is loaded");
+});
+
+test("an install that launchd refuses with nothing loaded keeps trying too: after a good Nâng cấp, and after one refused because the job was slow to stop", async (t) => {
+  const upgraded = await olderListener(t);
+  await DaemonLaunchdModule.withListenerStopped(config(), upgraded.deps, () => null, () => 1, async () => undefined);
+  upgraded.timing.bootstrapErrors = 2;
+  assert.match(await messageOf(DaemonLaunchdModule.install(config(), upgraded.deps)), STILL_TRYING);
+  await isBack(upgraded);
+  assert.equal(runningBuild(upgraded), "// newer\n");
+
+  const slow = await olderListener(t);
+  slow.timing.exitMs = 40_000;
+  assert.match(await messageOf(DaemonLaunchdModule.withListenerStopped(config(), slow.deps, () => null, () => 1, async () => undefined)), /Chưa nâng cấp gì/);
+  slow.timing.now += 60_000;
+  slow.timing.bootstrapErrors = 2;
+  assert.match(await messageOf(DaemonLaunchdModule.install(config(), slow.deps)), STILL_TRYING);
+  await isBack(slow);
+  assert.equal(runningBuild(slow), "// newer\n");
+});
+
+test("the watch after a refused new plist ends when somebody else loads the job: no warning about it later, and a bootout by hand stays", async (t) => {
+  const l = await olderListener(t);
+  await DaemonLaunchdModule.withListenerStopped(config(), l.deps, () => null, () => 1, async () => undefined);
+  l.timing.bootstrapErrors = 2;
+  const logs: string[] = [];
+  const log = LoggerAdapter.createLogger("info", (line) => logs.push(line));
+  await messageOf(DaemonLaunchdModule.install(config(), { ...l.deps, log }));
+  await l.deps.bootstrap(PLIST);
+  const count = l.writes().length;
+  await new Promise((r) => setTimeout(r, 50));
+  l.jobs.delete(LABEL);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(l.writes().length, count);
+  assert.deepEqual(logs.filter((line) => line.includes("phút sau khi")), []);
+});
+
+test("the watch after a refused new plist looks again when launchctl print fails; prints that keep failing end it with a warning after 10 minutes", async (t) => {
+  for (const failedPrints of [1, Infinity]) {
+    const l = await olderListener(t);
+    l.timing.bootstrapErrors = 2;
+    const logs: string[] = [];
+    const log = LoggerAdapter.createLogger("info", (line) => logs.push(line));
+    assert.match(await messageOf(DaemonLaunchdModule.install(config(), { ...l.deps, log })), STILL_TRYING);
+    l.timing.printErrors = failedPrints;
+    if (failedPrints === 1) {
+      await isBack(l);
+      assert.equal(runningBuild(l), "// newer\n");
+      continue;
+    }
+    const count = l.writes().length;
+    for (let i = 0; i < 1000 && logs.length === 0; i++) await new Promise((r) => setTimeout(r, 2));
+    assert.match(logs.join("\n"), /Sau 10 phút vẫn không đọc được trạng thái nghe tin nền/);
+    assert.ok(l.timing.now >= 600_000 && l.timing.now < 700_000, String(l.timing.now));
+    l.timing.printErrors = 0;
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(l.writes().length, count, "the watch has ended");
+  }
+});
+
+/** Đăng xuất as the page and the CLI run it, with a saved session: the refusal's message, or null when it went through. */
+async function logout(l: ReturnType<typeof fakeLaunchd>): Promise<string | null> {
+  SessionFileRepository.saveSession(SESSION, { imei: "i", userAgent: "UA", cookie: [] });
+  const { dataDir, sessionFile } = config().paths;
+  return LogoutUseCase.execute({ dataDir, sessionFile }, () => DaemonLaunchdModule.remove(config(), l.deps)).then(() => null, (e: Error) => {
+    assert.equal(e.name, "DaemonStillRunningError", String(e));
+    return e.message;
+  });
+}
+
+/** One clock for Date.now and launchd's own time; after a bootout every print takes 15 s (its timeout) and fails. */
+function hangingPrints(t: TestContext, l: ReturnType<typeof fakeLaunchd>): { sinceStop: () => number } {
+  let now = 1_000_000;
+  let stoppedAt: number | null = null;
+  const clock = mock.method(Date, "now", () => now);
+  t.after(() => clock.mock.restore());
+  const real = { ...l.deps };
+  l.deps.sleep = async (ms) => {
+    await real.sleep?.(ms);
+    now += ms;
+  };
+  l.deps.bootout = async (label) => {
+    stoppedAt = now;
+    return real.bootout(label);
+  };
+  l.deps.jobState = async (label) => {
+    if (stoppedAt !== null) {
+      now += 15_000;
+      l.timing.printErrors = 1;
+    }
+    return real.jobState(label);
+  };
+  return { sinceStop: () => now - (stoppedAt ?? now) };
+}
+
+for (const [what, act] of [
+  ["Bật lại", (l: ReturnType<typeof fakeLaunchd>) => messageOf(DaemonLaunchdModule.install(config(), l.deps))],
+  ["Nâng cấp", (l: ReturnType<typeof fakeLaunchd>) => messageOf(DaemonLaunchdModule.withListenerStopped(config(), l.deps, () => null, () => 1, async () => undefined))],
+  ["Đăng xuất", async (l: ReturnType<typeof fakeLaunchd>) => await logout(l) ?? ""],
+] as const) {
+  test(`${what} when every launchctl print after the stop hangs for 15 s: answered by the clock, in about 45 s`, async (t) => {
+    const l = await olderListener(t);
+    // the watch would go on with the fake clock after the answer
+    const page = new AbortController();
+    l.deps.signal = page.signal;
+    const { sinceStop } = hangingPrints(t, l);
+    const message = await act(l);
+    const waited = sinceStop();
+    page.abort();
+    assert.ok(waited >= 30_000 && waited <= 46_000, String(waited));
+    assert.match(message, /không đọc được trạng thái của nó/);
+    assert.doesNotMatch(message, /sau 30 giây/);
+  });
+}
+
+test("the watch over a job still stopping ends 10 minutes later by the clock, also when every launchctl print hangs for 15 s", async (t) => {
+  const l = await olderListener(t);
+  const logs: string[] = [];
+  l.deps.log = LoggerAdapter.createLogger("info", (line) => logs.push(line));
+  const { sinceStop } = hangingPrints(t, l);
+  await messageOf(DaemonLaunchdModule.install(config(), l.deps));
+  for (let i = 0; i < 1000 && logs.length === 0; i++) await new Promise((r) => setTimeout(r, 2));
+  assert.match(logs.join("\n"), /Sau 10 phút vẫn không đọc được trạng thái/);
+  assert.ok(sinceStop() >= 600_000 && sinceStop() <= 11.5 * 60_000, String(sinceStop()));
+});
+
+test("Bật lại asked for just before a logout: the logout goes first, and the listener is not installed again without a session", async (t) => {
+  const l = await olderListener(t);
+  const out = logout(l);
+  const again = messageOf(DaemonLaunchdModule.install(config(), l.deps));
+  assert.equal(await out, null);
+  assert.match(await again, /đã đăng xuất trong lúc đó, nên không cài lại/);
+  assert.deepEqual([l.jobs.has(LABEL), fs.existsSync(PLIST), fs.existsSync(SESSION)], [false, false, false]);
+});
+
+test("Đăng xuất while launchctl print fails: one failure is read again and the logout goes through; a lasting one refuses it with nothing stopped", async (t) => {
+  const lasting = await olderListener(t);
+  lasting.timing.printErrors = Infinity;
+  const refused = await logout(lasting);
+  assert.match(refused ?? "", /Không đọc được trạng thái nghe tin nền.*chưa dừng gì\. Thử lại sau ít phút.*phiên đã lưu vẫn giữ nguyên\.$/);
+  assert.equal(fs.existsSync(SESSION), true, "the session stays while the listener may run");
+  assert.equal(fs.existsSync(PLIST), true);
+  assert.deepEqual(lasting.writes().slice(1), [], "nothing was stopped");
+  assert.ok(lasting.timing.now <= 2_000, "the owner does not wait long");
+
+  const once = await olderListener(t);
+  once.timing.printErrors = 1;
+  assert.equal(await logout(once), null);
+  assert.deepEqual([once.jobs.has(LABEL), fs.existsSync(PLIST), fs.existsSync(SESSION)], [false, false, false]);
+});
+
+test("a job whose arguments cannot be read may be this instance's: Đăng xuất keeps the session and says how to go on", async () => {
+  resetFiles();
+  const l = fakeLaunchd({ [LABEL]: { loaded: true, running: true, pid: 1, job: { plistPath: null, arguments: null, environment: {}, workingDirectory: null } } });
+  assert.match(await logout(l) ?? "", /chạy config nào, nên chưa dừng gì\..*launchctl bootout.*phiên đã lưu vẫn giữ nguyên\.$/);
+  assert.equal(fs.existsSync(SESSION), true);
+  assert.deepEqual(l.writes(), []);
+});
+
+test("Đăng xuất during a watch, with its first print failing: the watch ends, and nothing loads the listener after the logout", async (t) => {
+  const l = await olderListener(t);
+  l.timing.bootstrapErrors = 2;
+  assert.match(await messageOf(DaemonLaunchdModule.install(config(), l.deps)), STILL_TRYING);
+  l.timing.printErrors = 1;
+  assert.equal(await logout(l), null);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual([l.jobs.has(LABEL), fs.existsSync(PLIST), fs.existsSync(SESSION)], [false, false, false]);
+});
+
+test("Đăng xuất that stops the listener but cannot read its state for the whole wait: refused, and the message says it may be off and how to start it", async (t) => {
+  const l = await olderListener(t);
+  const real = { ...l.deps };
+  l.deps.bootout = (label) => {
+    l.timing.printErrors = Infinity;
+    return real.bootout(label);
+  };
+  const message = await logout(l) ?? "";
+  assert.match(message, /không đọc được trạng thái của nó: nó có thể đã dừng hoặc vẫn chạy.*Chưa đăng xuất.*nếu không đăng xuất nữa.*bấm Bật lại để nó chạy lại\.$/);
+  assert.doesNotMatch(message, /vẫn chạy sau khi/);
+  assert.deepEqual([fs.existsSync(SESSION), fs.existsSync(PLIST)], [true, true]);
+  l.timing.printErrors = 0;
+  assert.equal((await DaemonLaunchdModule.install(config(), l.deps)).label, LABEL, "Bật lại starts it again");
+  assert.equal(runningBuild(l), "// newer\n");
+});
+
+test("the old job was loaded from another path: the watch after a refused new plist loads the new one, also when that old file is gone", async (t) => {
+  for (const isGone of [false, true]) {
+    const l = await olderListener(t);
+    const other = path.join(home, "other.plist");
+    fs.copyFileSync(PLIST, other);
+    const job = l.jobs.get(LABEL)?.job;
+    assert.ok(job);
+    job.plistPath = other;
+    if (isGone) fs.rmSync(other);
+    l.timing.bootstrapErrors = 2;
+    assert.match(await messageOf(DaemonLaunchdModule.install(config(), l.deps)), STILL_TRYING);
+    await isBack(l);
+    assert.equal(l.jobs.get(LABEL)?.job?.plistPath, PLIST, `old file gone: ${isGone}`);
+    assert.equal(runningBuild(l), "// newer\n");
+    fs.rmSync(other, { force: true });
+  }
+});
+
+test("an old plist that cannot be read counts as none: Bật lại installs the new build", async (t) => {
+  const l = await olderListener(t);
+  fs.chmodSync(PLIST, 0o000);
+  assert.equal((await DaemonLaunchdModule.install(config(), l.deps)).isReplaced, true);
+  assert.equal(runningBuild(l), "// newer\n");
+});
+
+test("a failed Bật lại says only what is true: not 'đã chạy lại' when the old node is gone, no retries without a plist, one full stop", async (t) => {
+  const dir = path.dirname(PLIST);
+  t.after(() => {
+    fs.chmodSync(dir, 0o700);
+    fs.writeFileSync(NODE, "");
+  });
+  const noNode = await olderListener(t);
+  const newNode = path.join(home, "node", "bin", "node-new");
+  fs.writeFileSync(newNode, "");
+  fs.rmSync(NODE);
+  fs.chmodSync(dir, 0o500);
+  const cannotRun = await messageOf(DaemonLaunchdModule.install(config(), { ...noNode.deps, nodePath: newNode }));
+  assert.match(cannotRun, /EACCES.*Nghe tin nền chưa chạy được: không còn Node.*bấm Bật lại\.$/);
+  assert.doesNotMatch(cannotRun, /đã chạy lại/);
+  fs.chmodSync(dir, 0o700);
+  fs.writeFileSync(NODE, "");
+
+  const noPlist = await olderListener(t);
+  fs.rmSync(PLIST);
+  fs.chmodSync(dir, 0o500);
+  const nothingToLoad = await messageOf(DaemonLaunchdModule.install(config(), noPlist.deps));
+  assert.match(nothingToLoad, /EACCES.*không còn file cài đặt để chạy lại.*bấm Bật lại\.$/);
+  assert.doesNotMatch(nothingToLoad, /còn thử lại|đã chạy lại/);
+  fs.chmodSync(dir, 0o700);
+
+  const stuck = await olderListener(t);
+  fs.rmSync(PLIST);
+  stuck.stuck.isBootoutStuck = true;
+  const stillThere = await messageOf(DaemonLaunchdModule.install(config(), stuck.deps));
+  assert.match(stillThere, /Trang không tự chạy lại được vì không còn file cài đặt/);
+  assert.doesNotMatch(stillThere, /trang tự chạy lại nó/);
+
+  for (const why of ["Hết giờ chờ.", "Hết giờ chờ"]) {
+    const l = await olderListener(t);
+    const failed = await messageOf(DaemonLaunchdModule.withListenerStopped(config(), l.deps, () => null, () => {
+      throw new Error(why);
+    }, async () => undefined));
+    assert.equal(failed, "Chưa nâng cấp xong: Hết giờ chờ. Nghe tin nền đã chạy lại như cũ.");
+  }
+  const locked = await olderListener(t);
+  const broken = mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+    if (to === PLIST) throw new Error("Khoá đang bận.");
+    return renameSync(from, to);
+  });
+  try {
+    assert.equal(await messageOf(DaemonLaunchdModule.install(config(), locked.deps)), "Chưa cài lại: Khoá đang bận. Nghe tin nền đã chạy lại.");
+  } finally {
+    broken.mock.restore();
+  }
 });
 
 test("web start from a git checkout does not move jobs onto that build unless ZANO_RELAY_DEV_REFRESH=1; install from it still works", async () => {
@@ -511,10 +811,25 @@ test("reinstall from a different old plistPath retries the new PLIST on bootstra
   try {
     await assert.rejects(
       () => DaemonLaunchdModule.install(config(), bad.deps),
-      (err: Error) => /không còn file chạy hợp lệ/.test(err.message) && !/đã chạy lại/.test(err.message) && !/còn thử lại/.test(err.message),
+      (err: Error) => /không còn file cài đặt để chạy lại/.test(err.message) && !/đã chạy lại/.test(err.message) && !/còn thử lại/.test(err.message),
     );
     assert.deepEqual(bad.writes(), [`bootout ${LABEL}`], "bootstrap is never called for an unrunnable plist");
   } finally {
     fs.chmodSync(path.dirname(PLIST), 0o700);
   }
+});
+
+test("the old job ran from another path whose file is gone: a Bật lại that fails after the stop loads this instance's own runnable plist", async (t) => {
+  const l = await olderListener(t);
+  const job = l.jobs.get(LABEL)?.job;
+  assert.ok(job);
+  job.plistPath = path.join(home, "gone.plist");
+  const dir = path.dirname(PLIST);
+  fs.chmodSync(dir, 0o500);
+  try {
+    assert.match(await messageOf(DaemonLaunchdModule.install(config(), l.deps)), /EACCES.*Nghe tin nền đã chạy lại\.$/);
+  } finally {
+    fs.chmodSync(dir, 0o700);
+  }
+  assert.equal(l.jobs.get(LABEL)?.job?.plistPath, PLIST);
 });

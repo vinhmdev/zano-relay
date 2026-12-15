@@ -505,7 +505,9 @@ code {
   background: var(--color-bad);
 }
 
+/* a server message may quote a long path: `anywhere` also lets the card around it stay as narrow as the screen */
 .notice {
+  overflow-wrap: anywhere;
   padding: var(--space-3);
   border-radius: var(--radius-sm);
   border-left: 4px solid var(--color-border);
@@ -824,6 +826,7 @@ a.button {
 
 .snippet__label {
   min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: 600;
 }
 

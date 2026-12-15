@@ -11,6 +11,8 @@ import { DatabaseAdapter } from "../../../src/core/database/database_adapter.ts"
 import { MigrationAdapter } from "../../../src/core/database/migration_adapter.ts";
 import { LoggerAdapter } from "../../../src/core/logging/logger_adapter.ts";
 import { AppConfig } from "../../../src/shared/config/app_config.ts";
+import { SessionFileRepository } from "../../../src/domains/identity/session/adapters/session_file_repository.ts";
+import { LogoutUseCase } from "../../../src/domains/identity/session/usecases/logout_usecase.ts";
 import { SaveAccountUseCase } from "../../../src/domains/identity/account/index.ts";
 import { ListenerLeaseRepository } from "../../../src/domains/sync/listener_leases/index.ts";
 import { isolatedHome, writeConfig } from "../../support/home_fixture.ts";
@@ -251,6 +253,87 @@ async function until(isTrue: () => boolean): Promise<void> {
   assert.ok(isTrue());
 }
 
+test("the listener stopped for Nâng cấp comes back when launchctl print fails at its install: the new build is loaded, or loaded by the watch", async () => {
+  for (const bootstrapErrors of [0, 2]) {
+    const { launchd, oldPlist } = await oldInstance();
+    const real = { ...launchd.deps };
+    // the stop is read normally; every print after it fails for a while
+    launchd.deps.jobState = async (label) => {
+      const state = await real.jobState(label);
+      if (launchd.writes().length === 1 && !launchd.jobs.has(LABEL)) launchd.timing.printErrors = 6;
+      return state;
+    };
+    launchd.timing.bootstrapErrors = bootstrapErrors;
+    const r = await upgrade(launchd);
+    assert.deepEqual([r.appliedMigrationCount, r.isListenerReinstalled], [2, bootstrapErrors === 0], r.message);
+    await until(() => launchd.jobs.has(LABEL));
+    assert.notEqual(fs.readFileSync(PLIST, "utf8"), oldPlist);
+  }
+});
+
+const SESSION = path.join(DATA_DIR, "session.json");
+const saveSession = (): void => SessionFileRepository.saveSession(SESSION, { imei: "i", userAgent: "UA", cookie: [] });
+/** Run `act` once, as another process would, at the first print after the data was upgraded. */
+function afterMigration(launchd: ReturnType<typeof createLaunchdFake>, act: () => void | Promise<void>): void {
+  const real = { ...launchd.deps };
+  let isDone = false;
+  launchd.deps.jobState = async (label) => {
+    if (!isDone && appliedCount() === ALL.length) {
+      isDone = true;
+      await act();
+    }
+    return real.jobState(label);
+  };
+}
+
+test("Nâng cấp and Đăng xuất started together, in both orders: both end, and no listener is left after the logout", async () => {
+  for (const isLogoutFirst of [false, true]) {
+    const { launchd } = await oldInstance();
+    saveSession();
+    const { dataDir, sessionFile } = config().paths;
+    const logout = () => LogoutUseCase.execute({ dataDir, sessionFile }, () => DaemonLaunchdModule.remove(config(), launchd.deps));
+    const started = isLogoutFirst ? [logout(), upgrade(launchd)] : [upgrade(launchd), logout()];
+    await Promise.all(started);
+    assert.equal(appliedCount(), ALL.length);
+    assert.deepEqual([launchd.jobs.has(LABEL), fs.existsSync(PLIST), fs.existsSync(SESSION)], [false, false, false], `logout first: ${isLogoutFirst}`);
+  }
+});
+
+test("a logout by another process between the upgrade and its install is not undone: no plist written, nothing loaded, and the message says why", async () => {
+  for (const gone of [[PLIST, SESSION], [PLIST], [SESSION]]) {
+    const { launchd } = await oldInstance();
+    saveSession();
+    afterMigration(launchd, () => gone.forEach((file) => fs.rmSync(file)));
+    const r = await upgrade(launchd);
+    assert.deepEqual([r.appliedMigrationCount, r.isListenerReinstalled], [2, false]);
+    if (gone.includes(SESSION)) assert.match(r.message, /^Đã nâng cấp dữ liệu\. Tài khoản đã đăng xuất.*Đăng nhập lại bằng mã QR/);
+    else assert.match(r.message, /Tiến trình khác đã đổi file cài đặt/);
+    assert.equal(fs.existsSync(PLIST), !gone.includes(PLIST));
+    assert.deepEqual(launchd.writes(), [`bootout ${LABEL}`]);
+  }
+});
+
+test("a job another process loads between the upgrade and its install, with prints failing: its changed plist is kept, and nothing says the listener is stopped", async () => {
+  for (const isOther of [true, false]) {
+    const { launchd, oldPlist } = await oldInstance();
+    saveSession();
+    const text = isOther ? (oldPlist ?? "").replace("<string>daemon</string>", "<string>--data-dir</string><string>/tmp/other</string><string>daemon</string>") : oldPlist ?? "";
+    afterMigration(launchd, async () => {
+      fs.writeFileSync(PLIST, text);
+      await launchd.deps.bootstrap(PLIST);
+      launchd.timing.printErrors = 4;
+    });
+    const r = await upgrade(launchd);
+    const pid = launchd.jobs.get(LABEL)?.pid;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(pid);
+    assert.equal(launchd.jobs.get(LABEL)?.pid, pid, "the job keeps running");
+    assert.match(r.message, /Không đọc được trạng thái nghe tin nền/);
+    assert.doesNotMatch(r.message, /Nghe tin nền đang dừng|chưa chạy lại/);
+    if (isOther) assert.equal(fs.readFileSync(PLIST, "utf8"), text, "another install's plist is not overwritten");
+  }
+});
+
 test("a listener that takes 20 s to exit (launchd's older kill limit) is waited for: the upgrade goes through", async () => {
   const { launchd } = await oldInstance();
   launchd.timing.exitMs = 20_000;
@@ -260,7 +343,7 @@ test("a listener that takes 20 s to exit (launchd's older kill limit) is waited 
 test("a listener that outlives the wait: refused with the data as it was, and the old job is loaded again once it has gone", async () => {
   const { launchd, oldPlist } = await oldInstance();
   launchd.timing.exitMs = 60_000;
-  await assert.rejects(() => upgrade(launchd), /sau 30 giây nó vẫn chạy\. Chưa nâng cấp gì\. .*Nếu nó dừng trong 10 phút tới, trang tự chạy lại nó như cũ/);
+  await assert.rejects(() => upgrade(launchd), /sau hơn 30 giây nó vẫn chạy\. Chưa nâng cấp gì\. .*Nếu nó dừng trong 10 phút tới, trang tự chạy lại nó như cũ/);
   assert.equal(appliedCount(), OLD.length);
   assert.deepEqual(launchd.writes(), [`bootout ${LABEL}`], "nothing is loaded over a job still there");
   launchd.timing.bootstrapErrors = 1;

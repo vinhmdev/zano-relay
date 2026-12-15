@@ -325,7 +325,7 @@ test("delete-data drops the instance's own unloaded plist and its runtime copy o
   assert.equal(fs.existsSync(own.plistFile), false);
   assert.ok(fs.existsSync(work.plistFile), "work's plist untouched");
   assert.deepEqual(fs.readdirSync(RUNTIME).filter((n) => !n.startsWith(".")), [work.copy.id]);
-  assert.equal(l.jobs.get(work.label)?.loaded, true, "work keeps running");
+  assert.equal(l.jobs.has(work.label), true, "work keeps running");
 
   // work, once unloaded: its plist and the copy nobody else runs go too
   l.jobs.delete(work.label);

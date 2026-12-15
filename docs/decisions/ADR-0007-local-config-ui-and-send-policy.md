@@ -1130,19 +1130,46 @@ page could migrate it under an older installed listener that went on writing.
   has no limit of its own: it waits for a running sync, then up to 5 s for the webhook. launchd sets the limit, since it
   kills the job at its exit timeout: 5 s by `launchctl print` on macOS 27 (read 2026-12-15), 20 s by default before. Our
   plists do not set `ExitTimeOut`. So the page waits **30 s** (it was 10 s), for **Nâng cấp**, **Bật lại** and logout.
+  Both this limit and the 10 minutes below also count by the clock, since one hanging `launchctl print` takes 15 s: the
+  answer then comes about 45 s after the stop.
   - Still there after 30 s: 409 `refused`, the data is not touched, and the message says the listener still runs and may
     stop at any moment. The page then looks every 5 s and loads the old job from its own plist once it has gone. Another
     install, upgrade or logout of that label ends this watch; so does a deleted plist. After 10 minutes with the job still
     loaded the page logs a warning and stops looking, so a `bootout` by hand much later is not undone.
-  - **Bật lại** fails after the stop (plist or log not writable, disk full, a lock held too long, `bootstrap` refused): the
-    plist is loaded again. If it was already rewritten and names a copy that is not there, the old text goes back first.
+  - **Bật lại** fails after the stop because the new plist cannot be prepared (plist or log not writable, disk full, a
+    lock held too long): the old plist is loaded again. If it was already rewritten and names a copy that is not there,
+    the old text goes back first. That text is read before the stop; a plist that cannot be read counts as none.
+  - `bootstrap` refuses the new plist twice: the page keeps loading the new plist, every 5 s for about a minute. This
+    holds for every refused install, also when nothing was loaded before it: a second press of **Bật lại**, or the
+    install that follows a good **Nâng cấp**. A new press starts that minute again. A job somebody else loads ends it.
+    A failed `launchctl print` says nothing about the job, so the page looks again, for at most 10 minutes, then logs it.
+  - The message says the listener runs again only when the node and `cli.js` its plist names are there, since launchd also
+    takes a plist whose program is gone. It promises retries only when there is a plist to load.
+  - **A state that cannot be read.** A failed `launchctl print` is a state of its own (`LaunchdJobState.isUnknown`, with no
+    `loaded`), so no reader takes it for a loaded job or for none. An install, an upgrade and a logout read it again
+    first: 3 more times, 0.5 s apart, 1.5 s in all. No new read starts after 5 s, because a print that hangs takes 15 s.
+    Still unknown: nothing is stopped or deleted, and the message says so. Two cases differ:
+    - The install after a good **Nâng cấp** goes on: the upgrade left nothing loaded under the label. launchd refuses a
+      second job with one label, so this cannot replace a job another process loaded meanwhile.
+    - Unknown for the whole 30 s after a `bootout` is not "still running". The message says the state could not be read.
+      **Nâng cấp** and **Bật lại** then watch as above. A logout keeps the session and says how to start the listener.
+  - **Logout** deletes the session only when no listener of this instance can be running. A job whose arguments cannot be
+    read may be ours, so it refuses the logout too, with the command that stops the job. Once the state is known, the
+    logout ends any watch on the label, so nothing loads the listener after it.
+  - **Between the upgrade and its install** the page keeps the label, so its own installs and logouts wait. Another
+    process (a CLI logout, `make daemon-install`) does not see that. So right before it writes the plist, the install
+    checks that the plist is the one the upgrade found, and that a session that was there has not been deleted.
+    Otherwise it writes and loads nothing and says why. The session check holds for **Bật lại** too. An upgrade never
+    takes the login lock, which a logout holds while it waits for the label, so the two cannot block each other.
   - The page process ends during the wait or the watch: the job may be unloaded with nobody to load it. The plist, its
     runtime copy and the data stay as they were, so launchd starts the old listener at the next macOS login. To get it
     back sooner, the owner opens the page and presses **Nâng cấp**, or **Bật lại** when the data needs no upgrade.
 - **A failed migration** starts the old listener again from its own plist, with the second try after 1 s that an install
   has (launchd can answer 5 while it clears the old job). If that fails too, the page keeps trying for about a
-  minute. Each migration is one transaction, so earlier ones stay applied; they are additive. A listener that does not come back after a good migration is not an error: the
-  answer says to press **Bật lại**.
+  minute. Each migration is one transaction, so earlier ones stay applied; they are additive. A listener that does not
+  come back after a good migration is not an error: the answer gives the reason and says to press **Bật lại**. When
+  launchd refused the new plist, the page also keeps trying, as above. When the new plist could not be written, nothing
+  is loaded until that press or the next macOS login.
 - `refreshInstalled` at `web` start skips an instance that waits for **Nâng cấp**: the new listener would migrate as it
   starts.
 - **Rejected**: upgrading by itself at `web` start after stopping the listener (looking would still write, and stop a

@@ -5,6 +5,14 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 
 ## [Chưa phát hành]
 
+### Sửa
+
+- macOS chưa nhận nghe tin nền thì trang tự thử lại khoảng một phút sau mỗi lần bấm **Bật lại** hoặc **Nâng cấp**. Trang chỉ
+  báo đã chạy lại khi tiến trình đó còn đủ file để chạy.
+- Đăng xuất không xoá phiên khi chưa biết chắc nghe tin nền đã dừng. Không đọc được trạng thái của nó từ macOS thì trang báo
+  và giữ phiên. Đăng xuất trong lúc đang nâng cấp hay bật lại thì nghe tin nền không bị cài lại sau đó.
+- Thông báo có đường dẫn dài tự xuống dòng; trước đây trang bị kéo ngang trên màn hình hẹp.
+
 ## [0.2.0] - 2026-12-15
 
 Sau khi cập nhật: nếu trang cấu hình báo **Cần nâng cấp dữ liệu**, bấm **Nâng cấp** để nâng cấp cơ sở dữ liệu (migration `0015`) và khởi động lại tiến trình nghe tin nền; nếu không hiện thẻ đó, bấm **Bật lại** ở thẻ **Nghe tin mới** (hoặc chạy `make daemon-install` nếu cài bằng `make`) để tiến trình nghe tin nền dùng bản mới. Lưu ý thay đổi hành vi: `sync --phone-sync` (cả trực tiếp lẫn qua tiến trình nền) nay thoát mã `1` khi dừng giữa chừng hoặc có phần lịch sử điện thoại bị lỗi (`phone_parts_failed > 0`), và công cụ MCP `sync_from_phone` trả lỗi (`isError: true`, `status: "stopped_early"`) thay vì `done`.

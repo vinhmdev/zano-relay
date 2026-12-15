@@ -1,20 +1,20 @@
 import fs from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import type { DaemonLaunchdDeps } from "../../src/bootstrap/daemon_launchd_module.ts";
-import type { LaunchdJobState } from "../../src/core/process/launchd_adapter.ts";
+import { LaunchdAdapter, type LaunchdKnownState } from "../../src/core/process/launchd_adapter.ts";
 import { LaunchdPlistService } from "../../src/core/process/launchd_plist_service.ts";
 
 /**
  * A fake launchd: never the machine's real launchctl. bootstrap reads the plist it is given and "runs" it; bootout
- * unloads; print shows what a loaded job runs (its arguments and PATH), like `launchctl print`.
+ * unloads, and refuses a label that is already loaded; print shows what a loaded job runs (its arguments and PATH), like `launchctl print`.
  */
-export function createLaunchdFake(o: { home: string; packageDir: string; nodePath: string }, preloaded: Record<string, LaunchdJobState> = {}) {
-  const jobs = new Map<string, LaunchdJobState>(Object.entries(preloaded));
+export function createLaunchdFake(o: { home: string; packageDir: string; nodePath: string }, preloaded: Record<string, LaunchdKnownState> = {}) {
+  const jobs = new Map<string, LaunchdKnownState>(Object.entries(preloaded));
   const calls: string[] = [];
   /** a job launchd does not let go: bootout fails and the job stays loaded; or a bootstrap that fails */
   const stuck = { isBootoutStuck: false, isBootstrapStuck: false };
-  /** launchd's own time, moved only by the module's sleeps: a job may take `exitMs` to leave, and the next `bootstrapErrors` loads answer 5 */
-  const timing = { now: 0, exitMs: 0, bootstrapErrors: 0 };
+  /** launchd's own time, moved only by the module's sleeps: a job may take `exitMs` to leave, the next `bootstrapErrors` loads answer 5, and the next `printErrors` prints fail */
+  const timing = { now: 0, exitMs: 0, bootstrapErrors: 0, printErrors: 0 };
   const leavesAt = new Map<string, number>();
   let nextPid = 5000;
   const deps: DaemonLaunchdDeps = {
@@ -26,6 +26,11 @@ export function createLaunchdFake(o: { home: string; packageDir: string; nodePat
     },
     jobState: async (label) => {
       calls.push(`print ${label}`);
+      // what the real adapter makes of a print that fails
+      if (timing.printErrors > 0) {
+        timing.printErrors--;
+        return LaunchdAdapter.jobState(label, async () => ({ code: 5, stdout: "" }), "darwin", 501);
+      }
       if ((leavesAt.get(label) ?? Infinity) <= timing.now) {
         jobs.delete(label);
         leavesAt.delete(label);
@@ -37,6 +42,7 @@ export function createLaunchdFake(o: { home: string; packageDir: string; nodePat
       if (stuck.isBootstrapStuck || timing.bootstrapErrors-- > 0) return { code: 5 };
       const xml = fs.readFileSync(file, "utf8");
       const label = /<key>Label<\/key>\s*<string>([^<]+)<\/string>/.exec(xml)?.[1] ?? "";
+      if (jobs.has(label)) return { code: 37 };
       const pid = nextPid++;
       jobs.set(label, {
         loaded: true, running: true, pid, lastExitCode: null,

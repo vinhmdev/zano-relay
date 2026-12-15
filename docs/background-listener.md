@@ -22,6 +22,9 @@ chưa cài thì bấm **Bật lại**: trang cài lại và chạy tiến trình
 Tiến trình cũ chưa dừng sau 30 giây thì trang chưa cài lại và báo lý do. Để trang mở: nó dừng trong 10 phút sau đó thì trang tự
 chạy lại nó như cũ. Sau đó bấm **Bật lại** lần nữa.
 
+macOS chưa nhận tiến trình mới thì trang báo nghe tin nền đang dừng và tự thử lại trong khoảng một phút. Để trang mở.
+Bấm **Bật lại** lần nữa thì trang thử thêm một phút.
+
 Mỗi lần chạy lệnh `web`, trang tự chuyển tiến trình nền sang đúng phiên bản Zano-relay của lệnh đó. Dữ liệu do bản cũ tạo
 còn chờ nâng cấp thì tiến trình nền giữ nguyên bản cũ tới khi bấm **Nâng cấp** (xem
 [Nâng cấp dữ liệu](config-page.md#nâng-cấp-dữ-liệu)).
@@ -53,6 +56,9 @@ npx github:vinhmdev/zano-relay --instance cong-viec logout
 Sau 30 giây mà tiến trình nền vẫn chưa dừng thì Zano-relay không đăng xuất: phiên vẫn giữ, lệnh báo lỗi và thoát mã 1.
 Chờ vài phút rồi đăng xuất lại. Nghe tin nền vẫn có thể tự dừng sau đó: không đăng xuất nữa thì bấm **Bật lại** ở thẻ
 **Nghe tin mới** để nó chạy lại.
+
+Zano-relay không đọc được trạng thái tiến trình nền từ macOS thì cũng không đăng xuất và giữ phiên. Làm theo thông báo rồi
+đăng xuất lại.
 
 ## Xoá hẳn dữ liệu
 
