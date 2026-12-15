@@ -37,7 +37,10 @@ lúc đó, và trang mở như thường.
 3. Trang báo nghe tin nền chưa chạy lại thì mở **Tổng quan** và bấm **Bật lại**.
 
 Tin đã lưu, phiên đăng nhập và cài đặt giữ nguyên. Nâng cấp lỗi giữa chừng thì trang nói lý do và cho nghe tin nền chạy lại
-như cũ. Nâng cấp xong thì khởi động lại ứng dụng agent đang mở, và đừng mở dữ liệu này bằng bản cũ nữa.
+như cũ. Nghe tin nền chưa dừng sau 30 giây thì trang chưa nâng cấp gì và báo lý do: để trang mở vài phút rồi bấm **Nâng cấp**
+lại. Lỡ tắt trang lúc đó mà nghe tin nền không chạy thì mở lại trang và bấm **Nâng cấp**.
+
+Nâng cấp xong thì khởi động lại ứng dụng agent đang mở, và đừng mở dữ liệu này bằng bản cũ nữa.
 
 ## Chi tiết kỹ thuật
 

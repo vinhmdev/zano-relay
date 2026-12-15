@@ -139,6 +139,22 @@ test("a job still loaded after bootout: remove says it still runs and keeps the 
   assert.equal(l.writes().filter((w) => w.startsWith("bootstrap")).length, 1, "no second bootstrap over a job still loaded");
 });
 
+test("Bật lại on a job that outlives the wait: refused, then the job is loaded again once it has gone; a logout meanwhile ends that", async () => {
+  resetFiles();
+  const l = fakeLaunchd();
+  await DaemonLaunchdModule.install(config(), l.deps);
+  l.timing.exitMs = 60_000;
+  await assert.rejects(() => DaemonLaunchdModule.install(config(), l.deps), /Chưa cài lại\. .*trang tự chạy lại nó như cũ/);
+  for (let i = 0; i < 500 && l.writes().length < 3; i++) await new Promise((r) => setTimeout(r, 2));
+  assert.deepEqual(l.writes().slice(1), [`bootout ${LABEL}`, `bootstrap ${PLIST}`]);
+
+  await assert.rejects(() => DaemonLaunchdModule.install(config(), l.deps), /Chưa cài lại/);
+  l.timing.exitMs = 1_000;
+  assert.equal((await DaemonLaunchdModule.remove(config(), l.deps)).isRemoved, true);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(l.jobs.has(LABEL), false, "logged out: nothing brings the listener back");
+});
+
 test("web start from a git checkout does not move jobs onto that build unless ZANO_RELAY_DEV_REFRESH=1; install from it still works", async () => {
   resetFiles();
   const l = fakeLaunchd();

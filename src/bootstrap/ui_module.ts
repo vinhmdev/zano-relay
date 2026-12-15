@@ -307,6 +307,7 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
   const home = o.home ?? os.homedir();
   const uiDir = o.uiDir ?? defaultUiDir();
   const stopping = new AbortController();
+  const daemonLaunchd: DaemonLaunchdDeps | undefined = o.daemonLaunchd && { ...o.daemonLaunchd, signal: stopping.signal, log: o.log };
   const work = new Set<Promise<unknown>>();
   const track = (p: Promise<unknown>): void => {
     const settled = p.catch(() => {}).finally(() => work.delete(settled));
@@ -376,7 +377,7 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
     ...LoginHttpHandler.routes({
       ...(o.loginDriver ? { driver: o.loginDriver } : {}), launchdJob: (ctx) => ownJob(ctx, o), kickstart: o.kickstart,
       sessionCheck: (ctx) => InstanceModule.sessionCheckOf(ctx.config.paths, daemonLogOf(ctx)),
-      ...(o.daemonLaunchd ? { autostart: DaemonLaunchdModule.loginHooks(o.daemonLaunchd) } : {}),
+      ...(daemonLaunchd ? { autostart: DaemonLaunchdModule.loginHooks(daemonLaunchd) } : {}),
       loginState: async (ctx) => {
         const { sessionCheck, loginState } = await loginOfCtx(ctx, o);
         return { session_check_state: sessionCheck.state, session_refused_at: sessionCheck.refusedAt, login_state: loginStateJson(loginState) };
@@ -393,13 +394,13 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
     }),
     ...DraftHttpHandler.routes(),
     ...CloudReviewHttpHandler.routes(),
-    ...(o.daemonLaunchd ? DaemonLaunchdModule.routes(o.daemonLaunchd) : []),
+    ...(daemonLaunchd ? DaemonLaunchdModule.routes(daemonLaunchd) : []),
   ];
   const agentApps = new AgentAppHttpHandler(() => o.agentApps ?? AgentAppLocatorAdapter.defaultDeps(), o.now ?? Date.now);
 
   /** One upgrade per instance at a time: a second press waits for the first and gets its answer. */
   const upgrades = new Map<string, Promise<UiResponse>>();
-  const upgrade = (name: string, daemonLaunchd: DaemonLaunchdDeps): Promise<UiResponse> => {
+  const upgrade = (name: string, launchd: DaemonLaunchdDeps): Promise<UiResponse> => {
     const running = upgrades.get(name);
     if (running) return running;
     const work = (async (): Promise<UiResponse> => {
@@ -410,7 +411,7 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
         throw new UiHttpError(422, "instance_unavailable", SecretRedactionService.redactText((err as Error).message));
       }
       try {
-        const r = await InstanceUpgradeModule.execute(context.config, daemonLaunchd, context.log);
+        const r = await InstanceUpgradeModule.execute(context.config, launchd, context.log);
         return json({ applied_migration_count: r.appliedMigrationCount, is_listener_reinstalled: r.isListenerReinstalled, message: r.message });
       } catch (err) {
         throw DaemonLaunchdModule.httpError(err);
@@ -464,7 +465,7 @@ async function startServer(o: UiServerOptions): Promise<UiServer> {
     if (!INSTANCE_PATTERN.test(name) || InstanceConfig.nameProblem(name) !== null || !InstanceRegistryAdapter.knownInstanceNames(home).includes(name)) {
       throw new UiHttpError(404, "not_found", `Không có instance "${name}"`);
     }
-    if (method === "POST" && rest === "/upgrade" && o.daemonLaunchd) return upgrade(name, o.daemonLaunchd);
+    if (method === "POST" && rest === "/upgrade" && daemonLaunchd) return upgrade(name, daemonLaunchd);
     for (const r of routes) {
       if (r.method !== method) continue;
       const params = matchPath(r.path, rest);
@@ -613,7 +614,7 @@ function register(program: Command, cli: CliDeps): void {
       const g = cmd.optsWithGlobals<GlobalOpts>();
       const chosen = AppConfig.resolveInstance({ instance: g.instance });
       const log = LoggerAdapter.createLogger(g.verbose ? "debug" : "info");
-      const daemonLaunchd = DaemonLaunchdModule.defaultDeps(cli);
+      const daemonLaunchd = { ...DaemonLaunchdModule.defaultDeps(cli), log };
       const openUrl = cli.openUrl ?? ((url: string) => BrowserOpenAdapter.openUrl(url));
       const server = await startServer({
         firstInstance: chosen.name, startInstance: chosen.source === "default" ? null : chosen.name,

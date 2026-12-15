@@ -1124,9 +1124,20 @@ page could migrate it under an older installed listener that went on writing.
   is replaced too, or the old build would start at the next macOS login. A `make daemon-install` job becomes a
   runtime-copy job, as a QR login does (ADR-0008).
 - **Refused with nothing changed** (409 `refused`): another live process holds the listener lease, the job's arguments
-  cannot be read, launchd does not let the job go, or node, config or data sit in a folder launchd cannot read. A label
-  another install uses is left alone and does not block: that install does not use this data.
-- **A failed migration** starts the old listener again from its own plist. Each migration is one transaction, so earlier
+  cannot be read, or node, config or data sit in a folder launchd cannot read. A label another install uses is left alone
+  and does not block: that install does not use this data.
+- **A listener that is slow to stop.** Once `bootout` is sent, starting the listener again is our duty. The daemon's stop
+  has no limit of its own: it waits for a running sync, then up to 5 s for the webhook. launchd sets the limit, since it
+  kills the job at its exit timeout: 5 s by `launchctl print` on macOS 27 (read 2026-12-15), 20 s by default before. Our
+  plists do not set `ExitTimeOut`. So the page waits **30 s** (it was 10 s), for **Nâng cấp**, **Bật lại** and logout.
+  - Still there after 30 s: 409 `refused`, the data is not touched, and the message says the listener still runs and may
+    stop at any moment. The page then looks every 5 s and loads the old job from its own plist once it has gone. Another
+    install, upgrade or logout of that label ends this watch; so does a deleted plist.
+  - The page process ends during the wait or the watch: the job may be unloaded with nobody to load it. The plist, its
+    runtime copy and the data stay as they were, so launchd starts the old listener at the next macOS login. To get it
+    back sooner, the owner opens the page and presses **Nâng cấp**, or **Bật lại** when the data needs no upgrade.
+- **A failed migration** starts the old listener again from its own plist, with the second try after 1 s that an install
+  has (launchd can answer 5 while it clears the old job). If that fails too, the page keeps trying for about a minute. Each migration is one transaction, so earlier
   ones stay applied; they are additive. A listener that does not come back after a good migration is not an error: the
   answer says to press **Bật lại**.
 - `refreshInstalled` at `web` start skips an instance that waits for **Nâng cấp**: the new listener would migrate as it

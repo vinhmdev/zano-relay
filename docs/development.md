@@ -450,7 +450,7 @@ do trang cấu hình cài hoạt động (ADR-0008).
 
 **Dừng và gỡ**: chỉ khi đăng xuất. Đăng xuất (nút ở mục Đăng nhập, `POST …/logout`, hay lệnh dưới đây) giữ `login.lock`,
 `launchctl bootout` + xoá plist (chỉ khi job là của instance này), rồi xoá `session.json` (không sao lưu). DB, config và
-log giữ nguyên (xoá hẳn: [`delete-data`](background-listener.md#xoá-hẳn-dữ-liệu)). Chờ 10 s mà launchd vẫn
+log giữ nguyên (xoá hẳn: [`delete-data`](background-listener.md#xoá-hẳn-dữ-liệu)). Chờ 30 s mà launchd vẫn
 còn job thì **không** đăng xuất: plist và `session.json` giữ nguyên, trang trả 409 `busy`, lệnh `logout` báo lỗi và thoát
 mã 1 (daemon còn chạy có thể ghi lại `session.json`); thử lại sau ít phút. **Bật lại** gặp trường hợp đó cũng không cài
 đè, và `uninstall` thoát mã 1.

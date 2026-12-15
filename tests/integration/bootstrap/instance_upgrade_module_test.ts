@@ -244,3 +244,66 @@ test("a listener that does not come back is no error: the data is upgraded and t
   assert.equal(r.isListenerReinstalled, false);
   assert.match(r.message, /bấm Bật lại/);
 });
+
+const upgrade = (launchd: ReturnType<typeof createLaunchdFake>) => InstanceUpgradeModule.execute(config(), launchd.deps, LoggerAdapter.silentLogger);
+async function until(isTrue: () => boolean): Promise<void> {
+  for (let i = 0; i < 500 && !isTrue(); i++) await new Promise((r) => setTimeout(r, 2));
+  assert.ok(isTrue());
+}
+
+test("a listener that takes 20 s to exit (launchd's older kill limit) is waited for: the upgrade goes through", async () => {
+  const { launchd } = await oldInstance();
+  launchd.timing.exitMs = 20_000;
+  assert.deepEqual(await upgrade(launchd).then((r) => [r.appliedMigrationCount, r.isListenerReinstalled]), [2, true]);
+});
+
+test("a listener that outlives the wait: refused with the data as it was, and the old job is loaded again once it has gone", async () => {
+  const { launchd, oldPlist } = await oldInstance();
+  launchd.timing.exitMs = 60_000;
+  await assert.rejects(() => upgrade(launchd), /sau 30 giây nó vẫn chạy\. Chưa nâng cấp gì\. .*khi đó trang tự chạy lại nó như cũ/);
+  assert.equal(appliedCount(), OLD.length);
+  assert.deepEqual(launchd.writes(), [`bootout ${LABEL}`], "nothing is loaded over a job still there");
+  launchd.timing.bootstrapErrors = 1;
+  await until(() => launchd.writes().length === 3);
+  assert.deepEqual(launchd.writes(), [`bootout ${LABEL}`, `bootstrap ${PLIST}`, `bootstrap ${PLIST}`]);
+  assert.equal(launchd.jobs.get(LABEL)?.loaded, true);
+  assert.equal(fs.readFileSync(PLIST, "utf8"), oldPlist, "the old build, from its own plist");
+
+  launchd.timing.exitMs = 0;
+  assert.equal((await upgrade(launchd)).isListenerReinstalled, true, "the next press works");
+});
+
+test("Nâng cấp again while the old job is still stopping: the new listener stays the only one, nothing brings the old one back", async () => {
+  const { launchd, oldPlist } = await oldInstance();
+  launchd.timing.exitMs = 60_000;
+  await assert.rejects(() => upgrade(launchd), /Chưa nâng cấp gì/);
+  launchd.timing.exitMs = 1_000;
+  assert.equal((await upgrade(launchd)).isListenerReinstalled, true);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(launchd.writes(), [`bootout ${LABEL}`, `bootout ${LABEL}`, `bootstrap ${PLIST}`]);
+  assert.notEqual(fs.readFileSync(PLIST, "utf8"), oldPlist);
+});
+
+test("closing the page ends the watch: nothing is loaded afterwards, and the plist stays for the next macOS login or Nâng cấp", async () => {
+  const { launchd, oldPlist } = await oldInstance();
+  launchd.timing.exitMs = 60_000;
+  const page = new AbortController();
+  await assert.rejects(() => InstanceUpgradeModule.execute(config(), { ...launchd.deps, signal: page.signal }, LoggerAdapter.silentLogger), /Chưa nâng cấp gì/);
+  page.abort();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(launchd.writes(), [`bootout ${LABEL}`]);
+  assert.equal(fs.readFileSync(PLIST, "utf8"), oldPlist);
+  launchd.timing.now += 60_000;
+  assert.equal((await upgrade(launchd)).isListenerReinstalled, true, "the owner opens the page again and presses Nâng cấp");
+});
+
+test("after a failed migration launchd may answer 5 once while it clears the old job: the listener is loaded on the second try", async () => {
+  const { launchd } = await oldInstance();
+  const db = DatabaseAdapter.openDatabase(dbFile());
+  db.prepare("UPDATE schema_migrations SET checksum = 'x' WHERE version = 1").run();
+  db.close();
+  launchd.timing.bootstrapErrors = 1;
+  await assert.rejects(() => upgrade(launchd), /Nghe tin nền đã chạy lại như cũ/);
+  assert.equal(launchd.jobs.get(LABEL)?.loaded, true);
+  assert.deepEqual(launchd.writes(), [`bootout ${LABEL}`, `bootstrap ${PLIST}`, `bootstrap ${PLIST}`]);
+});

@@ -68,7 +68,7 @@ keep running in the background, and not be something the user can switch off. Tw
    meanings (config error, no session, code 3000).
 7. **Only logout stops it.** Đăng xuất on the page (`POST /instances/{i}/logout`) or CLI `logout` takes the login lock,
    boots out and deletes the plist when the job is this instance's own, then deletes `session.json` with no copy.
-   If launchd still has the job 10 s after `bootout`, nothing is deleted (plist, copy and `session.json` stay), the
+   If launchd still has the job 30 s after `bootout` (10 s until 2026-12-15; why 30: ADR-0007, "Upgrade on request"), nothing is deleted (plist, copy and `session.json` stay), the
    page answers 409 `busy` and the CLI exits 1: a daemon still running could write `session.json` again. A reinstall
    (Bật lại, a new login) in that state is refused rather than loading a second job. The
    database, config and logs stay (removing them on purpose is `delete-data`, §10). A job that is not this instance's is left alone
