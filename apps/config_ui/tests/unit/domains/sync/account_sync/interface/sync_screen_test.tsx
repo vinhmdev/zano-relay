@@ -16,6 +16,13 @@ function setUp() {
   return fixture;
 }
 
+/** What a person sees: the text of an element without anything inside a `hidden` element (a collapsed Chi tiết panel). */
+function visibleText(element: Element): string {
+  const copy = element.cloneNode(true) as Element;
+  copy.querySelectorAll("[hidden]").forEach((hidden) => hidden.remove());
+  return copy.textContent ?? "";
+}
+
 describe("SyncScreen (ADR-0007 §5)", () => {
   beforeEach(() => useFakeClock());
   afterEach(() => {
@@ -290,6 +297,17 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     // other runs carry no range
     expect(item("#412")).not.toContain("Khoảng");
     expect(item("#409")).not.toContain("điện thoại");
+
+    // N1: nothing was received or stored for #408 (the phone declined) and #66 (never picked up): the real reason is the VISIBLE text,
+    // and nothing says the pull stopped "midway" or that there is a missing part to fill in (hidden text does not count)
+    const rows = [...document.querySelectorAll(".runs > .runs__item")];
+    const visible = (id: string): string => visibleText(rows.find((row) => row.textContent?.includes(id)) as Element);
+    expect(visible("#408")).toContain("Điện thoại đã từ chối yêu cầu.");
+    expect(visible("#408")).not.toMatch(/dừng giữa chừng|bổ sung phần còn thiếu/);
+    expect(visible("#66")).toContain("tiến trình nền không nhận yêu cầu trong 60 giây");
+    expect(visible("#66")).not.toMatch(/dừng giữa chừng|bổ sung phần còn thiếu/);
+    expect(rows.find((row) => row.textContent?.includes("#66"))?.textContent).not.toContain("Chi tiết lý do dừng");
+    expect(rows.find((row) => row.textContent?.includes("#408"))?.textContent).not.toContain("Chi tiết lý do dừng");
   });
 
   it("says Zano-relay asks the phone, not 'the background process': with no daemon installed the page runs it itself (QA df55bfe #5)", async () => {
@@ -403,6 +421,7 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     const notice = card?.querySelector(".notice--warn");
     expect(notice?.textContent).toBe("Lượt kéo từ điện thoại dừng giữa chừng. Đã lưu tin của 12/623 hội thoại. Chạy lại để bổ sung phần còn thiếu (tin đã lưu không bị lưu trùng).");
     expect(card?.querySelector("p.text-bad")).toBeNull();
+    expect(visibleText(card as Element)).toContain("Lượt kéo từ điện thoại dừng giữa chừng. Đã lưu tin của 12/623 hội thoại.");
     const panel = card?.querySelector(".disclosure__panel");
     expect(panel?.hasAttribute("hidden")).toBe(true);
     expect(panel?.textContent).toContain("lỗi kết nối (đã lưu 12/623 hội thoại điện thoại đã gửi)");

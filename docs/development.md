@@ -264,8 +264,9 @@ CLI in `DỪNG GIỮA CHỪNG` và thoát mã 1 (cả khi daemon báo `error` ha
 (`điện thoại không gửi được N phần lịch sử`), sau khi mọi thứ đã nhận được đều đã lưu. Số `đã lưu X/Y hội thoại` chỉ
 đếm hội thoại thật sự có tin trong kho; hội thoại đến nhưng không có tin nào lưu được (điện thoại không gửi tin, hay
 mọi tin đều không dùng được) đếm riêng (`phone_conversations_without_messages`). **Sau khi cập nhật bản này, khởi động
-lại tiến trình nền (nút ở trang cấu hình, hoặc `launchctl kickstart -k gui/$(id -u)/local.zano-relay.daemon`) trước khi
-kéo lại**: lượt kéo chạy trong tiến trình giữ listener, và tiến trình cũ vẫn chạy mã cũ. Lần kéo đi hết nhưng
+lại tiến trình nền (nút ở trang cấu hình; hoặc `launchctl kickstart -k gui/$(id -u)/local.zano-relay.daemon` cho instance
+mặc định, còn instance đặt tên `<tên>` thì nhãn là `local.zano-relay.<tên>`) trước khi kéo lại**: lượt kéo chạy trong tiến trình giữ listener, và tiến trình cũ vẫn chạy mã cũ. Một lần kéo lỗi mà chưa nhận hay lưu được hội thoại nào (không ai nhận yêu cầu trong 60 giây, điện thoại từ chối) không được
+gọi là "dừng giữa chừng": trang, CLI và MCP chỉ nêu lý do. Lần kéo đi hết nhưng
 bỏ qua vài tin vẫn là xong, kèm số tin bỏ qua (`phone_messages_skipped`) ở trang (mục Chi tiết lần chạy), CLI và MCP
 (`note`). Không cần migration: `phone_sync_requests.result_json` và `reason` đã có. Yêu cầu cũ do v0.1.1 ghi `done`
 trong khi `result.errors` có `phone_sync: …` được hiện là `error` khi đọc (hàng không bị sửa).
@@ -423,7 +424,7 @@ thêm `reason` `listener_kicked`; bản cũ vẫn mở được DB (nó bỏ qua
 cho sự cố `listener_kicked` nếu gặp dòng đó.
 
 - Plist dùng đường dẫn tuyệt đối của `node` lúc chạy `make daemon-plist`: đổi phiên bản Node thì chạy lại
-  `make daemon-install` (xem khung ở trên). Sau `git pull` + `make build`, khởi động lại bằng `launchctl kickstart -k gui/$(id -u)/local.zano-relay.daemon`.
+  `make daemon-install` (xem khung ở trên). Sau `git pull` + `make build`, khởi động lại bằng `launchctl kickstart -k gui/$(id -u)/local.zano-relay.daemon` (instance đặt tên `<tên>`: `local.zano-relay.<tên>`).
 - Dữ liệu ở `data_dir` trong config, không đặt thì `~/.local/share/zano-relay` (không phụ thuộc `WorkingDirectory`).
 - Plist chạy `daemon --launchd`. launchd chỉ tự chạy lại khi thoát mã khác 0, không dày hơn mỗi phút, nên lỗi mà chạy
   lại cũng không hết được thì **không** thoát mã khác 0 (không vòng lặp khởi động lại; thiết kế:

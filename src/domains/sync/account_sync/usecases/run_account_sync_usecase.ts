@@ -519,16 +519,18 @@ export class RunAccountSyncUseCase {
         status: "done", checkpoint: { from, completedAt: this.now(), messagesSkipped: summary.phoneMessagesSkipped }, itemsDelta: summary.phoneConversations,
       });
     } catch (err) {
+      // redacted once, here: this one text is what sync_state, the run's errors (and so sync_runs.error and MCP), and the stop reason all carry
+      const message = SecretRedactionService.redactText((err as Error).message);
       // a database that is locked or full must not hide what the pull did: its summary and reason still go out
       try {
-        this.state.set(accountId, scope, { status: "error", error: (err as Error).message });
+        this.state.set(accountId, scope, { status: "error", error: message });
       } catch (stateErr) {
         this.log.warn(`Không ghi được trạng thái phone_sync: ${(stateErr as Error).message}`);
       }
       if (err instanceof AccountSyncStoppedError || this.signal?.aborted) throw new AccountSyncStoppedError("Đồng bộ từ điện thoại đã dừng giữa chừng.");
       // the pull ended before it was whole: what was stored stays (a re-run fills in the rest), and it is reported as stopped, never as done
-      summary.phoneStoppedBecause = SecretRedactionService.redactText(PhoneSyncReportService.describeStop(summary, (err as Error).message));
-      summary.errors.push(`phone_sync: ${(err as Error).message}`);
+      summary.phoneStoppedBecause = PhoneSyncReportService.describeStop(summary, message);
+      summary.errors.push(`phone_sync: ${message}`);
       this.log.warn(`Đồng bộ từ điện thoại dừng giữa chừng: ${summary.phoneStoppedBecause}`);
     }
   }

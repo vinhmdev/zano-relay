@@ -218,13 +218,13 @@ type RecentEntry = { type: "run"; run: SyncRun; request: PhoneSyncRequest | null
 
 interface PhonePullNotes {
   stored: number;
-  /** conversations that arrived with nothing storable in them (0.9.2) */
+  /** conversations that arrived with nothing storable in them */
   withoutMessages: number;
   received: number;
   skipped: number;
   partsFailed: number;
   stoppedBecause: string | null;
-  /** it stopped because too many messages could not be stored: a re-run gives the same result (0.9.4) */
+  /** it stopped because too many messages could not be stored: a re-run gives the same result */
   tooManyNotStored: boolean;
 }
 
@@ -259,6 +259,20 @@ function phonePullNotes(record: Record<string, unknown> | null | undefined): Pho
 }
 
 /**
+ * True when the pull really got somewhere: the phone sent conversations, something was stored, a history part failed or
+ * too many messages were not stored. A request that never started (nobody picked it up in 60 s) or that the phone declined
+ * has none of these: it did not stop "midway" and there is nothing "missing" to fill in, so its real reason is the text.
+ */
+function hasPullProgress(notes: PhonePullNotes): boolean {
+  return notes.received > 0 || notes.stored > 0 || notes.withoutMessages > 0 || notes.partsFailed > 0 || notes.tooManyNotStored;
+}
+
+/** The plain "dừng giữa chừng" sentence (with the technical reason under Chi tiết) is for a pull that ended in error after it got somewhere. */
+function showsStoppedSentence(status: string, notes: PhonePullNotes | null): boolean {
+  return status === "error" && notes !== null && hasPullProgress(notes);
+}
+
+/**
  * What a stopped pull says in plain words: how far the storing got, and that a re-run fills in the rest. Counts are of
  * conversations that have messages stored; those that arrived with nothing storable are said apart.
  */
@@ -279,11 +293,12 @@ function stoppedSentence(notes: PhonePullNotes): string {
 }
 
 /**
- * Notices for an incomplete pull, skipped messages, or failed history partitions. A stopped pull says the plain sentence
- * first and keeps its technical reason (SQLite's or Node's own words) one click away under "Chi tiết lý do dừng".
+ * Notices for an incomplete pull, skipped messages, or failed history partitions. A pull that stopped after it got
+ * somewhere says the plain sentence first and keeps its technical reason (SQLite's or Node's own words) one click away
+ * under "Chi tiết lý do dừng"; an error that never got anywhere has its reason as the callers' visible paragraph instead.
  */
 function PhonePullNotices({ status, notes, reason = null }: { status: string; notes: PhonePullNotes; reason?: string | null }) {
-  const isStopped = status === "error";
+  const isStopped = showsStoppedSentence(status, notes);
   if (!isStopped && notes.skipped === 0 && notes.partsFailed === 0) return null;
   return (
     <>
@@ -356,7 +371,7 @@ function RecentRunItem({ run, request }: { run: SyncRun; request: PhoneSyncReque
         </span>
       </div>
       {range !== null && <p class="muted small">{range}</p>}
-      {reason !== null && !(hasPhoneDetail && status === "error") && <p class={`${status === "done" ? "muted" : "text-bad"} small`}>{reason}</p>}
+      {reason !== null && !showsStoppedSentence(status, notes) && <p class={`${status === "done" ? "muted" : "text-bad"} small`}>{reason}</p>}
       {hasPhoneDetail && <PhonePullNotices status={status} notes={notes} reason={reason} />}
       <SummaryList summary={run.summary} runLabel={`Mã lần chạy: #${run.id}`} />
     </li>
@@ -377,7 +392,7 @@ function FailedPhoneRequestItem({ request }: { request: PhoneSyncRequest }) {
         <span class="muted small">{DateTimeFormatService.formatAt(request.requested_at)}</span>
       </div>
       {range !== null && <p class="muted small">{range}</p>}
-      {reason !== null && reason !== undefined && status !== "error" && <p class="text-bad small">{reason}</p>}
+      {reason !== null && reason !== undefined && !showsStoppedSentence(status, notes) && <p class="text-bad small">{reason}</p>}
       <PhonePullNotices status={status} notes={notes} reason={reason ?? null} />
       <SummaryList summary={request.result ?? null} runLabel={`Mã yêu cầu: #${request.id}`} />
     </li>
@@ -672,7 +687,7 @@ export function SyncScreen({ instance, syncApi, pollIntervalMs = 2000 }: SyncScr
                   )}
                 </div>
               )}
-              {effectivePhoneReason !== null && (isPhoneActiveNow || effectivePhoneStatus !== "error") && <p class="text-bad">{effectivePhoneReason}</p>}
+              {effectivePhoneReason !== null && (isPhoneActiveNow || !showsStoppedSentence(effectivePhoneStatus ?? "", phoneNotes)) && <p class="text-bad">{effectivePhoneReason}</p>}
               {!isPhoneActiveNow && <PhonePullNotices status={effectivePhoneStatus} notes={phoneNotes} reason={effectivePhoneReason} />}
             </div>
           )}

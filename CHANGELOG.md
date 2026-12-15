@@ -8,9 +8,9 @@ Mọi thay đổi người dùng thấy được của Zano-relay được ghi �
 ### Sửa
 
 - Kéo lịch sử từ điện thoại không còn dừng sau vài hội thoại: một tin có số lạ chỉ bị bỏ qua và đếm, các tin còn lại vẫn được lưu hết.
-- Lần kéo chỉ báo **Xong** khi đã lưu đủ. Điện thoại không gửi được một phần lịch sử, hoặc quá nhiều tin không lưu được, thì báo **Lỗi** kèm số hội thoại đã lưu, số tin không lưu được và lý do (CLI thoát mã 1, MCP trả lỗi); mọi thứ lưu được đã được lưu trước khi báo.
-- Bấm dừng giữa lúc đang lưu có tác dụng ngay và giữ phần đã lưu.
-- Ai đã kéo hỏng ở bản cũ: **khởi động lại tiến trình nền (listener) trước khi kéo lại** (nút khởi động lại ở trang cấu hình, hoặc `launchctl kickstart -k gui/$(id -u)/local.zano-relay.daemon`), vì lượt kéo chạy trong tiến trình đó và tiến trình cũ vẫn chạy mã cũ. Sau đó chạy lại **Kéo lịch sử từ điện thoại**; tin đã lưu không bị trùng.
+- Lần kéo chỉ báo **Xong** khi không thiếu phần nào đáng kể; vài tin lạ được bỏ qua và đếm. Điện thoại không gửi được một phần lịch sử, hoặc quá nhiều tin không lưu được, thì báo **Lỗi** kèm số hội thoại đã lưu, số tin không lưu được và lý do (CLI thoát mã 1, MCP trả lỗi); mọi thứ lưu được đã được lưu trước khi báo.
+- Bấm dừng giữa lúc đang lưu có tác dụng sau hội thoại đang lưu và giữ phần đã lưu.
+- Ai đã kéo hỏng ở bản cũ: **khởi động lại tiến trình nền (listener) trước khi kéo lại** (nút khởi động lại ở trang cấu hình; hoặc, với instance mặc định, `launchctl kickstart -k gui/$(id -u)/local.zano-relay.daemon`, còn instance đặt tên `<tên>` thì nhãn là `local.zano-relay.<tên>`), vì lượt kéo chạy trong tiến trình đó và tiến trình cũ vẫn chạy mã cũ. Sau đó chạy lại **Kéo lịch sử từ điện thoại**; tin đã lưu không bị trùng.
 
 ## [0.1.1] - 2026-12-14
 

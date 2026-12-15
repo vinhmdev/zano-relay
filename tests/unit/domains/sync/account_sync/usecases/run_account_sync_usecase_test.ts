@@ -704,6 +704,23 @@ describe("RunAccountSyncUseCase", () => {
     assert.equal(one<{ status: string }>(stuck.db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "running", "left for the next start to close");
   });
 
+  test("an error text with a secret in it is redacted once, and all four places that keep it are clean (N3)", async () => {
+    const { db, client } = make();
+    failOn(db, "secret", "NEW.msg_id = 'leak'", () => Object.assign(new Error("database or disk is full zpsid=SECRETVALUE123"), { errcode: 13 }));
+    client.phone = { errors: [], conversations: [phoneConv(1, [phoneMsg(1, "m1")]), phoneConv(2, [phoneMsg(2, "leak")])] };
+    const s = await runPhone(db, client);
+    const kept = {
+      stoppedBecause: s.phoneStoppedBecause ?? "",
+      summaryErrors: s.errors.join("\n"),
+      runError: one<{ error: string }>(db, "SELECT error FROM sync_runs WHERE command = 'sync'").error,
+      stateLastError: one<{ last_error: string }>(db, "SELECT last_error FROM sync_state WHERE scope = 'phone_sync'").last_error,
+    };
+    for (const [place, text] of Object.entries(kept)) {
+      assert.doesNotMatch(text, /SECRETVALUE123/, `${place} carries the secret`);
+      assert.match(text, /zpsid=\[REDACTED\]/, `${place} keeps the redacted text`);
+    }
+  });
+
   test("a pull with no conversation and a failed part is an error too (F2)", async () => {
     const { db, client } = make();
     client.phone = { errors: [{ partition: "p0", code: 500 }], conversations: [] };

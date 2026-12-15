@@ -985,6 +985,51 @@ test("logout: stops and removes the instance's own background listener, then del
   }
 });
 
+test("sync --phone-sync that the phone declined, or a request that never ran, is not reported as stopped midway or as a missing part to fill in (N1)", async () => {
+  const { dir, cleanup } = tempDir();
+  try {
+    // direct: the phone declines before anything is received
+    const h1 = harness();
+    const d1 = path.join(dir, "direct");
+    await h1.run(d1, "login");
+    h1.client.failures.syncMessages = [new Error("Điện thoại đã từ chối yêu cầu.")];
+    await assert.rejects(
+      () => h1.run(d1, "sync", "--phone-sync", "--since", "all"),
+      (err: unknown) => err instanceof Error && /^Kéo từ điện thoại không xong: Điện thoại đã từ chối yêu cầu\./.test(err.message)
+        && !/dừng giữa chừng|bổ sung phần còn thiếu/.test(err.message) && CliModule.exitCodeFor(err) === 1,
+    );
+    const out1 = h1.out.join("\n");
+    assert.match(out1, /Đồng bộ từ điện thoại KHÔNG XONG: Điện thoại đã từ chối yêu cầu\./);
+    assert.doesNotMatch(out1, /DỪNG GIỮA CHỪNG|bổ sung phần còn thiếu/);
+
+    // through the daemon: it answers error with nothing received
+    const h2 = harness();
+    const d2 = path.join(dir, "daemon");
+    await h2.run(d2, "login");
+    const db = openDatabase(pathsFor(d2).dbFile);
+    try {
+      const acc = new SaveAccountUseCase(db).ensureAccount(h2.client.ownId);
+      const leases = new ListenerLeaseRepository(db);
+      assert.equal(leases.acquire(acc, leases.newHolder("daemon")).acquired, true);
+      const daemon = new ServePhoneSyncRequestsUseCase(db, async () => ({
+        status: "error",
+        result: { phone_conversations: 0, phone_conversations_received: 0, messages_new: 0, messages_updated: 0 },
+        stoppedBecause: "Điện thoại đã từ chối yêu cầu.",
+      }), silentLogger);
+      h2.deps.sleep = async () => { await daemon.serveOnce(); };
+      await assert.rejects(
+        () => h2.run(d2, "sync", "--phone-sync", "--since", "all"),
+        (err: unknown) => err instanceof Error && /KHÔNG XONG \(tiến trình nền\): Điện thoại đã từ chối yêu cầu\./.test(err.message)
+          && !/DỪNG GIỮA CHỪNG|bổ sung phần còn thiếu/.test(err.message) && CliModule.exitCodeFor(err) === 1,
+      );
+    } finally {
+      db.close();
+    }
+  } finally {
+    cleanup();
+  }
+});
+
 test("sync --phone-sync (direct, daemon-error, and legacy v0.1.1 daemon row) never exits 0 or says xong when stopped early", async () => {
   const { dir, cleanup } = tempDir();
   try {

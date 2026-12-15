@@ -135,12 +135,12 @@ failed with `cannot store REAL value in INTEGER column messages.ttl`, yet the re
   never taken for a refused row.
 - **Report.** `AccountSyncSummary.phoneStoppedBecause` is set when the pull ends before it was whole (including a phone
   that sent nothing but errors). The request is then `error` with `reason` and the partial `result` (contract
-  config_ui_api 0.9.1); the CLI exits 1; MCP `sync_from_phone` answers an error result. A run that only skipped
+  config_ui_api 0.9.1, which describes the final behaviour of this whole change); the CLI exits 1; MCP `sync_from_phone` answers an error result. A run that only skipped
   messages is `done` with the count. No migration: `result_json` and `reason` already exist, and a v0.1.1 listener
   keeps working. Rows a v0.1.1 listener wrote as `done` with a `phone_sync: …` entry in `result.errors` are shown as
   `error` on read (the stored row is not rewritten).
 
-### Round 1 of the review (same day, config_ui_api 0.9.2)
+### Round 1 of the review (same day, same contract version 0.9.1: the change is unreleased)
 
 An independent review and QA of the amendment above led to these changes; none needs a migration.
 
@@ -155,7 +155,7 @@ An independent review and QA of the amendment above led to these changes; none n
   thousands, stays `done`; a pull missing a quarter of its messages never says `done` (QA's 480 of 1,760 feed ends
   `error` with 1,280 stored). The check also catches our own bug that hits every message (node's `ERR_INVALID_ARG_TYPE`
   for an undefined value). A re-run gives the same result, so the text never tells the owner to pull again for those
-  messages (`phone_too_many_not_stored`, contract 0.9.4, was `phone_refused_too_many` in 0.9.3); with failed history
+  messages (`phone_too_many_not_stored`, contract 0.9.1); with failed history
   parts as well, both are named and a re-run is advised only for the parts. The thresholds are in `PhoneSyncReportService`.
 - **A pull with failed history parts is incomplete.** After everything that arrived is stored, a pull whose phone failed to
   send N parts ends `error` ("điện thoại không gửi được N phần lịch sử"), exits 1 and is `stopped_early` in MCP; the
@@ -174,4 +174,11 @@ An independent review and QA of the amendment above led to these changes; none n
   text. The page says the plain sentence first and keeps the technical reason under "Chi tiết lý do dừng".
 - **After updating, restart the background listener before pulling again**: the pull runs in the process that holds the
   listener, and an old process runs the old code (see CHANGELOG and development.md).
+- **An error that never got anywhere is not "stopped midway".** A request nobody picked up in 60 seconds, or that the phone
+  declined, has no conversations received or stored, no failed part and no refusals: the page shows its real reason as the
+  plain error text, and the CLI and MCP say "không xong: <reason>" without "dừng giữa chừng" or "chạy lại để bổ sung phần
+  còn thiếu" (`PhoneSyncReportService.hasProgress`). The sentence and its Chi tiết disclosure are for a pull that got
+  somewhere.
+- **The error text is redacted once**, where the error is caught, and that one text is written to `sync_state.last_error`,
+  `summary.errors` (so `sync_runs.error`, MCP `errors` and `result_json.errors`) and `phoneStoppedBecause`.
 

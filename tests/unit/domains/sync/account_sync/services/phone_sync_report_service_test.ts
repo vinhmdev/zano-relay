@@ -115,4 +115,16 @@ describe("PhoneSyncReportService", () => {
     assert.equal(text, "quá nhiều tin không lưu được (12/40 tin; các tin còn lại đã lưu): 3 tin không có thời gian dùng được; 9 tin bị cơ sở dữ liệu từ chối (x ×6; CHECK constraint failed: a ×2; y ×1)");
     assert.equal(PhoneSyncReportService.describeNotStored(4, 4, 4, new Map()), "quá nhiều tin không lưu được (4/4 tin): 4 tin không có thời gian dùng được", "nothing was stored: it does not say the rest is");
   });
+
+  test("a pull that ended in error before it got anywhere is said with its reason alone, not as stopped midway or as something to fill in (N1)", () => {
+    const nothing = PhoneSyncReportService.toResult(summary({ phoneConversations: 0, phoneConversationsReceived: 0, phoneUnresolved: 0, phoneStoppedBecause: "Điện thoại đã từ chối yêu cầu." }));
+    assert.equal(PhoneSyncReportService.hasProgress(nothing), false);
+    const said = PhoneSyncReportService.describeEnd(nothing, "Điện thoại đã từ chối yêu cầu.", " (tiến trình nền)");
+    assert.equal(said, "Đồng bộ từ điện thoại KHÔNG XONG (tiến trình nền): Điện thoại đã từ chối yêu cầu. Chưa nhận hay lưu được hội thoại nào; chạy lại khi đã sửa nguyên nhân.");
+    assert.doesNotMatch(said, /DỪNG GIỮA CHỪNG|bổ sung phần còn thiếu/);
+    // a pull that got somewhere keeps its sentence
+    assert.equal(PhoneSyncReportService.hasProgress(PhoneSyncReportService.toResult(summary())), true);
+    assert.equal(PhoneSyncReportService.hasProgress(PhoneSyncReportService.toResult(summary({ phoneConversations: 0, phoneConversationsReceived: 0, phonePartsFailed: 1 }))), true);
+    assert.equal(PhoneSyncReportService.hasProgress(PhoneSyncReportService.toResult(summary({ phoneConversations: 0, phoneConversationsReceived: 0, phoneTooManyNotStored: true }))), true);
+  });
 });
