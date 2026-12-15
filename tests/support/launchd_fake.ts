@@ -18,7 +18,8 @@ export function createLaunchdFake(o: { home: string; packageDir: string; nodePat
   const leavesAt = new Map<string, number>();
   let nextPid = 5000;
   const deps: DaemonLaunchdDeps = {
-    home: o.home, userHome: o.home, packageDir: o.packageDir, nodePath: o.nodePath,     // a long sleep is the watch over a job still stopping: it must not keep the test process alive
+    home: o.home, userHome: o.home, packageDir: o.packageDir, nodePath: o.nodePath,
+    // a long sleep is the watch over a job still stopping: it must not keep the test process alive
     sleep: async (ms) => {
       timing.now += ms;
       if (ms >= 5_000) await delay(1, undefined, { ref: false });
