@@ -37,14 +37,17 @@ const NOT_RUNNING: ListenerBuild = { running_build: null, update_by: null, updat
 
 const mtimeOf = (file: string): number => fs.statSync(file).mtimeMs;
 
+/** A runtime copy is compared with its dependencies; a checkout by its own files (its lock file pins other versions than npx gets). */
+type Scope = "whole" | "own_files";
+
 /** The last id of each folder: the card is read every few seconds, and an id hashes every file of the build. */
 const ids = new Map<string, { key: string; id: string }>();
-function idOf(packageDir: string): string {
+function idOf(packageDir: string, scope: Scope): string {
   const key = [CLI_JS, "package.json"].map((f) => mtimeOf(path.join(packageDir, f))).join("/");
-  const known = ids.get(packageDir);
+  const known = ids.get(`${scope}:${packageDir}`);
   if (known?.key === key) return known.id;
-  const id = PackageCopyAdapter.identify(packageDir);
-  ids.set(packageDir, { key, id });
+  const id = scope === "whole" ? PackageCopyAdapter.identify(packageDir) : PackageCopyAdapter.identifyOwnFiles(packageDir);
+  ids.set(`${scope}:${packageDir}`, { key, id });
   return id;
 }
 
@@ -62,8 +65,9 @@ function isNewer(a: readonly number[], b: readonly number[]): boolean {
 }
 
 function compare(dir: string, isCopy: boolean, o: ListenerBuildInput): RunningBuild {
+  const scope = isCopy ? "whole" : "own_files";
   try {
-    if (idOf(dir) !== idOf(o.packageDir)) return isNewer(ageOf(dir), ageOf(o.packageDir)) ? "newer" : "older";
+    if (idOf(dir, scope) !== idOf(o.packageDir, scope)) return isNewer(ageOf(dir), ageOf(o.packageDir)) ? "newer" : "older";
     // same files, but a process keeps the code it started with: the listener started before this build, the page after it
     const builtAt = mtimeOf(path.join(dir, CLI_JS));
     return !isCopy && o.lease !== null && o.lease.acquiredAt < builtAt && STARTED_AT > builtAt ? "older" : "current";
@@ -78,7 +82,7 @@ const shellWord = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s
 function makeCommand(dir: string, o: ListenerBuildInput): string {
   let isPulled = false;
   try {
-    isPulled = idOf(dir) === idOf(o.packageDir);
+    isPulled = idOf(dir, "own_files") === idOf(o.packageDir, "own_files");
   } catch {
     // unreadable: pull and build again
   }

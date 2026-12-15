@@ -1155,13 +1155,15 @@ page could migrate it under an older installed listener that went on writing.
   page changes: v0.1.1 goes on sending to the target `config` after it is turned off. It happens when an agent migrates
   while `web` is already running, with a `make daemon-install` job, with `web` from a git checkout, or when the refresh
   failed. `GET /daemon` therefore compares builds (`running_build`): the id of the package copy (ADR-0008) of the job's
-  folder with the page's, then version and number of migrations to tell older from newer. For a checkout rebuilt under
-  its running listener, the lease's start is compared with the build time. A listener held by another process is
+  folder with the page's, then version and number of migrations to tell older from newer. For a folder that is not a
+  runtime copy (a checkout) only the package's own files count: its lock file pins transitive versions that an npx install
+  of the same build does not get, and no command there could make them equal. For a checkout rebuilt under its running listener, the lease's start is compared with the build time. A listener held by another process is
   `unknown`. **Báo tin** and the listener card then say it, and **Báo tin** stops promising that a change counts at once.
   - `update_by`: **Bật lại** for a job the page installed. For a job from a checkout, the `make` command to run there: the
     page leaves a developer's job alone, as `refreshInstalled` does. Only **Nâng cấp** and a QR login replace it.
   - Limit: two builds with the same version and the same migrations cannot be put in order; a different one is called
-    older. The advice is right either way: it brings the listener to the page's build.
+    older. **Bật lại** then brings the listener to the page's build. The `make` command brings it to the newest `main`,
+    which is the page's build only when the page runs the newest `main` too.
 - **Rule for every migration: the previous release's running listener must keep working on the migrated schema.** Its
   INSERT, UPDATE, SELECT and `ON CONFLICT` targets stay valid, and what it writes means the same to the new build. In
   practice: add tables, indexes, and columns that are nullable or have a default; keep every UNIQUE key and index the

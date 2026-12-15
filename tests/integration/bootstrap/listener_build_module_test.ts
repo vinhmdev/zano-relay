@@ -64,3 +64,19 @@ test("who listens is not always the job: nobody, a command in Terminal, a phone 
   assert.deepEqual(describe(dir, { lease: lease(9, { holderKind: "phone_sync" }) }), ["current", null, null]);
   assert.deepEqual(describe(dir, { job: null }), ["unknown", null, null]);
 });
+
+test("a checkout with the page's files and another version of a transitive dependency is current; a runtime copy is not", () => {
+  const withDependency = (dir: string, version: string): string => {
+    const file = path.join(dir, "package.json");
+    fs.writeFileSync(file, JSON.stringify({ ...(JSON.parse(fs.readFileSync(file, "utf8")) as object), dependencies: { direct: "1.0.0" } }));
+    for (const [name, pkg] of [["direct", { version: "1.0.0", dependencies: { hono: "^4.0.0" } }], ["hono", { version }]] as const) {
+      fs.mkdirSync(path.join(dir, "node_modules", name), { recursive: true });
+      fs.writeFileSync(path.join(dir, "node_modules", name, "package.json"), JSON.stringify({ name, ...pkg }));
+    }
+    return dir;
+  };
+  const packageDir = withDependency(build(path.join(home, "npx page")), "4.13.27");
+  const clone = withDependency(build(path.join(home, "locked"), { isCheckout: true }), "4.13.24");
+  assert.deepEqual(describe(clone, { packageDir }), ["current", null, null]);
+  assert.deepEqual(describe(withDependency(build(path.join(RUNTIME, "locked")), "4.13.24"), { packageDir }), ["older", "reinstall", null]);
+});

@@ -124,6 +124,14 @@ function identify(packageDir: string): string {
   return fingerprint(source, dependencyClosure(source, baseOf(source)));
 }
 
+/**
+ * The same over the package's own published files only. For a folder whose dependencies come from a lock file: npm
+ * ignores a dependency's lock file, so an npx install of the same build has other transitive versions.
+ */
+function identifyOwnFiles(packageDir: string): string {
+  return fingerprint(fs.realpathSync(packageDir), []);
+}
+
 /** Copy one folder, following symlinks, leaving out its own node_modules (closure members are copied on their own). */
 function copyTree(from: string, to: string): void {
   fs.cpSync(from, to, {
@@ -280,4 +288,4 @@ async function holdFileLock<T>(targetRoot: string, work: () => T | Promise<T>, o
 }
 
 /** Self-contained package copies: ensure one, prune the rest, under one lock across processes. */
-export const PackageCopyAdapter = { ensureCopy, identify, pruneCopies, withRuntimeLock } as const;
+export const PackageCopyAdapter = { ensureCopy, identify, identifyOwnFiles, pruneCopies, withRuntimeLock } as const;
