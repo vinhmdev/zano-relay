@@ -1,6 +1,6 @@
 {
   "name": "zano-relay",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Zano-relay: kéo tin nhắn Zalo cá nhân của chủ tài khoản vào SQLite bằng zca-js (API Zalo không chính thức) và phục vụ agent qua MCP.",
   "license": "MIT",

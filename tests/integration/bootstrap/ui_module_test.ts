@@ -1252,7 +1252,7 @@ test("an instance that fails to open is tried again on the next request (a fixed
   }
 });
 
-test("HTTP phone-sync-requests normalizes legacy v0.1.1 early-stopped rows to error while keeping partition-error-only rows done", async () => {
+test("HTTP phone-sync-requests normalizes legacy v0.1.1 early-stopped and partition-failed rows to error", async () => {
   const s = await start();
   try {
     assert.equal((await s.api("GET", "/instances/default/sync", undefined)).status, 200);

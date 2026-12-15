@@ -33,7 +33,7 @@ import { StatsToolHandler } from "../domains/reporting/stats/index.ts";
 import { SyncToolHandler } from "../domains/sync/account_sync/index.ts";
 
 const SERVER_NAME = "zano-relay";
-const SERVER_VERSION = "0.2.0";
+const SERVER_VERSION = "0.2.1";
 /** Body cap for one HTTP JSON-RPC request. */
 const MAX_HTTP_BODY_BYTES = 4 * 1024 * 1024;
 
