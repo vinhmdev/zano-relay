@@ -1140,6 +1140,7 @@ page could migrate it under an older installed listener that went on writing.
   - `bootstrap` refuses the new plist twice: the page keeps loading the new plist, every 5 s for about a minute. This
     holds for every refused install, also when nothing was loaded before it: a second press of **Bật lại**, or the
     install that follows a good **Nâng cấp**. A new press starts that minute again. A job somebody else loads ends it.
+    A failed `launchctl print` says nothing about the job, so the page looks again, for at most 10 minutes, then logs it.
   - The message says the listener runs again only when the node and `cli.js` its plist names are there, since launchd also
     takes a plist whose program is gone. It promises retries only when there is a plist to load.
   - The page process ends during the wait or the watch: the job may be unloaded with nobody to load it. The plist, its

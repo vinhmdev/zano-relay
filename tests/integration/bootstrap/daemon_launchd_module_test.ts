@@ -277,6 +277,33 @@ test("the watch after a refused new plist ends when somebody else loads the job:
   assert.deepEqual(logs.filter((line) => line.includes("phút sau khi")), []);
 });
 
+test("the watch after a refused new plist looks again when launchctl print fails; prints that keep failing end it with a warning after 10 minutes", async (t) => {
+  /** what LaunchdAdapter answers when print fails with any code but 113: no job to see, state unknown */
+  const unknown: LaunchdJobState = { loaded: true, running: false, pid: null };
+  for (const failedPrints of [1, Infinity]) {
+    const l = await olderListener(t);
+    l.timing.bootstrapErrors = 2;
+    let left = 0;
+    const logs: string[] = [];
+    const log = LoggerAdapter.createLogger("info", (line) => logs.push(line));
+    const deps = { ...l.deps, log, jobState: async (label: string) => (left-- > 0 ? unknown : l.deps.jobState(label)) };
+    assert.match(await messageOf(DaemonLaunchdModule.install(config(), deps)), STILL_TRYING);
+    left = failedPrints;
+    if (failedPrints === 1) {
+      await isBack(l);
+      assert.equal(runningBuild(l), "// newer\n");
+      continue;
+    }
+    const count = l.writes().length;
+    for (let i = 0; i < 1000 && logs.length === 0; i++) await new Promise((r) => setTimeout(r, 2));
+    assert.match(logs.join("\n"), /Sau 10 phút vẫn không đọc được trạng thái nghe tin nền/);
+    assert.ok(l.timing.now >= 600_000 && l.timing.now < 700_000, String(l.timing.now));
+    left = 0;
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(l.writes().length, count, "the watch has ended");
+  }
+});
+
 test("the old job was loaded from another path: the watch after a refused new plist loads the new one, also when that old file is gone", async (t) => {
   for (const isGone of [false, true]) {
     const l = await olderListener(t);

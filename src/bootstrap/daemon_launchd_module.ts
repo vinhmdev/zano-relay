@@ -301,8 +301,8 @@ const comebacks = new Map<string, symbol>();
  * The label should run `plistFile` and does not: load it, as soon as launchd takes it. `stopping` is the job we asked to
  * stop and that is still loaded, waited for first; null when nothing is loaded, so any job seen later is somebody else's.
  * Runs beside the answer to the owner and holds neither the label nor the process. Ends when a job is back (loaded by us
- * or anybody else), the plist is gone, another install or removal took the label over, the old job is still loaded after
- * COMEBACK_WAIT_MS, launchd refused COMEBACK_TRIES times, or the page closes.
+ * or anybody else), the plist is gone, another install or removal took the label over, the old job is still loaded or
+ * the state still cannot be read after COMEBACK_WAIT_MS, launchd refused COMEBACK_TRIES times, or the page closes.
  */
 function keepLoading(label: string, plistFile: string, stopping: LaunchdJobState | null, d: DaemonLaunchdDeps): void {
   const watch = Symbol(label);
@@ -312,12 +312,15 @@ function keepLoading(label: string, plistFile: string, stopping: LaunchdJobState
   const look = async (): Promise<boolean> => {
     if (comebacks.get(label) !== watch || d.signal?.aborted || !fs.existsSync(plistFile)) return true;
     const now = await d.jobState(label);
-    // another pid: launchd or somebody else started it again
     if (now?.loaded) {
-      if (stopping === null || (now.pid !== null && now.pid !== (stopping.pid ?? now.pid))) return true;
+      // `loaded` without a job: launchctl print failed, so the state is unknown; look again
+      const isUnknown = now.job === undefined;
+      // a job where none was left, or another pid: launchd or somebody else started it again
+      if (!isUnknown && (stopping === null || (now.pid !== null && now.pid !== (stopping.pid ?? now.pid)))) return true;
       waited += COMEBACK_POLL_MS;
       if (waited < COMEBACK_WAIT_MS) return false;
-      d.log?.warn(`Nghe tin nền ${label} vẫn chạy ${COMEBACK_WAIT_MS / 60_000} phút sau khi được yêu cầu dừng; trang không theo dõi nữa. Nếu sau này nó dừng, bấm Bật lại.`);
+      if (isUnknown) d.log?.warn(`Sau ${COMEBACK_WAIT_MS / 60_000} phút vẫn không đọc được trạng thái nghe tin nền ${label} (launchctl print lỗi); trang không thử chạy lại nữa. Nếu nghe tin nền đang dừng, bấm Bật lại.`);
+      else d.log?.warn(`Nghe tin nền ${label} vẫn chạy ${COMEBACK_WAIT_MS / 60_000} phút sau khi được yêu cầu dừng; trang không theo dõi nữa. Nếu sau này nó dừng, bấm Bật lại.`);
       return true;
     }
     const loaded = await bootstrapWithRetry(plistFile, d);
