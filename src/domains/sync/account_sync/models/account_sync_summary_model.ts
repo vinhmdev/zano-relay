@@ -52,6 +52,8 @@ export interface AccountSyncSummary {
   phonePartsFailed: number;
   /** why the phone pull stopped before storing everything it received; null when it went through to the end */
   phoneStoppedBecause: string | null;
+  /** the pull ended because too many messages were refused (judged on the final totals): a re-run gives the same result, so no one is told to run it again for them */
+  phoneRefusedTooMany: boolean;
   apiCalls: number;
   ingest: IngestCounters;
   errors: string[];

@@ -64,7 +64,7 @@ function register(program: Command, deps: CliDeps, phoneByDaemon?: PhoneSyncByDa
         // the phone part says how it ended; one that stopped before it was whole ends the command as a failure (exit 1), never as "xong"
         if (opts.phoneSync && !isByDaemon) {
           deps.out(DescribePhoneSyncUseCase.end(s));
-          if (s.phoneStoppedBecause !== null) throw new Error("Kéo từ điện thoại dừng giữa chừng: lịch sử chưa đủ, chạy lại lệnh để bổ sung.");
+          if (s.phoneStoppedBecause !== null) throw new Error(`Kéo từ điện thoại dừng giữa chừng: lịch sử chưa đủ. ${DescribePhoneSyncUseCase.rerun(s)}`);
         }
         if (isByDaemon && phoneByDaemon) deps.out((await phoneByDaemon.runByDaemon(db, opts.since ?? TimeService.parseSince(DEFAULT_PHONE_SINCE))).join("\n"));
       });

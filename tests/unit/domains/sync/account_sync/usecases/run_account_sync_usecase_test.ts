@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { LoggerAdapter } from "../../../../../../src/core/logging/logger_adapter.ts";
 import { SaveAccountUseCase } from "../../../../../../src/domains/identity/account/index.ts";
 import { AccountSyncBusyError, AccountSyncPhoneSyncBlockedError, type GroupHistoryCheckpoint } from "../../../../../../src/domains/sync/account_sync/models/account_sync_summary_model.ts";
+import { PhoneSyncReportService } from "../../../../../../src/domains/sync/account_sync/services/phone_sync_report_service.ts";
 import { RunAccountSyncUseCase } from "../../../../../../src/domains/sync/account_sync/usecases/run_account_sync_usecase.ts";
 import { SyncRunRepository } from "../../../../../../src/domains/sync/sync_runs/index.ts";
 import type { GetCloudMessageResponse } from "../../../../../../src/shared/zalo/zalo_client_model.ts";
@@ -475,12 +476,79 @@ describe("RunAccountSyncUseCase", () => {
     failOn(db, "row_fault", "1", checkFault);
     client.phone = { errors: [], conversations: [phoneConv(1, [phoneMsg(1, "a")]), phoneConv(2, [phoneMsg(2, "b")]), phoneConv(3, [phoneMsg(3, "c")]), phoneConv(4, [phoneMsg(4, "d")])] };
     const s = await runPhone(db, client);
-    assert.match(s.phoneStoppedBecause ?? "", /^quá nhiều tin không lưu được \(3\/3 tin\): CHECK constraint failed: simulated row fault ×3 /);
+    assert.match(s.phoneStoppedBecause ?? "", /^quá nhiều tin không lưu được \(4\/4 tin\): CHECK constraint failed: simulated row fault ×4 \(đã lưu tin của 0\/4 hội thoại/);
+    assert.equal(s.phoneRefusedTooMany, true);
     assert.equal(s.phoneConversations, 0);
-    assert.equal(s.phoneConversationsWithoutMessages, 3, "the three that were looked at had nothing storable; the fourth was not reached");
+    assert.equal(s.phoneConversationsWithoutMessages, 4);
     assert.equal(count(db, "messages", "source = 'phone_sync'"), 0);
     assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_state WHERE scope = 'phone_sync'").status, "error");
     assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "error");
+  });
+
+  test("odd messages clustered in the first conversations of a large feed, below the final threshold: done, every other message stored, exact count (F1, judged at the end)", async () => {
+    const { db, client } = make();
+    failOn(db, "row_fault", "NEW.msg_id LIKE 'bad-%'", checkFault);
+    // 100 conversations of 3 messages; the 6 refused ones are all in the first two conversations (running totals would call that everything refused)
+    client.phone = {
+      errors: [],
+      conversations: Array.from({ length: 100 }, (_, i) => phoneConv(i + 1, [0, 1, 2].map((k) => phoneMsg(i + 1, i < 2 ? `bad-${i}-${k}` : `m${i}-${k}`)))),
+    };
+    const s = await runPhone(db, client);
+    assert.equal(s.phoneStoppedBecause, null, "6 refused of 300 (2 %) is below the threshold");
+    assert.equal(s.phoneRefusedTooMany, false);
+    assert.equal(s.phoneMessagesSkipped, 6);
+    assert.equal(count(db, "messages", "source = 'phone_sync'"), 294, "all the others are stored");
+    assert.equal(s.phoneConversations, 98);
+    assert.equal(s.phoneConversationsWithoutMessages, 2);
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "done");
+  });
+
+  test("a cluster of messages without a usable time at the start of a large feed is done with the exact count (QA's feed shape)", async () => {
+    const { db, client } = make();
+    // the first 11 conversations (44 of 160 messages) have no usable time at all; the rest are stored
+    client.phone = {
+      errors: [],
+      conversations: Array.from({ length: 40 }, (_, i) => phoneConv(i + 1, [0, 1, 2, 3].map((k) => phoneMsg(i + 1, `m${i}-${k}`, i < 11 ? Number.NaN : T0)))),
+    };
+    const s = await runPhone(db, client);
+    assert.equal(s.phoneStoppedBecause, null);
+    assert.equal(s.phoneMessagesSkipped, 44);
+    assert.equal(count(db, "messages", "source = 'phone_sync'"), 116);
+    assert.equal(s.phoneConversations, 29);
+    assert.equal(s.phoneConversationsWithoutMessages, 11);
+  });
+
+  test("the same cluster above the final threshold: error with counts and reasons, every storable message already stored, and no advice to run again for the refused ones (F1)", async () => {
+    const { db, client } = make();
+    failOn(db, "row_fault", "NEW.msg_id LIKE 'bad-%'", checkFault);
+    // 6 refused of 40 (15 %), all at the start: the save goes on to the end and the verdict comes after it
+    client.phone = {
+      errors: [],
+      conversations: Array.from({ length: 40 }, (_, i) => phoneConv(i + 1, [phoneMsg(i + 1, i < 6 ? `bad-${i}` : `m${i}`)])),
+    };
+    const s = await runPhone(db, client);
+    assert.equal(count(db, "messages", "source = 'phone_sync'"), 34, "everything storable is stored before it ends");
+    assert.equal(s.phoneRefusedTooMany, true);
+    assert.match(s.phoneStoppedBecause ?? "", /^quá nhiều tin không lưu được \(6\/40 tin; các tin còn lại đã lưu\): CHECK constraint failed: simulated row fault ×6 \(đã lưu tin của 34\/40 hội thoại/);
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_runs WHERE command = 'sync'").status, "error");
+    assert.equal(one<{ status: string }>(db, "SELECT status FROM sync_state WHERE scope = 'phone_sync'").status, "error");
+    const said = PhoneSyncReportService.describeEnd(PhoneSyncReportService.toResult(s), s.phoneStoppedBecause);
+    assert.doesNotMatch(said, /Chạy lại để bổ sung/);
+    assert.match(said, /vẫn bị từ chối khi chạy lại/);
+  });
+
+  test("failed history parts and too many refusals together are both named (F1, F2)", async () => {
+    const { db, client } = make();
+    failOn(db, "row_fault", "NEW.msg_id LIKE 'bad-%'", checkFault);
+    client.phone = {
+      errors: [{ partition: "p-lost", code: 500 }],
+      conversations: Array.from({ length: 20 }, (_, i) => phoneConv(i + 1, [phoneMsg(i + 1, i < 5 ? `bad-${i}` : `m${i}`)])),
+    };
+    const s = await runPhone(db, client);
+    assert.match(s.phoneStoppedBecause ?? "", /^điện thoại không gửi được 1 phần lịch sử; quá nhiều tin không lưu được \(5\/20 tin/);
+    assert.equal(count(db, "messages", "source = 'phone_sync'"), 15);
+    const said = PhoneSyncReportService.describeEnd(PhoneSyncReportService.toResult(s), s.phoneStoppedBecause);
+    assert.match(said, /Chạy lại chỉ bổ sung được các phần lịch sử điện thoại không gửi được/);
   });
 
   test("our own bug that hits every message (ERR_INVALID_ARG_TYPE) stops the pull with its code (F1)", async () => {

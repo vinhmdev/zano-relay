@@ -11,5 +11,10 @@ function skipped(summary: Pick<AccountSyncSummary, "phoneMessagesSkipped">): str
   return PhoneSyncReportService.describeSkipped(summary);
 }
 
+/** What to do after a stopped pull: run it again, or (refusals a re-run meets again) fix the cause first. */
+function rerun(summary: Pick<AccountSyncSummary, "phoneRefusedTooMany" | "phonePartsFailed">): string {
+  return PhoneSyncReportService.describeRerun(summary.phoneRefusedTooMany, summary.phonePartsFailed > 0);
+}
+
 /** The words of a phone pull's end for the delivery layers (CLI, MCP) of this feature, which may not reach into services/. */
-export const DescribePhoneSyncUseCase = { end, skipped } as const;
+export const DescribePhoneSyncUseCase = { end, skipped, rerun } as const;

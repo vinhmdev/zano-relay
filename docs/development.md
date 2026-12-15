@@ -243,9 +243,14 @@ giá trị) và số lượng, không bao giờ ghi nội dung tin.
 
 Ba loại lỗi khi lưu, ba cách xử lý: (1) **lỗi của một giá trị** (kiểu STRICT, NOT NULL, CHECK, hay giá trị
 node:sqlite không ghi/đọc được) thì tin đó bị bỏ qua và đếm, lưu từng tin bằng một SAVEPOINT trong cùng một giao dịch
-của hội thoại; (2) **từ chối hàng loạt**: nếu mọi tin bị từ chối (từ 3 tin trở lên), hoặc từ 5 tin bị từ chối và chiếm
-từ 10 % số tin đã xét, thì đó là lỗi của lược đồ hay của mã ta, không phải dữ liệu lạ: lần kéo dừng với số đếm và lý do
-(`quá nhiều tin không lưu được (N/M tin): …`), một tin lạ trong lần kéo 3 tin vẫn là xong; (3) **mọi lỗi khác** (khóa
+của hội thoại; (2) **từ chối hàng loạt**, xét **một lần ở cuối** trên tổng số, sau khi mọi thứ đã nhận được đều đã lưu (tin bị từ chối
+hay không có thời gian dùng được không bao giờ làm dừng vòng lưu, nên một cụm tin lạ ở đầu một lượt kéo lớn không chặn
+phần còn lại): không lưu được tin nào (từ 3 tin trở lên, tin nào cũng bị bỏ qua), hoặc cơ sở dữ liệu từ chối từ 5 tin và
+chiếm từ 10 % số tin đã xét, thì đó là lỗi của lược đồ hay của mã ta, không phải dữ liệu lạ: lần kéo kết thúc là lỗi với
+số đếm và lý do (`quá nhiều tin không lưu được (N/M tin; các tin còn lại đã lưu): …`). Chạy lại gặp đúng những lần từ
+chối đó nên lời báo không bảo chạy lại cho các tin ấy (`phone_refused_too_many`); nếu còn phần lịch sử điện thoại không
+gửi được thì nêu cả hai và chỉ khuyên chạy lại cho phần đó. Tin không có thời gian dùng được là dữ liệu của điện thoại:
+được đếm và nêu, nhưng không tính vào 10 %. Một tin lạ trong lần kéo 3 tin vẫn là xong; (3) **mọi lỗi khác** (khóa
 ngoại, trùng khoá, trigger, đĩa đầy, bị khoá, hỏng) dừng ngay. Lý do dừng được che bí mật như nhau ở trang, CLI và MCP.
 Sau mỗi hội thoại, việc lưu nhường vòng lặp sự kiện một lượt rồi mới kiểm tra tín hiệu dừng và mất quyền giữ listener,
 nên SIGTERM, hủy từ trang hay mất lease có tác dụng giữa lúc đang lưu; mỗi hội thoại là một giao dịch đã xong, nên một
