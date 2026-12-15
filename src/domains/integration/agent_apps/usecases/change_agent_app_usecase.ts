@@ -25,6 +25,16 @@ function serversOf(app: AgentApp, target: TargetFile): Record<string, ServerEntr
   }
 }
 
+/** Refuses a file with the servers' key or our entry in it twice: which one the app reads is not known, and an edit would touch one. */
+function assertWrittenOnce(app: AgentApp, target: TargetFile, entry: string): void {
+  if ((target.text ?? "").trim() === "") return;
+  try {
+    JsoncEditService.findEntry(JsoncEditService.parse(target.text ?? "", app.format === "jsonc"), app.key, entry);
+  } catch {
+    throw new AgentAppError("unparseable_file", `Tệp cấu hình của ${app.name} ghi hai lần phần "${app.key}" hoặc mục ${entry}, nên không rõ ứng dụng dùng phần nào và Zano-relay không sửa. Mở tệp, xoá phần thừa rồi thử lại.`);
+  }
+}
+
 /** The entries Orca wrote, which no change may alter; null when `text` does not say for sure what they are. */
 function managedIn(app: AgentApp, text: string): Record<string, ServerEntry> | null {
   try {
@@ -111,6 +121,7 @@ export class ChangeAgentAppUseCase {
     const t = ListAgentAppsUseCase.templates(d).find((x) => x.name === change.instance);
     if (!t) throw new AgentAppError("instance_unavailable", `Không có instance "${change.instance ?? ""}"`);
     const servers = serversOf(app, target);
+    assertWrittenOnce(app, target, t.entry);
     const before = this.ownEntry(app, servers, t);
     const { action } = change;
     if (action === "add" && before) throw new AgentAppError("entry_conflict", `${app.name} đã có mục ${t.entry}; dùng Cập nhật.`);

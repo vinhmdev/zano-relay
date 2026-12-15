@@ -90,3 +90,23 @@ test("a request cannot carry a command, a path or content, and needs the page's 
     await s.close();
   }
 });
+
+test("a file with mcpServers or our entry written twice is answered 409 unparseable_file in the owner's words, for every change, and stays as it is", async () => {
+  const before = fs.readFileSync(CURSOR, "utf8");
+  const s = await page();
+  try {
+    const ours = '"zano-relay": { "command": "npx", "args": ["-y", "github:vinhmdev/zano-relay", "--instance", "default", "mcp"] }';
+    for (const text of [`{ "mcpServers": {}, "mcpServers": {} }`, `{ "mcpServers": { "a": {} }, "mcpServers": { ${ours} } }`, `{ "mcpServers": { ${ours}, ${ours} } }`]) {
+      fs.writeFileSync(CURSOR, text);
+      for (const action of ["add", "update", "remove"]) {
+        const r = await s.api("POST", "/cursor/plans", { action, instance: "default" });
+        assert.deepEqual([r.status, codeOf(r)], [409, "unparseable_file"], `${action} ${text}: ${r.body}`);
+        assert.match((r.json.error as { message: string }).message, /ghi hai lần.*xoá phần thừa rồi thử lại/);
+      }
+      assert.equal(fs.readFileSync(CURSOR, "utf8"), text);
+    }
+  } finally {
+    fs.writeFileSync(CURSOR, before);
+    await s.close();
+  }
+});
