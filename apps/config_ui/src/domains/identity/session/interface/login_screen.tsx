@@ -369,7 +369,10 @@ export function LoginScreen({ instance, loginApi, pollIntervalMs = 2000, onSessi
         )}
 
         {loginStatus === "scanned" && (
-          <p class="notice notice--info">Đã quét mã. Hãy bấm xác nhận đăng nhập trên điện thoại.</p>
+          <p class="notice notice--info">
+            Đã quét mã{typeof loginState.login.scanned_by === "string" && loginState.login.scanned_by !== "" ? ` bằng tài khoản ${loginState.login.scanned_by}` : ""}.
+            Hãy bấm xác nhận đăng nhập trên điện thoại.
+          </p>
         )}
 
         {loginStatus === "succeeded" && (

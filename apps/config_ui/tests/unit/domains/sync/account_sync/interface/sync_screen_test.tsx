@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiRequestError } from "../../../../../../src/core/http/api_client_adapter.ts";
 import { SyncApiAdapter } from "../../../../../../src/domains/sync/account_sync/adapters/sync_api_adapter.ts";
 import { SyncScreen } from "../../../../../../src/domains/sync/account_sync/interface/sync_screen.tsx";
 import { MOCK_INSTANCE } from "../../../../../fixtures/config_ui_api_fixture.ts";
@@ -46,6 +47,48 @@ describe("SyncScreen (ADR-0007 §5)", () => {
     expect(requests.filter((request) => request.url.endsWith("/sync")).length).toBe(2);
     // the finished run is listed once in Các lần đồng bộ gần đây; its number is only in Chi tiết
     expect([...document.querySelectorAll(".runs > .runs__item")].filter((item) => item.textContent?.includes("Mã lần chạy: #501"))).toHaveLength(1);
+  });
+
+  it.each([
+    ["the server cannot be reached for a moment", new ApiRequestError(0, null, "Không kết nối được")],
+    ["the server answers 500 once", new ApiRequestError(500, "refused", "Lỗi bên trong")],
+  ])("keeps following a run after one failed poll, and drops the error on the next answer: %s", async (_why, failure) => {
+    const fixture = createApiClientFixture({ syncRunMs: RUN_MS });
+    const syncApi = new SyncApiAdapter(fixture.apiClient);
+    const poll = vi.spyOn(syncApi, "getSyncRun").mockRejectedValueOnce(failure);
+    render(<SyncScreen instance={MOCK_INSTANCE.primary} syncApi={syncApi} pollIntervalMs={POLL_MS} />);
+    await advanceFakeClock(0);
+    fireEvent.click(screen.getByRole("button", { name: "Đồng bộ ngay" }));
+    await advanceFakeClock(0);
+    await advanceFakeClock(POLL_MS);
+    expect(screen.getByText(failure.message)).toBeTruthy();
+    await advanceFakeClock(POLL_MS);
+    expect(screen.queryByText(failure.message)).toBeNull();
+    expect(screen.getByTestId("sync-run-status").textContent).toBe("Đang chạy");
+    await advanceFakeClock(RUN_MS);
+    expect(screen.getByTestId("sync-run-status").textContent).toBe("Xong");
+    const pollsAtDone = poll.mock.calls.length;
+    await advanceFakeClock(5 * POLL_MS);
+    expect(poll.mock.calls.length).toBe(pollsAtDone);
+  });
+
+  it("keeps trying while every poll fails, and stops on an answer that will not change (401, 403, 404)", async () => {
+    const fixture = createApiClientFixture({ syncRunMs: RUN_MS });
+    const syncApi = new SyncApiAdapter(fixture.apiClient);
+    const poll = vi.spyOn(syncApi, "getSyncRun").mockRejectedValue(new ApiRequestError(503, null, "Đang bận"));
+    render(<SyncScreen instance={MOCK_INSTANCE.primary} syncApi={syncApi} pollIntervalMs={POLL_MS} />);
+    await advanceFakeClock(0);
+    fireEvent.click(screen.getByRole("button", { name: "Đồng bộ ngay" }));
+    await advanceFakeClock(0);
+    for (let i = 1; i <= 3; i++) {
+      await advanceFakeClock(POLL_MS);
+      expect(poll).toHaveBeenCalledTimes(i);
+    }
+    poll.mockRejectedValue(new ApiRequestError(404, "not_found", "Không có lần chạy này"));
+    await advanceFakeClock(POLL_MS);
+    expect(screen.getByText("Không có lần chạy này")).toBeTruthy();
+    await advanceFakeClock(5 * POLL_MS);
+    expect(poll).toHaveBeenCalledTimes(4);
   });
 
   it("asks the owner to confirm on the phone while a phone sync runs", async () => {
